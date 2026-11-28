@@ -27,7 +27,8 @@ The repository is public already, with GitHub's issues turned on. A beta is then
 On 28 November 2026, at `1c7ad3f`:
 
 - Every recommendation of `Documents/production-readiness.md` is done, but the pilot, "WASP Pilot: the Forum in Real
-  Use", which runs, and "A 1.0 Scope and a Compatibility Policy", deferred until the owner says the work is done.
+  Use", which runs, ended by the owner the same day with nothing found, and "A 1.0 Scope and a Compatibility Policy",
+  deferred until the owner says the work is done.
 - CI passes on Windows and Linux, its last five runs in a row, the Linux packages installed and a site served behind
   nginx and Apache among its jobs.
 - The installers make WebLingo's and WASP's zips for Windows, six of each, x64, x86 and arm64, self-contained or

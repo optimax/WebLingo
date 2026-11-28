@@ -15,7 +15,7 @@ The owner's answers to "Extensive WASP Example", 23 November 2026:
 - **What it needs first.** Uploaded files (A3), sessions (A4) and mail (A5), each built into WASP first. All three were done and installed by 25 November 2026: "Uploaded Files in WASP" (`8da8353`), "Sessions in WASP" (`a69a546`) and "Mail: `std:mail`" (`2f44df3`).
 - **Its databases.** Every database `std:db` reaches: SQLite, SQL Server, MySQL and PostgreSQL (A6 (b)).
 
-The forum also serves the pilot, "WASP Pilot: the Forum in Real Use": served under IIS on this machine, used by the owner alone (A1 (b) there). That is why it is built like a product, not like a demonstration.
+The forum also served the pilot, "WASP Pilot: the Forum in Real Use": served under IIS on this machine, used by the owner alone (A1 (b) there), until the owner ended it on 28 November 2026, its log of warnings and errors never written. That is why it is built like a product, not like a demonstration.
 
 ------
 
@@ -216,4 +216,4 @@ Each part is a task in `TO-DO.md`, landed on its own and tested on all four data
 
     Every answer was right. At 16 clients the pages that only read served two to three times what `wasp serve` served them on 25 November, above, and a topic's page, which writes its view, 516 a second, its 99th percentile 47 ms in place of 1,434, none waiting seconds at 256 clients. Not one build measured both ways: what IIS changes of its own is not told apart from what WebLingo has gained since, its server collector among it.
 
-The pilot, "WASP Pilot: the Forum in Real Use", then serves it.
+The pilot, "WASP Pilot: the Forum in Real Use", then served it, from 27 November 2026, its site's `wasp.config` logging each warning and error to `C:\WWW\forum\data\logs`, outside the site, which the owner's use left unwritten; the owner ended it on 28 November 2026, a day in, so that the beta's testers try WebLingo in real use instead (`Documents/beta-release.md`).

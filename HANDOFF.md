@@ -690,7 +690,9 @@ values counted from its start each time, so the renderer reads an array of a lin
 The branch `claude/forum-writing` on GitHub holds part 3 unfinished (`9093b78`), which `main` has whole, in one commit,
 instead: it may be deleted there.
 
-Next: "WASP Pilot: the Forum in Real Use", the forum served under IIS here for the owner's own use.
+The pilot, "WASP Pilot: the Forum in Real Use", served it under IIS here for the owner's own use from 27 November 2026,
+until the owner ended it on 28 November 2026, its log of warnings and errors never written; the forum's site fails
+until WASP is installed again from the release candidate (the beta's part 4), its files and database kept in `C:\WWW`.
 
 The last full suite, on Windows, in Release (25 November 2026, MySQL's and PostgreSQL's tests among them): 3,661 tests
 passing, none skipped, with the forum's parts 1 to 7 and strings read by their index. Linux not tried since `2e27309`:
