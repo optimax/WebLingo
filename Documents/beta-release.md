@@ -52,7 +52,9 @@ Each a task of `TO-DO.md`, of the title "Beta Release, Part N: …", under the t
    `Install WebLingo.bat` and WASP's `iis-install.wlg`, and its sites tried under IIS: the examples, the forum, and a
    debugger attached to a running site.
 5. **The release.** The name checked, the tag made, the release drafted with its packages, checksums and notes, and
-   published by the owner.
+   published by the owner. The name checked on 28 November 2026, no live WEBLINGO mark found, and kept: the beta goes
+   out named WebLingo, a lawyer's clearance, and whether to register the mark, before a wider launch (the owner's
+   answer, A2 (a) of "Beta Release, Part 5: The Release"; the specification, section 12.3).
 
 ## 4. What its testers are told
 

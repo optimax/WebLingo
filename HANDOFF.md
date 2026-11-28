@@ -33,7 +33,8 @@ owner on 28 November 2026, as GitHub's API says (`/repos/optimax/WebLingo/privat
 tester would, then tried under IIS; `build.bat`'s installation was removed by hand first, its uninstaller refusing an
 installation of another version, which found the uninstaller's administrator check never true, now fixed
 (`Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
-template files the closest use; the release waits for the owner's judgement of it, and for the tag's go-ahead.
+template files the closest use; the owner keeps the name for the beta, a lawyer's clearance before a wider launch. The
+release waits for the workflow's run by hand, for part 4, and for the tag's go-ahead.
 
 ## Debugging WASP pages
 
