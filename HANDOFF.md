@@ -28,8 +28,8 @@ Part 2 made the version the release's, `0.26`, its tag `v0.26`, and added `.gith
 every package on GitHub's machines from a tag, `SHA256SUMS` and a draft pre-release whose notes are
 `Installers/release-notes.md`; `Documents/beta-release.md`, section 5, says how a beta is made. The workflow has not run
 yet: it needs `main` pushed, then a run by hand, which `TO-DO.md` asks the owner about. Part 3 added GitHub's issue forms
-and `CONTRIBUTING.md`; GitHub's private vulnerability reporting, which `SECURITY.md` names, is off, a setting of the
-owner's. Part 4's release candidate is made locally by `package.ps1` into `Installers`, for the owner to install as a
+and `CONTRIBUTING.md`; GitHub's private vulnerability reporting, which `SECURITY.md` names, is on, turned on by the
+owner on 28 November 2026, as GitHub's API says (`/repos/optimax/WebLingo/private-vulnerability-reporting`). Part 4's release candidate is made locally by `package.ps1` into `Installers`, for the owner to install as a
 tester would, then tried under IIS; `build.bat`'s installation was removed by hand first, its uninstaller refusing an
 installation of another version, which found the uninstaller's administrator check never true, now fixed
 (`Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
@@ -560,7 +560,7 @@ no base.
 ## License and notices
 
 WebLingo is under the MIT License, `LICENSE`, its copyright The WebLingo Authors'; `SECURITY.md` has vulnerabilities
-reported through GitHub's private vulnerability reporting, which the owner turns on in the repository's settings; and
+reported through GitHub's private vulnerability reporting, which the owner turned on on 28 November 2026; and
 `THIRD_PARTY_NOTICES.md` lists the packages the programs ship, with their licenses' texts and Microsoft's notices for
 .NET, which `ThirdPartyNoticesTests` (`WebLingo.Architecture.Tests`) checks against the programs' `.deps.json` files: a
 package added, upgraded or removed updates it (`Documents/implementation.md`, section 10). Both files ship in every
