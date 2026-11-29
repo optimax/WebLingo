@@ -381,7 +381,10 @@ every assembly's metadata `Commit` (`WebLingo/Directory.Build.targets`, `WebLing
 `WebLingo 0.26 (2026.11.28.846-841150b)`, and `wasp --version` the same after `WASP`
 (`WebLingoCommandLine.VersionAndBuild`). A build more than a minute after the last compiles every project again;
 `-p:BuildStamp=…` gives a build a fixed number. The installers' ZIPs are named from the version,
-`WebLingo-0.26-win-x64-…`.
+`WebLingo-0.26-win-x64-…`. A run of `Installers/Windows/package.ps1` or `Installers/Linux/package.sh` gives all its
+publishes one build number, its start (`-BuildStamp`, `--build-stamp`), and `.github/workflows/release.yml` one
+for both machines: with a number for each publish, GitHub's WASP zips for x86 and arm64 held every assembly of
+WebLingo's a second time, built a minute later.
 
 ## Debug information in bytecode
 

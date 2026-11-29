@@ -15,8 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      stamp: ${{ steps.version.outputs.stamp }}
     steps:
       - uses: actions/checkout@v7
+      # The version, and the build number every package of the run carries, the run's start, as
+      # WebLingo/Directory.Build.props makes it, so that Windows's packages and Linux's, made on two machines, name one
+      # build.
       - id: version
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' WebLingo/Directory.Build.props | head -n 1)
@@ -25,7 +29,9 @@ jobs:
             echo "The tag $GITHUB_REF_NAME is not v$version, the version WebLingo/Directory.Build.props gives." >&2
             exit 1
           fi
+          read -r year month day minute <<< "$(date '+%Y %m %d %H%M')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "stamp=$((10#$year)).$((10#$month)).$((10#$day)).$((10#$minute))" >> "$GITHUB_OUTPUT"
   # Installers/Windows/package.ps1: WebLingo's and WASP's zips, x64, x86 and arm64, self-contained and
   # framework-dependent, with Visual Studio's extension, which the runner's Visual Studio compiles.
   windows:
@@ -36,7 +42,9 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package.ps1 -Destination "$env:RUNNER_TEMP\packages"
+      - run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package.ps1
+          -Destination "$env:RUNNER_TEMP\packages" -BuildStamp "${{ needs.version.outputs.stamp }}"
       - uses: actions/upload-artifact@v7
         with:
           name: packages-windows
@@ -52,7 +60,9 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
-      - run: bash Installers/Linux/package.sh --destination "$RUNNER_TEMP/packages"
+      - run: >-
+          bash Installers/Linux/package.sh --destination "$RUNNER_TEMP/packages"
+          --build-stamp "${{ needs.version.outputs.stamp }}"
       - run: bash Installers/Linux/tests/test.sh "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@v7
         with:

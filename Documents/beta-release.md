@@ -97,8 +97,8 @@ beta (A3).
 4. **The packages.** `.github/workflows/release.yml`, run by the tag, refuses a tag that is not `v` and the version;
    makes WebLingo's and WASP's twelve zips for Windows on GitHub's Windows machine, with Visual Studio's extension, which
    its Visual Studio compiles, and the four Linux packages on its Ubuntu machine, those for x64 installed, run and
-   removed by `Installers/Linux/tests/test.sh`; and writes `SHA256SUMS`, each package's SHA-256 as `sha256sum` writes
-   it.
+   removed by `Installers/Linux/tests/test.sh`, every package with one build number, the run's start; and writes
+   `SHA256SUMS`, each package's SHA-256 as `sha256sum` writes it.
 5. **The draft.** It drafts the release, a pre-release, "WebLingo 0.26, a beta", its notes the notes with their
    version, its files the sixteen packages and `SHA256SUMS`; only those who may push to the repository see a draft.
 6. **Published** by the owner, on GitHub, once read.

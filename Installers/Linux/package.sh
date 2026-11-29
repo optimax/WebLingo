@@ -9,16 +9,22 @@
 # What each installs is wasp's publish, which holds weblingo's too (Documents/implementation.md, section 3): weblingo,
 # the scripts' runner, wasp, WASP's, and the standard modules, without what only Windows runs, weblingow and windows:com.
 # Run it on Linux, with the .NET 10 SDK, GNU tar and, for the .deb, dpkg-deb, from any folder:
-#   Installers/Linux/package.sh [--architecture x64|arm64] [--destination <folder>]
+#   Installers/Linux/package.sh [--architecture x64|arm64] [--destination <folder>] [--build-stamp <number>]
 # --architecture makes one architecture's alone; the packages go to the repository's Installers folder by default, which
-# git ignores them in.
+# git ignores them in; --build-stamp gives every publish of the run one build number (Directory.Build.props), this run's
+# start by default, as Directory.Build.props makes it, 2026.11.29.1605, so that a run's packages name one build.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repository=$(cd "$here/../.." && pwd)
 solution=$repository/WebLingo
 destination=$repository/Installers
 architectures=(x64 arm64)
-usage() { echo "usage: package.sh [--architecture x64|arm64] [--destination <folder>]" >&2; exit 2; }
+read -r year month day minute <<< "$(date '+%Y %m %d %H%M')"
+stamp=$((10#$year)).$((10#$month)).$((10#$day)).$((10#$minute))
+usage() {
+  echo "usage: package.sh [--architecture x64|arm64] [--destination <folder>] [--build-stamp <number>]" >&2
+  exit 2
+}
 while [ $# -gt 0 ]; do
   case $1 in
     --architecture)
@@ -29,9 +35,18 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       destination=$2
       shift 2 ;;
+    --build-stamp)
+      [ $# -ge 2 ] || usage
+      if [[ ! $2 =~ ^[0-9]{1,5}(\.[0-9]{1,5}){3}$ ]]; then
+        echo "package.sh: --build-stamp $2 is not four numbers." >&2
+        exit 2
+      fi
+      stamp=$2
+      shift 2 ;;
     *) usage ;;
   esac
 done
+echo "Build number $stamp"
 command -v dotnet > /dev/null || { echo "package.sh: the .NET 10 SDK's dotnet is not on the PATH." >&2; exit 1; }
 command -v dpkg-deb > /dev/null || { echo "package.sh: dpkg-deb, which makes the .deb, is not installed." >&2; exit 1; }
 # The solution's one version, which every assembly carries (Directory.Build.props).
@@ -45,11 +60,11 @@ trap 'rm -rf "$staging"' EXIT
 # wasp's publish for an architecture, keeping only what runs (Runtime.pubxml: no symbols, nor SqlClient's messages in
 # other languages), and only what runs on Linux: weblingow is weblingo as a Windows application, its program left out, its
 # assembly kept, since wasp's dependencies name it; windows:com is Windows's own (specification, section 3.10). Its files
-# readable by every account, its programs run by every account.
+# readable by every account, its programs run by every account. With the run's build number.
 publish() {
   local architecture=$1 folder=$2
   dotnet publish "$solution/src/WebLingo.Wasp.Cli/WebLingo.Wasp.Cli.csproj" -c Release -r "linux-$architecture" \
-    --self-contained true -o "$folder" "-p:PublishProfileFullPath=$solution/Runtime.pubxml"
+    --self-contained true -o "$folder" "-p:PublishProfileFullPath=$solution/Runtime.pubxml" "-p:BuildStamp=$stamp"
   rm -f "$folder/weblingow"
   rm -rf "$folder/windows"
   chmod -R u=rwX,go=rX "$folder"

@@ -16,8 +16,18 @@
 # Run it on a machine with the .NET 10 SDK, from any folder:
 #   powershell -ExecutionPolicy Bypass -File Installers\Windows\package.ps1
 # -Destination names the folder the zips go to, the repository's Installers folder by default, which git ignores them in.
-param([string] $Destination = (Join-Path $PSScriptRoot '..'))
+# -BuildStamp gives every publish of the run one build number (Directory.Build.props), this run's start by default, as
+# Directory.Build.props makes it, 2026.11.29.1605, so that a WASP zip's files of WebLingo's are the WebLingo zip's own;
+# each publish taking its own minute, WASP's published a minute after WebLingo's had every assembly built again,
+# differing, and copied into WASP's zip as its own (the task "One Build Number for a Run of the Packages").
+param([string] $Destination = (Join-Path $PSScriptRoot '..'), [string] $BuildStamp)
 $ErrorActionPreference = 'Stop'
+if (!$BuildStamp) {
+    $now = Get-Date
+    $BuildStamp = '{0}.{1}.{2}.{3}' -f $now.Year, $now.Month, $now.Day, ($now.Hour * 100 + $now.Minute)
+}
+if ($BuildStamp -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){3}$') { throw "-BuildStamp $BuildStamp is not four numbers." }
+Write-Host "Build number $BuildStamp"
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $solution = Join-Path $repository 'WebLingo'
@@ -30,11 +40,11 @@ $Destination = (Resolve-Path $Destination).Path
 $staging = Join-Path ([IO.Path]::GetTempPath()) ('weblingo-installers-' + [Guid]::NewGuid().ToString('N'))
 
 # A project published for Windows on an architecture, keeping only what runs: no symbols, nor SqlClient's messages in
-# other languages, each a folder of resources alone.
+# other languages, each a folder of resources alone; with the run's build number.
 function Publish-Project([string] $project, [string] $architecture, [string] $kind, [string] $folder) {
     $selfContained = if ($kind -eq 'self-contained') { 'true' } else { 'false' }
     dotnet publish (Join-Path $solution $project) -c Release -r "win-$architecture" --self-contained $selfContained `
-        -o $folder "-p:PublishProfileFullPath=$profile"
+        -o $folder "-p:PublishProfileFullPath=$profile" "-p:BuildStamp=$BuildStamp"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
