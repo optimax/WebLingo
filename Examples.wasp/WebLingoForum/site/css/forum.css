@@ -5,22 +5,26 @@
   --text: #1d232a; --muted: #5c6670; --border: #d9dee3;
 }
 
+/* The type a size larger than the browser's, and a phone's larger still, below; the pages' width, padding and spaces
+   kept tight, so that more of a page is its content (the owner's request, 30 November 2026). Every size is in rem, so
+   that it follows the type. */
+html { font-size: 106.25%; }
 * { box-sizing: border-box; }
-body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--background); }
+body { margin: 0; font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--background); }
 a { color: var(--accent); }
-main { max-width: 64rem; margin: 0 auto; padding: 1rem; }
-h1 { font-size: 1.6rem; margin: 0.5rem 0 1rem; }
-h2 { font-size: 1.15rem; margin: 0; padding: 0.5rem 0.75rem; color: var(--accent-text); background: var(--accent); border-radius: 6px 6px 0 0; }
+main { max-width: 76rem; margin: 0 auto; padding: 0.75rem 1rem; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0.25rem 0 0.6rem; }
+h2 { font-size: 1.15rem; margin: 0; padding: 0.4rem 0.65rem; color: var(--accent-text); background: var(--accent); border-radius: 6px 6px 0 0; }
 
 header.site { background: var(--accent); color: var(--accent-text); }
-header.site .bar { max-width: 64rem; margin: 0 auto; padding: 0.6rem 1rem; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: center; }
+header.site .bar { max-width: 76rem; margin: 0 auto; padding: 0.6rem 1rem; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: center; }
 header.site .name { color: var(--accent-text); font-size: 1.6rem; font-weight: 600; text-decoration: none; }
 header.site .description { opacity: 0.85; }
-footer.site { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; color: var(--muted); font-size: 0.875rem; }
+footer.site { max-width: 76rem; margin: 1rem auto 1.25rem; padding: 0 1rem; color: var(--muted); font-size: 0.875rem; }
 
 /* The trail above a page, as breadcrumbs look (the owner's request, 30 November 2026): Home with its house, a chevron
    between each step, and the page itself last, in the text's colour, not a link. */
-nav.crumbs ol { list-style: none; margin: 0 0 0.75rem; padding: 0; display: flex; flex-wrap: wrap; align-items: center; row-gap: 0.2rem; font-size: 0.875rem; color: var(--muted); }
+nav.crumbs ol { list-style: none; margin: 0 0 0.4rem; padding: 0; display: flex; flex-wrap: wrap; align-items: center; row-gap: 0.2rem; font-size: 0.875rem; color: var(--muted); }
 nav.crumbs li { display: inline-flex; align-items: center; min-width: 0; }
 nav.crumbs li + li::before { content: ""; flex-shrink: 0; width: 1rem; height: 1rem; margin: 0 0.35rem; background: currentColor; opacity: 0.6; -webkit-mask: var(--chevron) center / contain no-repeat; mask: var(--chevron) center / contain no-repeat; }
 nav.crumbs { --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E"); --house: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10.5L12 3l9 7.5'/%3E%3Cpath d='M5 9v12h14V9'/%3E%3Cpath d='M10 21v-6h4v6'/%3E%3C/svg%3E"); }
@@ -30,37 +34,37 @@ nav.crumbs a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 nav.crumbs .home { display: inline-flex; align-items: center; gap: 0.35rem; }
 nav.crumbs .home::before { content: ""; flex-shrink: 0; width: 1.05rem; height: 1.05rem; background: currentColor; -webkit-mask: var(--house) center / contain no-repeat; mask: var(--house) center / contain no-repeat; }
 nav.crumbs [aria-current="page"] { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note { color: var(--muted); font-size: 0.875rem; margin: 0.15rem 0 0; }
+.note { color: var(--muted); font-size: 0.875rem; margin: 0.05rem 0 0; }
 .notice { padding: 0.5rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .tag { display: inline-block; font-size: 0.75rem; padding: 0 0.4rem; border-radius: 4px; color: var(--accent-text); background: var(--muted); }
 
-.category { margin-bottom: 1.5rem; }
+.category { margin-bottom: 1rem; }
 table.list { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); }
-table.list td { padding: 0.6rem 0.75rem; border-top: 1px solid var(--border); vertical-align: top; }
-table.list td.count { width: 9rem; color: var(--muted); font-size: 0.875rem; }
+table.list td { padding: 0.4rem 0.65rem; border-top: 1px solid var(--border); vertical-align: top; }
+table.list td.count { width: 8rem; color: var(--muted); font-size: 0.875rem; }
 table.list td.last { width: 16rem; }
 table.list a.board, table.list a.topic { font-weight: 600; }
 table.list tr.pinned { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 
-.post { display: flex; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 1rem; }
-.post .author { width: 11rem; flex-shrink: 0; padding: 0.75rem; border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+.post { display: flex; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 0.6rem; }
+.post .author { width: 10rem; flex-shrink: 0; padding: 0.55rem 0.65rem; border-right: 1px solid var(--border); display: flex; flex-direction: column; }
 .post .author .name { font-weight: 600; }
-.post .content { padding: 0.75rem; min-width: 0; flex: 1; }
-.post .body { margin-top: 0.5rem; overflow-wrap: anywhere; }
-.post .signature { margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.875rem; }
-.post .actions { margin: 0.75rem 0 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.875rem; }
+.post .content { padding: 0.55rem 0.75rem; min-width: 0; flex: 1; }
+.post .body { margin-top: 0.3rem; overflow-wrap: anywhere; }
+.post .signature { margin-top: 0.5rem; padding-top: 0.35rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.875rem; }
+.post .actions { margin: 0.5rem 0 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.875rem; }
 
 /* A post's Markdown, as its renderer writes it (Documents/weblingo-forum.md, section 3.7). */
 .body > :first-child { margin-top: 0; }
 .body > :last-child { margin-bottom: 0; }
-.body p, .body ul, .body ol, .body pre, .body blockquote { margin: 0 0 0.75rem; }
+.body p, .body ul, .body ol, .body pre, .body blockquote { margin: 0 0 0.6rem; }
 .body h3, .body h4, .body h5, .body h6 { margin: 1rem 0 0.5rem; }
 .body blockquote { padding: 0.25rem 0.75rem; border-left: 3px solid var(--border); color: var(--muted); }
 .body pre { padding: 0.5rem 0.75rem; overflow-x: auto; background: var(--background); border: 1px solid var(--border); border-radius: 4px; }
 .body code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; }
 .body img { max-width: 100%; }
 
-.tools { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.5rem 0; }
+.tools { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.4rem 0; }
 .tools form { display: inline; margin: 0; }
 a.button { display: inline-block; text-decoration: none; }
 a.tag.new { background: var(--accent); text-decoration: none; }
@@ -68,15 +72,15 @@ form.form.wide { max-width: none; }
 form.form textarea { min-height: 10rem; resize: vertical; }
 .buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
 form.form > .buttons > button.secondary { color: var(--accent); background: var(--surface); border: 1px solid var(--accent); }
-.preview, .quoted { margin-bottom: 1rem; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.preview, .quoted { margin-bottom: 0.75rem; padding: 0.6rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .preview { border-style: dashed; }
 .preview h2.plain { margin-top: 0; }
-#reply { margin-top: 1.5rem; }
+#reply { margin-top: 1rem; }
 
-details.moderation { margin: 0.5rem 0; padding: 0.5rem 0.75rem; background: var(--surface); border: 1px dashed var(--border); border-radius: 6px; }
+details.moderation { margin: 0.4rem 0; padding: 0.4rem 0.65rem; background: var(--surface); border: 1px dashed var(--border); border-radius: 6px; }
 details.moderation summary { cursor: pointer; font-weight: 600; }
 button.secondary { font: inherit; padding: 0.3rem 0.8rem; color: var(--accent); background: var(--surface); border: 1px solid var(--accent); border-radius: 4px; cursor: pointer; }
-article.report { margin-bottom: 1rem; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+article.report { margin-bottom: 0.6rem; padding: 0.55rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 article.report .reason { font-weight: 600; }
 table.log td form { display: inline; margin-left: 0.5rem; }
 
@@ -90,10 +94,10 @@ form.form fieldset.colors input[type=color] { width: 2.5rem; height: 1.8rem; pad
 table.permissions th, table.permissions td { text-align: center; }
 table.permissions th:first-child, table.permissions td:first-child { text-align: left; }
 ul.admin li { margin-bottom: 0.5rem; }
-article.message { margin-bottom: 1rem; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+article.message { margin-bottom: 0.6rem; padding: 0.55rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 article.message.new { border-left: 4px solid var(--accent); }
 table.list tr.new a.conversation { font-weight: 700; }
-article.result { margin-bottom: 0.75rem; padding: 0.6rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+article.result { margin-bottom: 0.5rem; padding: 0.5rem 0.65rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 article.result a.topic { font-weight: 600; }
 article.result p { margin: 0.25rem 0 0; }
 markdown-editor.markdown { border: 1px solid var(--border); border-radius: 4px; font-weight: normal; }
@@ -115,7 +119,7 @@ button.primary { font: inherit; margin-top: 0.5rem; padding: 0.4rem 1rem; color:
    the header's too. */
 header.site nav.account { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
 header.site nav.menu { background: color-mix(in srgb, var(--accent) 78%, #000); border-top: 1px solid color-mix(in srgb, var(--accent-text) 14%, transparent); }
-header.site nav.menu .links { max-width: 64rem; margin: 0 auto; padding: 0.4rem 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem; min-height: 2.1rem; }
+header.site nav.menu .links { max-width: 76rem; margin: 0 auto; padding: 0.4rem 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem; min-height: 2.1rem; }
 header.site nav form { display: flex; margin: 0; }
 header.site nav a, header.site nav button.link { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.75rem; border-radius: 999px; color: var(--accent-text); font: inherit; font-size: 0.95rem; font-weight: 500; line-height: 1.4; text-decoration: none; opacity: 0.88; transition: background-color 0.15s, opacity 0.15s; }
 header.site nav a:hover, header.site nav button.link:hover { background: color-mix(in srgb, var(--accent-text) 14%, transparent); opacity: 1; }
@@ -148,8 +152,8 @@ header.site nav a[href="/account/sign-up"] { --icon: url("data:image/svg+xml,%3C
 }
 button.link { background: none; border: none; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
 
-h2.plain { color: var(--text); background: none; padding: 0; margin: 1.5rem 0 0.5rem; }
-form.form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 28rem; padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+h2.plain { color: var(--text); background: none; padding: 0; margin: 1rem 0 0.4rem; }
+form.form { display: flex; flex-direction: column; gap: 0.6rem; max-width: 28rem; padding: 0.85rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 form.form label { display: flex; flex-direction: column; gap: 0.25rem; font-weight: 600; }
 form.form label > input, form.form label > select, form.form label > textarea { font: inherit; font-weight: normal; padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; }
 form.form > button, form.form > .buttons > button, .button { align-self: flex-start; font: inherit; padding: 0.4rem 1rem; color: var(--accent-text); background: var(--accent); border: none; border-radius: 4px; cursor: pointer; }
@@ -157,10 +161,13 @@ form.form .note { font-weight: normal; }
 .problems { padding: 0.5rem 0.75rem; color: #8a1c1c; background: #fdecec; border: 1px solid #f3c1c1; border-radius: 6px; margin-bottom: 0.75rem; }
 .problems p { margin: 0.15rem 0; }
 .notice { margin-bottom: 0.75rem; }
-table.list th { text-align: left; padding: 0.5rem 0.75rem; color: var(--muted); font-weight: 600; font-size: 0.875rem; }
+table.list th { text-align: left; padding: 0.35rem 0.65rem; color: var(--muted); font-weight: 600; font-size: 0.875rem; }
 ul.facts { padding-left: 1.2rem; color: var(--muted); }
 
 @media (max-width: 40rem) {
+  html { font-size: 112.5%; }
+  main { padding: 0.5rem 0.5rem 0.75rem; }
+  footer.site { padding: 0 0.5rem; }
   table.list td.count, table.list td.last { display: none; }
   .post { flex-direction: column; }
   .post .author { width: auto; border-right: none; border-bottom: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; gap: 0 0.75rem; }

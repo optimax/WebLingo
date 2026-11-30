@@ -146,7 +146,7 @@ public sealed class ForumTests
                 Assert.Contains("The Acme Tea Club, on WebLingo Forum", home);
                 Assert.Contains("Welcome to the forum", home);
                 Assert.Contains("font-family: Georgia", (await anna.Get("/css/custom.css")).Item2);
-                Assert.Contains("h1 { font-size: 1.6rem;", (await anna.Get("/css/forum.css")).Item2);
+                Assert.Contains("h1 { font-size: 1.5rem;", (await anna.Get("/css/forum.css")).Item2);
                 var (_, rules) = await anna.Get("/rules");
                 Assert.Contains("<title>Rules · WASP Forum</title>", rules);
                 Assert.Contains("<h1>The club's rules</h1>", rules);
