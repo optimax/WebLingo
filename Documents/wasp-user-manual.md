@@ -47,8 +47,8 @@ To serve a site you need `wasp`, WASP's command line, which WebLingo's installer
 the packages on the repository's [releases page](https://github.com/optimax/WebLingo/releases):
 
 - On Windows, WebLingo's zip, then WASP's zip of the same version, processor and kind, as its `readme.md` says: its
-  `iis-install.wlg` makes IIS run WASP's sites (section 17), and, given `iis=no`, installs `wasp` alone, for
-  `wasp serve`, leaving IIS as it is.
+  `Install WASP.bat`, double-clicked, runs its `iis-install.wlg` as administrator, which makes IIS run WASP's sites
+  (section 17), and, given `iis=no` from a console, installs `wasp` alone, for `wasp serve`, leaving IIS as it is.
 - On Linux, WebLingo's archive or its Debian package, which install `wasp`, `weblingo` and the standard modules, with
   .NET's runtime, in `/opt/weblingo`, as their `readme.md` says.
 
@@ -1538,10 +1538,10 @@ WebLingo is installed **once on a server**, and every site uses it, as PHP is in
 holds only its own files, its pages beside its `web.config`.
 
 Once for the server, from the release's zips, those of the server's processor: install WebLingo from its zip, as its
-`readme.md` says, then WASP from its zip of the same version, processor and kind, running its `iis-install.wlg` as
-administrator, as its `readme.md` says. It turns IIS on where it is off, installs the ASP.NET Core Hosting Bundle where
-IIS lacks the ASP.NET Core Module, and puts `wasp` beside `weblingo`, in `C:\Program Files\WebLingo`. Then go on with
-each site, at step 4.
+`readme.md` says, then WASP from its zip of the same version, processor and kind, double-clicking its
+`Install WASP.bat`, which runs its `iis-install.wlg` as administrator, as its `readme.md` says. It turns IIS on where it
+is off, installs the ASP.NET Core Hosting Bundle where IIS lacks the ASP.NET Core Module, and puts `wasp` beside
+`weblingo`, in `C:\Program Files\WebLingo`. Then go on with each site, at step 4.
 
 Or once for the server, from the repository:
 

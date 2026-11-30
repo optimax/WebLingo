@@ -50,7 +50,7 @@ Each a task of `TO-DO.md`, of the title "Beta Release, Part N: …", under the t
 3. **How testers report.** GitHub's issue forms for a bug and for a question, and `CONTRIBUTING.md`, saying how to
    report and what is accepted.
 4. **The release candidate tried here.** The candidate's zips installed on this machine as a tester installs them,
-   `Install WebLingo.bat` and WASP's `iis-install.wlg`, and its sites tried under IIS: the examples, the forum, and a
+   `Install WebLingo.bat` and WASP's `Install WASP.bat`, and its sites tried under IIS: the examples, the forum, and a
    debugger attached to a running site.
 5. **The release.** The name checked, the tag made, the release drafted with its packages, checksums and notes, and
    published by the owner. The name checked on 28 November 2026, no live WEBLINGO mark found, and kept: the beta goes

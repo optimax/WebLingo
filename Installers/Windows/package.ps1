@@ -11,7 +11,8 @@
 # WebLingo's folder, C:\Program Files\WebLingo, or for x86 on 64-bit Windows C:\Program Files (x86)\WebLingo, and puts on
 # the machine's PATH; WASP's the folder WASP, what wasp adds to them, which iis-install.wlg installs there, once IIS has what
 # it needs to run wasp, with wasp-needs.json, the SHA-256 of each file of WebLingo's that wasp needs, as this run made
-# it, and add-wasp-site.wlg, to add a site. The scripts are the repository's, from its Scripts folder, and readme.md, a
+# it, Install WASP.bat, which runs iis-install.wlg as administrator by a double-click, and add-wasp-site.wlg, to add a
+# site. The scripts are the repository's, from its Scripts folder, and readme.md, a
 # human's steps, this folder's readme.md and wasp-readme.md.
 # Run it on a machine with the .NET 10 SDK, from any folder:
 #   powershell -ExecutionPolicy Bypass -File Installers\Windows\package.ps1
@@ -196,6 +197,7 @@ try {
                 Copy-Item (Join-Path $repository "Scripts/$script") $waspRoot
             }
             Copy-Item (Join-Path $PSScriptRoot 'wasp-readme.md') (Join-Path $waspRoot 'readme.md')
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install WASP.bat') -Destination $waspRoot
             Copy-Item -LiteralPath (Join-Path $repository 'LICENSE') -Destination $waspRoot
             Copy-Item -LiteralPath (Join-Path $repository 'THIRD_PARTY_NOTICES.md') -Destination $waspRoot
             New-Zip $waspRoot (Join-Path $Destination "$waspName.zip")

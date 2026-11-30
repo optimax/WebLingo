@@ -1,9 +1,10 @@
 # WASP for Windows and IIS
 
 WASP, Web Application Server Pages, serves sites written in WebLingo: pages, `.wasp` files, and handlers, `.wlg` files,
-as PHP serves PHP's. This zip holds `wasp` and `iis-install.wlg`, a script that makes this machine's IIS run WASP's
-sites, and installs `wasp` beside `weblingo`, in WebLingo's folder, `C:\Program Files\WebLingo`, where every site
-finds it, or, for the zips for x86, on 64-bit Windows, `C:\Program Files (x86)\WebLingo`.
+as PHP serves PHP's. This zip holds `wasp` and `Install WASP.bat`, which runs `iis-install.wlg`, a script that makes
+this machine's IIS run WASP's sites, and installs `wasp` beside `weblingo`, in WebLingo's folder,
+`C:\Program Files\WebLingo`, where every site finds it, or, for the zips for x86, on 64-bit Windows,
+`C:\Program Files (x86)\WebLingo`.
 
 It needs WebLingo installed first, from WebLingo's zip of the same version, processor and kind: `…-win-x64-…` with
 WebLingo's `…-win-x64-…`, `…-win-arm64-…` with its `…-win-arm64-…`, `…-win-x86-…` with its `…-win-x86-…`,
@@ -18,19 +19,24 @@ its `web.config` then runs `C:\Program Files (x86)\WebLingo\wasp.exe`.
 1. Install WebLingo, from its zip, as its `readme.md` says.
 2. If this zip was downloaded, unblock it: right-click it, **Properties**, tick **Unblock**, **OK**. Then unzip it:
    right-click it, **Extract All…**, **Extract**.
-3. Open a console as administrator: press the Windows key, type `cmd`, then choose **Run as administrator**.
-4. In that console, go to the unzipped folder, the one that holds this `readme.md`, and run:
+3. In the unzipped folder, the one that holds this `readme.md`, double-click **Install WASP.bat**, and approve the
+   administrator prompt. It runs `iis-install.wlg` as administrator, with the `weblingo` WebLingo installed, in a window
+   of its own, which writes each step, takes a few minutes where it turns IIS on, and waits for a key when it finishes.
 
-   ```bat
-   cd /d "%USERPROFILE%\Downloads\WASP-0.26-win-x64-self-contained"
-   weblingo run iis-install.wlg
-   ```
+### From a console
 
-   with the folder's own name, which is the zip's. It takes a few minutes where it turns IIS on, and writes each step.
+`Install WASP.bat` runs `weblingo run iis-install.wlg`. To give `iis-install.wlg` the options below, run it yourself:
+open a console as administrator (press the Windows key, type `cmd`, then choose **Run as administrator**), go to the
+unzipped folder, and run it, with the folder's own name, which is the zip's:
+
+```bat
+cd /d "%USERPROFILE%\Downloads\WASP-0.26-win-x64-self-contained"
+weblingo run iis-install.wlg
+```
 
 ### Without IIS
 
-To serve sites with `wasp serve`, WebLingo's own web server, without IIS, give it `iis=no`, in the same console:
+To serve sites with `wasp serve`, WebLingo's own web server, without IIS, give it `iis=no`, in that console:
 
 ```bat
 weblingo run iis-install.wlg iis=no

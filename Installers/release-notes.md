@@ -16,8 +16,9 @@ On **Windows**, WebLingo's zip, and, to serve web pages, WASP's zip of the same 
 
 The `…-framework-dependent.zip` ones are smaller, and need .NET 10's runtime installed, and WASP's ASP.NET Core's too.
 Install them as their `readme.md` says: [WebLingo's](https://github.com/optimax/WebLingo/blob/v@VERSION@/Installers/Windows/readme.md),
-then [WASP's](https://github.com/optimax/WebLingo/blob/v@VERSION@/Installers/Windows/wasp-readme.md), which installs it
-for IIS or, with `iis=no`, for `wasp serve` alone.
+then [WASP's](https://github.com/optimax/WebLingo/blob/v@VERSION@/Installers/Windows/wasp-readme.md): each is installed
+by a double-click, WebLingo's on its `Install WebLingo.bat`, WASP's on its `Install WASP.bat`, which installs it for IIS,
+or, from a console with `iis=no`, for `wasp serve` alone.
 
 On **Linux**, one package installs `weblingo` and `wasp` together, with .NET's runtime:
 

@@ -34,7 +34,8 @@ Other apps' registrations and the app explicitly chosen in Windows for `.wl` are
 On a machine without WebLingo, its installer's zips install it, `weblingo` and the standard modules, each with
 `install.wlg` and the scripts it shares, which `../Installers/Windows/package.ps1` makes and its `readme.md` explains;
 one holds .NET's runtime too, and the other needs it installed. WASP's zips, made with them, then make IIS run
-WASP's sites, with `iis-install.wlg`, as `../Installers/Windows/wasp-readme.md` explains. On a server that builds
+WASP's sites, with `iis-install.wlg`, which their `Install WASP.bat` runs as administrator by a double-click, as
+`../Installers/Windows/wasp-readme.md` explains. On a server that builds
 WebLingo from this repository, `wasp` with it:
 
 With IIS turned on, and the ASP.NET Core Hosting Bundle for .NET 10 installed after it (`Examples.wasp/README.md`, example1,
