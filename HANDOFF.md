@@ -45,9 +45,15 @@ a module joined while the program runs kept its native members' built-ins by its
 with "The object was collected while in use", fixed by the heap keeping them as roots (`Documents/implementation.md`,
 section 11, "A Module Joined While the Program Runs Moves Every Index It Holds"). `iis-install.wlg`'s IIS path, its
 administrator-only calls replaced, was run here on a heap that collects every 16 units, which found the second fault
-and passes with its fix. Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
-template files the closest use; the owner keeps the name for the beta, a lawyer's clearance before a wider launch. The
-release waits for part 4, and for the tag's go-ahead.
+and passes with its fix. WASP's zips now have `Install WASP.bat`, which installs it by a double-click (`0d59f38`).
+The candidate made from `0d59f38`, x64 framework-dependent, installed by the owner with its two bats on 29 November
+2026, served under IIS, over HTTPS, every page linked from the examples' home pages, two levels deep, 55 in all, and
+16 of the forum's to a visitor, a search among them, all 200; and `wasp --debug-adapter` attached to example1's running
+`wasp`, stopped a request at a breakpoint in `index.wasp`, showed its variable and let it go on. The examples deployed
+under `C:\WWW` were copies from 18 November, `.wl` handlers among them, example2's failing with WL2001 for `write`,
+and were brought up to the repository's, their databases kept. Part 5's name check found no live WEBLINGO trademark,
+and Livelink's "WebLingo" template files the closest use; the owner keeps the name for the beta, a lawyer's clearance
+before a wider launch. The release waits for `main` pushed, and for the tag's go-ahead.
 
 ## Debugging WASP pages
 
