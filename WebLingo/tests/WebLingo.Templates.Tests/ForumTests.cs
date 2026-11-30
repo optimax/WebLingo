@@ -258,12 +258,14 @@ public sealed class ForumTests
                 Assert.Contains("--accent: #2a6f97;", home);
                 Assert.Contains("<section class=\"category\" id=\"category-1\">\n  <h2>General</h2>", home);
                 Assert.Contains("<a class=\"board\" href=\"/board?id=1\">Welcome</a>", home);
+                Assert.Contains("<ol>\n    <li><span class=\"home\" aria-current=\"page\">Home</span></li>\n  </ol>", home);
                 Assert.Contains("<td class=\"count\">31 topics<br>75 posts</td>", home);
                 Assert.Contains("<a href=\"/topic?id=31\">Topic 30</a><br>\n    <span class=\"note\">by Anna, 2 January 2026, 06:01</span>", home);
 
                 // A board: the pinned topic first, then the latest; 25 of 31 topics on its first page, the rest on its second.
                 var board = await Page("/board?id=1");
-                Assert.Contains("<a href=\"/\">Home</a> › <a href=\"/#category-1\">General</a>", board);
+                Assert.Contains("<li><a class=\"home\" href=\"/\">Home</a></li>\n    <li><a href=\"/#category-1\">General</a></li>\n"
+                    + "    <li><span aria-current=\"page\">Welcome</span></li>", board);
                 var welcome = board.IndexOf("Welcome to the forum", StringComparison.Ordinal);
                 var thirtieth = board.IndexOf(">Topic 30<", StringComparison.Ordinal);
                 var seventh = board.IndexOf(">Topic 7<", StringComparison.Ordinal);
@@ -284,7 +286,7 @@ public sealed class ForumTests
                 // A topic: 20 of its 45 posts a page, numbered, its text escaped, its views counted.
                 var topic = await Page("/topic?id=2&page=3");
                 Assert.Contains("<title>Topic 1 · WASP Forum</title>", topic);
-                Assert.Contains("› <a href=\"/board?id=1\">Welcome</a>", topic);
+                Assert.Contains("<li><a href=\"/board?id=1\">Welcome</a></li>", topic);
                 Assert.Contains("<a href=\"#post-", topic);
                 Assert.Contains(">#41</a>", topic);
                 Assert.Contains(">#45</a>", topic);
@@ -720,7 +722,7 @@ public sealed class ForumTests
         // move with it.
         (status, body, at) = await anna.Post("/mod/topic", ("topic", "32"), ("action", "move"), ("board", "2"));
         Assert.Equal((HttpStatusCode.OK, "/topic?id=32"), (status, at));
-        Assert.Contains("› <a href=\"/board?id=2\">Staff</a>", body);
+        Assert.Contains("<li><a href=\"/board?id=2\">Staff</a></li>", body);
         var home = (await anna.Get("/")).Item2;
         Assert.Contains("<td class=\"count\">31 topics<br>75 posts</td>", home);
         Assert.Contains("<td class=\"count\">1 topic<br>4 posts</td>", home);

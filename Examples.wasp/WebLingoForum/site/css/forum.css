@@ -18,7 +18,18 @@ header.site .name { color: var(--accent-text); font-size: 1.6rem; font-weight: 6
 header.site .description { opacity: 0.85; }
 footer.site { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; color: var(--muted); font-size: 0.875rem; }
 
-.crumbs { font-size: 0.9rem; color: var(--muted); margin-bottom: 0.5rem; }
+/* The trail above a page, as breadcrumbs look (the owner's request, 30 November 2026): Home with its house, a chevron
+   between each step, and the page itself last, in the text's colour, not a link. */
+nav.crumbs ol { list-style: none; margin: 0 0 0.75rem; padding: 0; display: flex; flex-wrap: wrap; align-items: center; row-gap: 0.2rem; font-size: 0.875rem; color: var(--muted); }
+nav.crumbs li { display: inline-flex; align-items: center; min-width: 0; }
+nav.crumbs li + li::before { content: ""; flex-shrink: 0; width: 1rem; height: 1rem; margin: 0 0.35rem; background: currentColor; opacity: 0.6; -webkit-mask: var(--chevron) center / contain no-repeat; mask: var(--chevron) center / contain no-repeat; }
+nav.crumbs { --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E"); --house: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10.5L12 3l9 7.5'/%3E%3Cpath d='M5 9v12h14V9'/%3E%3Cpath d='M10 21v-6h4v6'/%3E%3C/svg%3E"); }
+nav.crumbs a { color: var(--accent); text-decoration: none; border-radius: 3px; }
+nav.crumbs a:hover { text-decoration: underline; text-underline-offset: 2px; }
+nav.crumbs a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+nav.crumbs .home { display: inline-flex; align-items: center; gap: 0.35rem; }
+nav.crumbs .home::before { content: ""; flex-shrink: 0; width: 1.05rem; height: 1.05rem; background: currentColor; -webkit-mask: var(--house) center / contain no-repeat; mask: var(--house) center / contain no-repeat; }
+nav.crumbs [aria-current="page"] { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note { color: var(--muted); font-size: 0.875rem; margin: 0.15rem 0 0; }
 .notice { padding: 0.5rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .tag { display: inline-block; font-size: 0.75rem; padding: 0 0.4rem; border-radius: 4px; color: var(--accent-text); background: var(--muted); }
