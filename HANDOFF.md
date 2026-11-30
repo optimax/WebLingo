@@ -55,7 +55,25 @@ and were brought up to the repository's, their databases kept. Part 5's name che
 and Livelink's "WebLingo" template files the closest use; the owner keeps the name for the beta, a lawyer's clearance
 before a wider launch. `main` was pushed at `a4fe7de`, CI passing on both platforms, and the tag `v0.26` at it
 (30 November 2026): the release's run, 46377216035, passed every job and made the draft pre-release, "WebLingo
-0.26, a beta", its 16 packages, `SHA256SUMS` and notes, which waits for the owner to read and publish it.
+0.26, a beta", its 16 packages, `SHA256SUMS` and notes, which waits for the owner to read and publish it (`TO-DO.md`,
+"Beta Release, Part 5", Q4, answered (a), the owner to publish it and say "done"; GitHub's API still listed no release
+on 30 November 2026, 19:02 UTC). Once published: check it is public and its packages match `SHA256SUMS`, record it
+here, and close the beta's tasks. The draft was made from `a4fe7de`, before the forum's changes of that day and the
+scripts' `std:process` change (`72ab0ac`), which `main` has, pushed at `f08f4c6`, CI passing there on Windows and
+Linux, the Linux installer's job among them (run 46508548082); a later beta carries them.
+
+How the products are to be announced and promoted is planned in `Documents/marketing-plan.md` (`36ca9d3`): the
+private beta, a launch, the three months after, and, in its section 9, what the owner decides first.
+
+## macOS
+
+`Documents/macos-support.md` (`f08f4c6`): WebLingo and WASP on macOS, arm64 and x64, as on Linux, its three parts each a
+task of `TO-DO.md`; CI on macOS on every push and the package unsigned for the beta, the owner's answers of 30 November
+2026. Part 1's first step, `macos-latest` in `.github/workflows/build.yml`'s matrix, with `Documents/implementation.md`
+saying so, is the local branch `claude/macos-support` (`1df8a4d`), not on `main`, so that `main`'s CI stays green until
+macOS passes; nothing has been built or run on a Mac, and there is none here. It waits for the owner's go-ahead to push
+the branch (part 1's Q1). Expected to fail first: `std:process` on macOS uses .NET's `Process`, which leaves a
+program's descendants running (`DotNetProcessRunner`), and tests written for Linux that mean any system but Windows.
 
 ## Debugging WASP pages
 
@@ -726,11 +744,24 @@ values counted from its start each time, so the renderer reads an array of a lin
 The branch `claude/forum-writing` on GitHub holds part 3 unfinished (`9093b78`), which `main` has whole, in one commit,
 instead: it may be deleted there.
 
-The pilot, "WASP Pilot: the Forum in Real Use", served it under IIS here for the owner's own use from 27 November 2026,
-until the owner ended it on 28 November 2026, its log of warnings and errors never written; the forum's site fails
-until WASP is installed again from the release candidate (the beta's part 4), its files and database kept in `C:\WWW`.
+The owner's changes of 30 November 2026, each a task of `TO-DO.md`, now in `DONE.md`, and each in
+`Documents/weblingo-forum.md`: the forum named WASP Forum, "Powered by WASP", its header as the owner's mockup, a band
+of rounded tabs with icons, the page's section lit (`2e46d92`, `4cd17df`); the private messages called so on every
+link and page (`413e2ad`); the trail above a page as breadcrumbs (`ce8706d`); the pages denser and their type larger,
+17 px, 18 on a phone, the column 1292 px (`de098cd`); the members' list and a member's page for members alone, a guest
+sent to sign in (`214a777`, the page with the list a guess, marked so); a topic pinned and locked as a moderator starts
+it (`6dc0e5a`); and a board made members only, or opened to guests, by its moderators, through the guests' see and
+read (`e9b63ae`, `/mod/board`). Pinning and locking a topic, which the owner asked for too, were there since part 4.
+Open: "Topic and Forum Off-line", whose Q1 asks whether deleting a topic, which hides it and is undone, is renamed
+taking it off-line, and Q2 what the administrator's "entire forum" is, a board or the whole site.
+
+It is served under IIS here, at `https://forum.wasp.localhost/` from `C:\WWW\forum`, by WASP installed from the
+beta's release candidate: its site the repository's at `f08f4c6` but its own `wasp.config` (30 November 2026), each copy
+made with the owner's yes, the files it replaced backed up first. Its log folder, `C:\WWW\forum\data\logs`, has not
+been written. The pilot, "WASP Pilot: the Forum in Real Use", ended on 28 November 2026.
 
 The last full suite, on Windows, in Release (25 November 2026, MySQL's and PostgreSQL's tests among them): 3,661 tests
-passing, none skipped, with the forum's parts 1 to 7 and strings read by their index. Linux not tried since `2e27309`:
-the forum's design, the build number, the forum's parts 1 to 7 and strings read by their index were tried on Windows
-only.
+passing, none skipped, with the forum's parts 1 to 7 and strings read by their index. Since, each change was checked by
+the tests it could affect: for the forum's of 30 November 2026, `ForumTests`, 7 of 7, on SQLite, SQL Server, MySQL and
+PostgreSQL and under nginx, and the forum's own tests, 71 of 71, on Windows; and by CI at `f08f4c6`, passing on
+Windows and Linux, the Linux installer's job among them (run 46508548082).
