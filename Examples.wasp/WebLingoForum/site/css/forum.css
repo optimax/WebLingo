@@ -13,7 +13,7 @@ h1 { font-size: 1.6rem; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.15rem; margin: 0; padding: 0.5rem 0.75rem; color: var(--accent-text); background: var(--accent); border-radius: 6px 6px 0 0; }
 
 header.site { background: var(--accent); color: var(--accent-text); }
-header.site .bar { max-width: 64rem; margin: 0 auto; padding: 0.75rem 1rem; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; }
+header.site .bar { max-width: 64rem; margin: 0 auto; padding: 0.9rem 1rem 0.75rem; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; }
 header.site .name { color: var(--accent-text); font-size: 1.35rem; font-weight: 600; text-decoration: none; }
 header.site .description { opacity: 0.85; }
 footer.site { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; color: var(--muted); font-size: 0.875rem; }
@@ -97,9 +97,41 @@ button.primary { font: inherit; margin-top: 0.5rem; padding: 0.4rem 1rem; color:
 .pages a, .pages strong { padding: 0.1rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); text-decoration: none; }
 .pages strong { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
 
-header.site nav.account { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: baseline; }
-header.site nav.account a, header.site nav.account button.link { color: var(--accent-text); }
-header.site nav.account form { display: inline; margin: 0; }
+/* The menu: a band of its own under the forum's name, left-aligned, each link a rounded tab with its icon, drawn
+   in the band's text colour by a mask, the page's section lit. Its colours come from the forum's own, so that a
+   forum's colours set on its settings page set the menu's too. */
+header.site nav.menu { background: color-mix(in srgb, var(--accent) 78%, #000); border-top: 1px solid color-mix(in srgb, var(--accent-text) 14%, transparent); }
+header.site nav.menu .links { max-width: 64rem; margin: 0 auto; padding: 0.4rem 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem; }
+header.site nav.menu form { display: flex; margin: 0; }
+header.site nav.menu a, header.site nav.menu button.link { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.75rem; border-radius: 999px; color: var(--accent-text); font: inherit; font-size: 0.925rem; font-weight: 500; line-height: 1.4; text-decoration: none; opacity: 0.88; transition: background-color 0.15s, opacity 0.15s; }
+header.site nav.menu a:hover, header.site nav.menu button.link:hover { background: color-mix(in srgb, var(--accent-text) 14%, transparent); opacity: 1; }
+header.site nav.menu a:focus-visible, header.site nav.menu button.link:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; opacity: 1; }
+header.site nav.menu .divider { width: 1px; height: 1.4rem; margin: 0 0.45rem; background: color-mix(in srgb, var(--accent-text) 30%, transparent); }
+header.site nav.menu a[href^="/members/member"] { font-weight: 600; opacity: 1; background: color-mix(in srgb, var(--accent-text) 10%, transparent); }
+header.site[data-path="/search"] nav.menu a[href="/search"],
+header.site[data-path^="/members"] nav.menu a[href="/members"],
+header.site[data-path^="/messages"] nav.menu a[href="/messages"],
+header.site[data-path^="/account/"] nav.menu a[href="/account/profile"],
+header.site[data-path^="/account/sign-in"] nav.menu a[href^="/account/sign-in"],
+header.site[data-path^="/account/sign-up"] nav.menu a[href="/account/sign-up"],
+header.site[data-path^="/mod/"] nav.menu a[href="/mod/reports"],
+header.site[data-path^="/admin"] nav.menu a[href="/admin"] { background: color-mix(in srgb, var(--accent-text) 24%, transparent); font-weight: 600; opacity: 1; }
+header.site nav.menu :is(a[href="/search"], a[href="/members"], a[href^="/members/member"], a[href="/messages"], a[href="/account/profile"], a[href="/mod/reports"], a[href="/admin"], button.link, a[href^="/account/sign-in"], a[href="/account/sign-up"])::before { content: ""; width: 1.05em; height: 1.05em; flex-shrink: 0; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+header.site nav.menu a[href="/search"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M16.5 16.5L21 21'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href="/members"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.5'/%3E%3Cpath d='M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6'/%3E%3Ccircle cx='17' cy='9' r='2.5'/%3E%3Cpath d='M16.5 14.1c2.9.3 5 2.4 5 5.4'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href^="/members/member"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href="/messages"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='14' rx='2'/%3E%3Cpath d='M3.5 6.5L12 13l8.5-6.5'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href="/account/profile"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h3M11 7h9M4 17h9M17 17h3'/%3E%3Ccircle cx='9' cy='7' r='2'/%3E%3Ccircle cx='15' cy='17' r='2'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href="/mod/reports"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z'/%3E%3Cpath d='M9 12l2 2 4-4'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href="/admin"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1'/%3E%3C/svg%3E"); }
+header.site nav.menu button.link { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M15 8l4 4-4 4M9 12h10'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href^="/account/sign-in"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4'/%3E%3Cpath d='M10 8l4 4-4 4M4 12h10'/%3E%3C/svg%3E"); }
+header.site nav.menu a[href="/account/sign-up"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='8' r='4'/%3E%3Cpath d='M3 21c0-4.4 3.1-7 7-7 1.7 0 3.2.5 4.4 1.4'/%3E%3Cpath d='M19 14v6M16 17h6'/%3E%3C/svg%3E"); }
+@media (max-width: 40rem) {
+  header.site nav.menu .links { padding: 0.35rem 0.6rem; }
+  header.site nav.menu a, header.site nav.menu button.link { padding: 0.3rem 0.55rem; font-size: 0.875rem; }
+  header.site nav.menu .divider { display: none; }
+}
 button.link { background: none; border: none; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
 
 h2.plain { color: var(--text); background: none; padding: 0; margin: 1.5rem 0 0.5rem; }
