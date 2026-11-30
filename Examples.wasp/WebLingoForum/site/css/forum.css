@@ -179,6 +179,6 @@ ul.facts { padding-left: 1.2rem; color: var(--muted); }
 .avatar-form { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
 .post .attachments { list-style: none; padding: 0; margin: 0.75rem 0 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 .post .attachments .picture img { max-width: 12rem; max-height: 12rem; border: 1px solid var(--border); border-radius: 4px; }
-fieldset.files { border: 1px solid var(--border); border-radius: 6px; }
+fieldset.files, fieldset.moderation { border: 1px solid var(--border); border-radius: 6px; }
 header.site .logo { height: 1.75rem; vertical-align: middle; margin-right: 0.5rem; }
 .logo.large { height: 4rem; }

@@ -66,6 +66,8 @@ export const texts = {
     "post.removeFile": "Remove {name}",
     "post.preview": "Preview",
     "post.start": "Start the topic",
+    "post.startPinned": "Pinned: listed first on its board",
+    "post.startLocked": "Locked: only its moderators may reply",
     "post.send": "Post the reply",
     "post.save": "Save the post",
     "post.empty": "A post needs some text.",

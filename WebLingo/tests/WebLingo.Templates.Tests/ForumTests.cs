@@ -317,6 +317,7 @@ public sealed class ForumTests
                 await MessagesAsync(address, anna, bob);
                 await SearchAsync(address, bob);
                 await FilesAsync(address, copy, anna, bob);
+                await AnnouncementAsync(anna, bob);
             }
             finally
             {
@@ -788,6 +789,52 @@ public sealed class ForumTests
                       "Restored the topic", "Deleted a post", "Restored a post", "Banned", "Lifted the ban of"], actions);
         Assert.Contains("from Welcome", body);
         Assert.Contains("from Staff", body);
+    }
+
+    /// <summary>
+    /// A topic started pinned and locked, as an announcement is, by Anna, an administrator, who moderates every board: the
+    /// boxes kept by a preview, the topic first on its board, tagged so, taking no replies but its moderators', each logged
+    /// as hers. Bob, a member, is offered no boxes, and what he ticks anyway is ignored. Last, since it adds topics.
+    /// </summary>
+    private static async Task AnnouncementAsync(Browser anna, Browser bob)
+    {
+        var (_, body) = await bob.Get("/post/new?board=1");
+        Assert.DoesNotContain("name=\"pinned\"", body);
+        (_, body) = await anna.Get("/post/new?board=1");
+        Assert.Contains("<input type=\"checkbox\" name=\"pinned\" value=\"1\"> Pinned: listed first on its board", body);
+        Assert.Contains("<input type=\"checkbox\" name=\"locked\" value=\"1\"> Locked: only its moderators may reply", body);
+        (_, body, _) = await anna.Post("/post/new?board=1", ("title", "Read me first"), ("body", "The rules."), ("pinned", "1"),
+            ("action", "preview"));
+        Assert.Contains("name=\"pinned\" value=\"1\" checked>", body);
+        Assert.Contains("name=\"locked\" value=\"1\">", body);
+
+        var (status, topic, at) = await anna.Post("/post/new?board=1", ("title", "Read me first"), ("body", "The rules."),
+            ("pinned", "1"), ("locked", "1"), ("action", "post"));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.StartsWith("/topic?id=", at);
+        Assert.Contains("This topic is locked: it takes no more replies.", topic);
+        Assert.Contains("<button name=\"action\" value=\"unpin\" class=\"secondary\">Unpin</button>", topic);
+        Assert.Contains("id=\"reply\"", topic);
+        Assert.DoesNotContain("id=\"reply\"", (await bob.Get(at)).Item2);
+        (_, body) = await bob.Get("/board?id=1");
+        var first = body.IndexOf("<a class=\"topic\"", StringComparison.Ordinal);
+        Assert.Equal(first, body.IndexOf($"<a class=\"topic\" href=\"{at}\">Read me first</a>", StringComparison.Ordinal));
+        var row = body[body.LastIndexOf("<tr", first, StringComparison.Ordinal)..first];
+        Assert.Contains("<tr class=\"pinned\">", row);
+        Assert.Contains("<span class=\"tag\">Pinned</span>", row);
+        Assert.Contains("<span class=\"tag\">Locked</span>", row);
+        (_, body) = await anna.Get("/mod/log");
+        Assert.Equal(["Locked", "Pinned"], Regex.Matches(body, "<td>(Locked|Pinned)</td>").Take(2).Select(m => m.Groups[1].Value));
+
+        (status, topic, at) = await bob.Post("/post/new?board=1", ("title", "Mine first"), ("body", "Please."), ("pinned", "1"),
+            ("locked", "1"), ("action", "post"));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.DoesNotContain("This topic is locked", topic);
+        Assert.Contains("id=\"reply\"", topic);
+        (_, body) = await bob.Get("/board?id=1");
+        var mine = body.IndexOf($"<a class=\"topic\" href=\"{at}\">Mine first</a>", StringComparison.Ordinal);
+        Assert.True(mine > first, body);
+        Assert.DoesNotContain("class=\"tag\"", body[body.LastIndexOf("<tr", mine, StringComparison.Ordinal)..mine]);
     }
 
     /// <summary>

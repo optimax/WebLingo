@@ -15,7 +15,7 @@ import { sendReplies } from "./mail.wlg";
 import uploads from "./uploads.wlg";
 
 // A writing page's view: what its form holds, what is wrong with it, its preview, and, where the page is refused, why,
-// a text's name.
+// a text's name; and, for a moderator starting a topic, whether it is pinned and locked as it is.
 function view(site, title, crumbs) {
     var page = viewOf(site, title, crumbs);
     page.values = { title: "", body: "" };
@@ -25,6 +25,7 @@ function view(site, title, crumbs) {
     page.done = false;
     page.files = uploads.offered(site.settings, []);
     page.checked = [];
+    page.moderation = null;
     return page;
 }
 
@@ -72,7 +73,9 @@ async function attach(db, page, post) {
 }
 
 // /post/new?board=1: a new topic on a board whose groups let the member start one, its title and its first post, which
-// its author then watches.
+// its author then watches; pinned and locked as it is started where its board's moderator, or an administrator, ticks
+// them, as an announcement is (the owner's answer, 30 November 2026, "Pin a Topic in Forum"), each logged as the
+// moderator's, a member's ticks ignored.
 export async function newTopicPage(request, response) {
     var site = await begin(request);
     return await site.once("newTopic", async () => {
@@ -90,14 +93,31 @@ export async function newTopicPage(request, response) {
             if (!posts.mayStart(site, board["id"])) {
                 return refuse(page, response, 403, "post.mayNotStart");
             }
+            var moderates = site.can(board["id"], "moderate");
+            if (moderates) {
+                page.moderation = { pinned: false, locked: false };
+            }
             if (request.method != "POST") {
                 return page;
             }
             var form = await postedTo(page, request, response, true);
+            if (form != null && moderates) {
+                page.moderation = { pinned: form?["pinned"] == "1", locked: form?["locked"] == "1" };
+            }
             if (form == null || page.preview != null || page.problems.length > 0) {
                 return page;
             }
-            var made = await posts.start(db, board["id"], site.user["id"], page.values["title"], page.values["body"], DateTime.utcNow());
+            var now = DateTime.utcNow();
+            var made = await posts.start(db, board["id"], site.user["id"], page.values["title"], page.values["body"], now);
+            if (page.moderation != null) {
+                var started = { id: made["topic"] };
+                if (page.moderation["pinned"]) {
+                    await moderation.pin(db, site.user["id"], started, true, now);
+                }
+                if (page.moderation["locked"]) {
+                    await moderation.lock(db, site.user["id"], started, true, now);
+                }
+            }
             await attach(db, page, made["post"]);
             await site.hooks.run("post.created", { post: made["post"], topic: made["topic"], user: site.user["id"] });
             await reading.saw(db, site.user["id"], made["topic"], made["post"]);

@@ -1,4 +1,4 @@
-<% param site; param token; param action; param values; param submit; param titled = false; param preview = null; param files = null; %>
+<% param site; param token; param action; param values; param submit; param titled = false; param preview = null; param files = null; param moderation = null; %>
 <% if (preview != null) { %>
 <section class="preview">
   <h2 class="plain"><%= site.t("post.preview") %></h2>
@@ -20,6 +20,13 @@
 <% } %>
     <label><%= site.t("post.addFiles") %> <input type="file" name="files" multiple>
       <span class="note"><%= site.f("post.filesHint", { count: files.count, size: files.size }) %></span></label>
+  </fieldset>
+<% } %>
+<% if (moderation != null) { %>
+  <fieldset class="moderation">
+    <legend><%= site.t("mod.title") %></legend>
+    <label class="check"><input type="checkbox" name="pinned" value="1"<% if (moderation["pinned"]) { %> checked<% } %>> <%= site.t("post.startPinned") %></label>
+    <label class="check"><input type="checkbox" name="locked" value="1"<% if (moderation["locked"]) { %> checked<% } %>> <%= site.t("post.startLocked") %></label>
   </fieldset>
 <% } %>
   <div class="buttons">
