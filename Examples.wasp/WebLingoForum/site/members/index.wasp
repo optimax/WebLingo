@@ -1,7 +1,8 @@
 <% session readonly; %>
-<% param request; import { membersPage } from "/lib/pages.wlg"; %>
-<% layout "/layouts/main.wasp", { title: (await membersPage(request)).title }; %>
-<% var view = await membersPage(request); var site = view.site; %>
+<% param request; param response; import { membersPage } from "/lib/pages.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await membersPage(request, response)).title }; %>
+<% var view = await membersPage(request, response); var site = view.site; %>
+<% if (site.user != null) { %>
 <h1><%= view.title %></h1>
 <% await renderComponent("/components/pages.wasp", { site: site, base: "/members", page: view.page, pages: view.pages }); %>
 <table class="list members">
@@ -15,3 +16,4 @@
 <% } %>
 </table>
 <% await renderComponent("/components/pages.wasp", { site: site, base: "/members", page: view.page, pages: view.pages }); %>
+<% } %>

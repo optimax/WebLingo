@@ -1,8 +1,9 @@
 <% session readonly; %>
 <% param request; param response; import { memberPage } from "/lib/pages.wlg"; %>
-<% layout "/layouts/main.wasp", { title: (await memberPage(request)).title, crumbs: (await memberPage(request)).crumbs }; %>
-<% var view = await memberPage(request); var site = view.site; %>
-<% if (view.member == null) { response.status = 404; %>
+<% layout "/layouts/main.wasp", { title: (await memberPage(request, response)).title, crumbs: (await memberPage(request, response)).crumbs }; %>
+<% var view = await memberPage(request, response); var site = view.site; %>
+<% if (site.user == null) { %>
+<% } else if (view.member == null) { response.status = 404; %>
 <h1><%= site.t("member.notFound") %></h1>
 <p><%= site.t("forum.notFoundText") %> <a href="/members"><%= site.t("members.title") %></a>.</p>
 <% } else { var member = view.member; %>

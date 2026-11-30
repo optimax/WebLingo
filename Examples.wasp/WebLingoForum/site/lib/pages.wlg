@@ -1,7 +1,7 @@
 // What each of the forum's pages shows, read from the database once for each request, so that a page and its layout
 // share it: its title, the trail of links above it, and its own data, as an object's fields.
 
-import { begin, open, viewOf, redirect, idOf, pageOf, pagesOf } from "./forum.wlg";
+import { begin, open, viewOf, redirect, idOf, pageOf, pagesOf, signInFirst, hereOf } from "./forum.wlg";
 import boards from "./boards.wlg";
 import topics from "./topics.wlg";
 import posts from "./posts.wlg";
@@ -187,11 +187,18 @@ export async function searchPage(request) {
     });
 }
 
-// The members' page, /members?page=2: a page of the members, by name, and the page numbers.
-export async function membersPage(request) {
+// The members' page, /members?page=2: a page of the members, by name, and the page numbers; for members alone, a guest
+// sent to sign in first (the owner's request, 30 November 2026).
+export async function membersPage(request, response) {
     var site = await begin(request);
     return await site.once("members", async () => {
         var page = view(site, site.t("members.title"), []);
+        page.members = [];
+        page.pages = 1;
+        page.page = 1;
+        if (signInFirst(site, response, hereOf(request))) {
+            return page;
+        }
         var perPage = 50;
         using (var db = await open()) {
             page.pages = pagesOf(await users.count(db), perPage);
@@ -203,10 +210,16 @@ export async function membersPage(request) {
 }
 
 // A member's page, /members/member?id=3: their name, when they joined and were last seen, their posts and signature;
-// its member null where the query names none, or one whose address is not confirmed.
-export async function memberPage(request) {
+// its member null where the query names none, or one whose address is not confirmed; for members alone, as the list is,
+// a guest sent to sign in first.
+export async function memberPage(request, response) {
     var site = await begin(request);
     return await site.once("member", async () => {
+        if (signInFirst(site, response, hereOf(request))) {
+            var guest = view(site, site.t("members.title"), []);
+            guest.member = null;
+            return guest;
+        }
         using (var db = await open()) {
             var member = await users.byId(db, idOf(request.query?["id"]));
             if (member == null || member["confirmed_at"] == null) {

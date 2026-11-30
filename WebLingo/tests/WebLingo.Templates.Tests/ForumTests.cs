@@ -535,6 +535,13 @@ public sealed class ForumTests
         using (var guest = new Browser(address))
         {
             Assert.Equal("/account/sign-in?back=/post/new?board=1", (await guest.Visit("/post/new?board=1")).Item3);
+
+            // The members' list and a member's page are for members alone: a guest is sent to sign in, and the header
+            // does not offer them.
+            Assert.Equal("/account/sign-in?back=/members?page=2", (await guest.Visit("/members?page=2")).Item3);
+            Assert.Equal("/account/sign-in?back=/members/member?id=2", (await guest.Visit("/members/member?id=2")).Item3);
+            Assert.DoesNotContain("href=\"/members", (await guest.Get("/board?id=1")).Item2);
+            Assert.Contains("<a href=\"/members\">Members</a>", (await bob.Get("/board?id=1")).Item2);
             Assert.Contains("Sign in to start a topic", (await guest.Get("/board?id=1")).Item2);
             var (_, page) = await guest.Get("/topic?id=2");
             Assert.Contains("Sign in to reply", page);
@@ -987,7 +994,7 @@ public sealed class ForumTests
             again.Headers.TryAddWithoutValidation("If-None-Match", avatar.Headers.ETag!.Tag);
             Assert.Equal(HttpStatusCode.NotModified, (await guest.Client.SendAsync(again)).StatusCode);
         }
-        Assert.Contains("<img class=\"avatar large\" src=\"/avatar?id=2&amp;v=", (await guest.Get("/members/member?id=2")).Item2);
+        Assert.Contains("<img class=\"avatar large\" src=\"/avatar?id=2&amp;v=", (await bob.Get("/members/member?id=2")).Item2);
         Assert.Contains("<img class=\"avatar\" src=\"/avatar?id=2&amp;v=", (await guest.Get("/topic?id=32")).Item2);
         Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/avatar?id=1")).Item1);
         await bob.PostFiles("/account/profile", [("action", "avatar")], ("avatar", "me2.png", png));
