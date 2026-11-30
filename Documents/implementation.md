@@ -167,7 +167,7 @@ Add projects (FastCGI, database providers, native adapters, `WebLingo.Hosting.St
 - Solution format: `.slnx`
 - No IDE is required: the `dotnet` command line builds, tests and runs everything. Visual Studio 2026 or another IDE may be used, but nothing may depend on one.
 - Releases: `.github/workflows/release.yml`, run when a tag `v<version>` is pushed, which makes every package on GitHub's Windows and Linux machines from the tagged commit, `SHA256SUMS` beside them, and drafts the release, a pre-release, its notes `Installers/release-notes.md`, which the owner reads and publishes; run by hand from the Actions tab, it makes the same as the run's artifacts, and no release (`Documents/beta-release.md`, section 5)
-- CI: GitHub Actions, `.github/workflows/build.yml` at the repository root, which restores, builds in Release and tests the solution from its folder on `ubuntu-latest` and `windows-latest`, on every push and pull request, and reports both platforms even when one fails (but see section 11)
+- CI: GitHub Actions, `.github/workflows/build.yml` at the repository root, which restores, builds in Release and tests the solution from its folder on `ubuntu-latest`, `windows-latest` and `macos-latest`, macOS since the owner's answer of 30 November 2026 (A1 (a) of "macOS Support"), on every push and pull request, and reports both platforms even when one fails (but see section 11)
 - Repository: GitHub, `optimax/WebLingo`, branch `main`
 
 The version-sensitive technologies here are .NET 10, C# at `LangVersion` latest, xUnit v2, ASP.NET Core 10, and the GitHub Actions in the workflow.
@@ -677,7 +677,7 @@ In addition to the list in `AGENTS.md`, section 13, do not change these without 
 - the project structure and dependency direction, beyond adding the projects a milestone calls for
 - central package management, and the shared settings in `Directory.Build.props`
 - the test framework, xUnit v2
-- the CI's platforms, Windows and Linux
+- the CI's platforms, Windows, Linux and macOS
 - any dependency in the portable core, an existing JavaScript engine, or generation of CLR code at run time
 - diagnostic codes already assigned
 - licensing, the repository's visibility, and public releases
