@@ -318,6 +318,7 @@ public sealed class ForumTests
                 await SearchAsync(address, bob);
                 await FilesAsync(address, copy, anna, bob);
                 await AnnouncementAsync(anna, bob);
+                await MembersOnlyBoardAsync(address, anna, bob);
             }
             finally
             {
@@ -835,6 +836,43 @@ public sealed class ForumTests
         var mine = body.IndexOf($"<a class=\"topic\" href=\"{at}\">Mine first</a>", StringComparison.Ordinal);
         Assert.True(mine > first, body);
         Assert.DoesNotContain("class=\"tag\"", body[body.LastIndexOf("<tr", mine, StringComparison.Ordinal)..mine]);
+    }
+
+    /// <summary>
+    /// A board made for members alone by Anna, an administrator, who moderates every board: a guest no longer sees it, on
+    /// the front page or by its address, Bob, a member, still does, tagged so, and the board's permissions say so; logged
+    /// as hers; then opened to guests again. Bob, who moderates no board, is offered no board's tools, and refused them.
+    /// </summary>
+    private static async Task MembersOnlyBoardAsync(string address, Browser anna, Browser bob)
+    {
+        using var guest = new Browser(address);
+        var welcome = "<a class=\"board\" href=\"/board?id=1\">Welcome</a>";
+        Assert.Contains(welcome, (await guest.Get("/")).Item2);
+        Assert.DoesNotContain("/mod/board", (await bob.Get("/board?id=1")).Item2);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bob.Post("/mod/board", ("board", "1"), ("action", "membersOnly"))).Item1);
+        Assert.Contains(welcome, (await guest.Get("/")).Item2);
+
+        var (_, body) = await anna.Get("/board?id=1");
+        Assert.Contains("<summary>Moderate this board</summary>", body);
+        Assert.Contains("<button name=\"action\" value=\"membersOnly\" class=\"secondary\">Make it members only</button>", body);
+        var (status, board, at) = await anna.Post("/mod/board", ("board", "1"), ("action", "membersOnly"));
+        Assert.Equal((HttpStatusCode.OK, "/board?id=1"), (status, at));
+        Assert.Contains("<h1>Welcome <span class=\"tag\">Members only</span></h1>", board);
+        Assert.Contains("<button name=\"action\" value=\"openToGuests\" class=\"secondary\">Open it to guests</button>", board);
+        Assert.DoesNotContain(welcome, (await guest.Get("/")).Item2);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/board?id=1")).Item1);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/topic?id=2")).Item1);
+        Assert.Contains(welcome, (await bob.Get("/")).Item2);
+        Assert.Contains("<h1>Welcome <span class=\"tag\">Members only</span></h1>", (await bob.Get("/board?id=1")).Item2);
+        (_, body) = await anna.Get("/mod/log");
+        Assert.Contains("<td>Made a board members only</td>", body);
+
+        (status, board, at) = await anna.Post("/mod/board", ("board", "1"), ("action", "openToGuests"));
+        Assert.Equal((HttpStatusCode.OK, "/board?id=1"), (status, at));
+        Assert.Contains("<h1>Welcome</h1>", board);
+        Assert.Contains(welcome, (await guest.Get("/")).Item2);
+        Assert.Equal(HttpStatusCode.OK, (await guest.Get("/topic?id=2")).Item1);
+        Assert.Contains("<td>Opened a board to guests</td>", (await anna.Get("/mod/log")).Item2);
     }
 
     /// <summary>

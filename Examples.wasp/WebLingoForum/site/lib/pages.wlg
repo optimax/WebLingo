@@ -10,6 +10,7 @@ import users from "./users.wlg";
 import search from "./search.wlg";
 import uploads from "./uploads.wlg";
 import url from "std:url";
+import permissions from "./permissions.wlg";
 
 function view(site, title, crumbs) {
     return viewOf(site, title, crumbs);
@@ -41,7 +42,7 @@ export async function indexPage(request) {
 
 // A board's page, /board?id=3&page=2: the board, a page of its topics, each marked where it has posts new to the
 // member, and the page numbers; its board null where the query names none the reader may see, and its topics none where
-// they may not read it.
+// they may not read it; and, for a member, whether it is for members alone, and whether they moderate it.
 export async function boardPage(request) {
     var site = await begin(request);
     return await site.once("board", async () => {
@@ -56,6 +57,8 @@ export async function boardPage(request) {
             var perPage = site.settings["topicsPerPage"];
             page.board = board;
             page.readable = site.can(board["id"], "read");
+            page.moderates = site.can(board["id"], "moderate");
+            page.membersOnly = site.user != null && await permissions.isMembersOnly(db, board["id"]);
             if (!page.readable) {
                 page.pages = 1;
                 page.page = 1;

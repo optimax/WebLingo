@@ -1,0 +1,8 @@
+// /mod/board, posted by a board's moderation tools: the board made for members alone, or opened to guests again, by a
+// moderator of the board, where the form's token against cross-site request forgery is the browser's.
+
+import { boardPosted } from "../lib/moderating.wlg";
+
+export async function post(request, response) {
+    await boardPosted(request, response);
+}

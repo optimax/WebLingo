@@ -68,6 +68,28 @@ export async function topicPosted(request, response) {
     }
 }
 
+// /mod/board, posted by a board's moderation tools: the board made for members alone, hidden from guests, or opened to
+// them again, by a moderator of the board, an administrator among them (the owner's request, 30 November 2026), who is
+// sent back to the board.
+export async function boardPosted(request, response) {
+    var site = await begin(request);
+    var form = await formOf(request);
+    if (form == null) {
+        return refused(site, response, 400, "form.expired");
+    }
+    using (var db = await open()) {
+        var board = await boards.one(db, idOf(form?["board"]));
+        if (board == null || !site.can(board["id"], "moderate")) {
+            return refused(site, response, 403, "mod.notModerator");
+        }
+        var action = form?["action"];
+        if (action == "membersOnly" || action == "openToGuests") {
+            await moderation.membersOnly(db, site.user["id"], board, action == "membersOnly", DateTime.utcNow());
+        }
+        redirect(response, $"/board?id={board['id']}");
+    }
+}
+
 // /mod/post, posted by the log's button: a deleted post restored by a moderator of its board, who is sent to it.
 export async function postPosted(request, response) {
     var site = await begin(request);

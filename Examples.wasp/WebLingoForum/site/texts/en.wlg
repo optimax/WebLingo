@@ -31,6 +31,7 @@ export const texts = {
     "board.notFound": "No such board",
     "board.pinned": "Pinned",
     "board.locked": "Locked",
+    "board.membersOnly": "Members only",
     "board.newTopic": "New topic",
     "board.signInToStart": "Sign in to start a topic",
     "board.new": "New",
@@ -112,6 +113,11 @@ export const texts = {
     "mod.restore": "Restore the topic",
     "mod.move": "Move to",
     "mod.moveButton": "Move",
+    "mod.boardTools": "Moderate this board",
+    "mod.membersOnly": "Make it members only",
+    "mod.openToGuests": "Open it to guests",
+    "mod.membersOnlyNote": "Only members see this board: guests do not know it is there.",
+    "mod.openNote": "Guests see and read this board; members only, they would not.",
     "mod.restorePost": "Restore",
 
     "log.title": "Moderation log",
@@ -135,6 +141,8 @@ export const texts = {
     "log.ban": "Banned",
     "log.lift": "Lifted the ban of",
     "log.resolve": "Resolved a report",
+    "log.membersOnly": "Made a board members only",
+    "log.openToGuests": "Opened a board to guests",
 
     "ban.title": "Ban {name}",
     "ban.none": "{name} is not banned.",

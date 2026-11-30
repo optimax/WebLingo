@@ -1,9 +1,10 @@
 // What moderators do (Documents/weblingo-forum.md, section 2, "Moderation"): a topic locked, pinned, moved, deleted and
-// restored; a post restored; a member banned, and the ban lifted; the posts members report, resolved; each logged, by
+// restored; a board made for members alone, and opened to guests again; a post restored; a member banned, and the ban lifted; the posts members report, resolved; each logged, by
 // whom and when, and the log read.
 
 import { insert, page } from "./sql.wlg";
 import posts from "./posts.wlg";
+import permissions from "./permissions.wlg";
 
 // Logs a moderator's action, values a map of what it was done to, its topic, post and member, and its details.
 export async function log(db, user, action, values, now) {
@@ -22,6 +23,12 @@ export async function lock(db, user, topic, locked, now) {
 export async function pin(db, user, topic, pinned, now) {
     await db.execute("UPDATE topics SET pinned = @pinned WHERE id = @id", { pinned: pinned, id: topic["id"] });
     await log(db, user, pinned ? "pin" : "unpin", { topic: topic["id"] }, now);
+}
+
+// Makes a board for members alone, hidden from guests, or opens it to them again; logged with the board's name.
+export async function membersOnly(db, user, board, only, now) {
+    await permissions.setMembersOnly(db, board["id"], only);
+    await log(db, user, only ? "membersOnly" : "openToGuests", { details: board["name"] }, now);
 }
 
 // Moves a topic to another board, both boards' counts and latest posts made again; logged with the board it came from.

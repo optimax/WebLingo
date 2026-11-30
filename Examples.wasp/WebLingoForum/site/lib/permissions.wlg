@@ -110,6 +110,31 @@ export async function giveDefaults(db, board) {
     }
 }
 
+// Whether a board is for members alone: whether no guests' group sees it.
+export async function isMembersOnly(db, board) {
+    var seen = await db.query("""
+        SELECT 1 AS n FROM board_permissions p JOIN member_groups g ON g.id = p.group_id
+        WHERE g.kind = @kind AND p.board_id = @board AND p.can_see = @yes
+        """, { kind: "guests", board: board, yes: true });
+    return seen.length == 0;
+}
+
+// Makes a board for members alone, the guests' groups neither seeing nor reading it, or opens it to them again, seeing
+// and reading it as a new board's guests do; their other permissions on it kept as they were.
+export async function setMembersOnly(db, board, membersOnly) {
+    foreach (var group in await db.query("SELECT id FROM member_groups WHERE kind = @kind ORDER BY id", { kind: "guests" })) {
+        var had = await db.query("SELECT * FROM board_permissions WHERE board_id = @board AND group_id = @group",
+                                 { board: board, group: group["id"] });
+        var values = { board_id: board, group_id: group["id"] };
+        foreach (var name in names) {
+            values["can_" + name] = had.length > 0 && had[0]["can_" + name];
+        }
+        values["can_see"] = !membersOnly;
+        values["can_read"] = !membersOnly;
+        await put(db, values);
+    }
+}
+
 // Sets a group's permissions on a board, values a map of board_id, group_id and each can_ column.
 export async function put(db, values) {
     await db.execute("DELETE FROM board_permissions WHERE board_id = @board_id AND group_id = @group_id",

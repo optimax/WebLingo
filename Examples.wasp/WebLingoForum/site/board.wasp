@@ -6,7 +6,7 @@
 <h1><%= site.t("board.notFound") %></h1>
 <p><%= site.t("forum.notFoundText") %> <a href="/"><%= site.t("forum.goHome") %></a>.</p>
 <% } else { var board = view.board; var base = $"/board?id={board['id']}"; %>
-<h1><%= board["name"] %></h1>
+<h1><%= board["name"] %><% if (view.membersOnly) { %> <span class="tag"><%= site.t("board.membersOnly") %></span><% } %></h1>
 <% if (board["description"] != null) { %>
 <p class="note"><%= board["description"] %></p>
 <% } %>
@@ -17,6 +17,19 @@
   <a class="button" href="/post/new?board=<%= board["id"] %>"><%= site.t("board.newTopic") %></a>
 <% } %>
 </div>
+<% if (view.moderates) { %>
+<details class="moderation">
+  <summary><%= site.t("mod.boardTools") %></summary>
+  <div class="tools">
+    <form method="post" action="/mod/board">
+      <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
+      <input type="hidden" name="board" value="<%= board["id"] %>">
+      <button name="action" value="<%= view.membersOnly ? "openToGuests" : "membersOnly" %>" class="secondary"><%= site.t(view.membersOnly ? "mod.openToGuests" : "mod.membersOnly") %></button>
+    </form>
+    <span class="note"><%= site.t(view.membersOnly ? "mod.membersOnlyNote" : "mod.openNote") %></span>
+  </div>
+</details>
+<% } %>
 <% if (!view.readable) { response.status = 403; %>
 <p class="notice"><%= site.t("board.mayNotRead") %></p>
 <% } else { %>
