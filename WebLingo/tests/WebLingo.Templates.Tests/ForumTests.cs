@@ -148,7 +148,7 @@ public sealed class ForumTests
                 Assert.Contains("font-family: Georgia", (await anna.Get("/css/custom.css")).Item2);
                 Assert.Contains("h1 { font-size: 1.6rem;", (await anna.Get("/css/forum.css")).Item2);
                 var (_, rules) = await anna.Get("/rules");
-                Assert.Contains("<title>Rules · WebLingo Forum</title>", rules);
+                Assert.Contains("<title>Rules · WASP Forum</title>", rules);
                 Assert.Contains("<h1>The club's rules</h1>", rules);
 
                 (status, _, _) = await anna.Post("/account/sign-in", ("name", "Anna"), ("password", "correct-horse"));
@@ -254,7 +254,7 @@ public sealed class ForumTests
 
                 // The front page: the category, its board, its counts and its latest post.
                 var home = await Page("/");
-                Assert.Contains("<title>Boards · WebLingo Forum</title>", home);
+                Assert.Contains("<title>Boards · WASP Forum</title>", home);
                 Assert.Contains("--accent: #2a6f97;", home);
                 Assert.Contains("<section class=\"category\" id=\"category-1\">\n  <h2>General</h2>", home);
                 Assert.Contains("<a class=\"board\" href=\"/board?id=1\">Welcome</a>", home);
@@ -283,7 +283,7 @@ public sealed class ForumTests
 
                 // A topic: 20 of its 45 posts a page, numbered, its text escaped, its views counted.
                 var topic = await Page("/topic?id=2&page=3");
-                Assert.Contains("<title>Topic 1 · WebLingo Forum</title>", topic);
+                Assert.Contains("<title>Topic 1 · WASP Forum</title>", topic);
                 Assert.Contains("› <a href=\"/board?id=1\">Welcome</a>", topic);
                 Assert.Contains("<a href=\"#post-", topic);
                 Assert.Contains(">#41</a>", topic);
@@ -412,7 +412,7 @@ public sealed class ForumTests
         Assert.True(status == HttpStatusCode.OK, body);
         Assert.Contains("We sent a link to bob@example.com.", body);
         Assert.Single(smtp.Messages);
-        Assert.Contains("Subject: Confirm your address for WebLingo Forum", smtp.Messages[0]);
+        Assert.Contains("Subject: Confirm your address for WASP Forum", smtp.Messages[0]);
         Assert.Contains("To: bob@example.com", smtp.Messages[0]);
         var confirm = Link(0, "confirm");
         Assert.StartsWith("/account/confirm?token=", confirm);
@@ -428,7 +428,7 @@ public sealed class ForumTests
         Assert.Equal(HttpStatusCode.NotFound, status);
         Assert.Contains("That link is not valid any more", body);
         (_, body) = await Get("/");
-        Assert.Contains("<a href=\"/account/profile\">Your profile</a>", body);
+        Assert.Contains("<a href=\"/account/profile\">Profile</a>", body);
         Assert.DoesNotContain(">Sign in<", body);
 
         // The profile: a time zone, Warsaw's, in which the board's dates then show; one the server does not know refused.
@@ -494,7 +494,7 @@ public sealed class ForumTests
         (status, body, _) = await Post("/account/forgot", ("email", "BOB@example.com"));
         Assert.Contains("If BOB@example.com is a member&#39;s, we sent it a link", body);
         Assert.Equal(3, smtp.Messages.Count);
-        Assert.Contains("Subject: Reset your password for WebLingo Forum", smtp.Messages[2]);
+        Assert.Contains("Subject: Reset your password for WASP Forum", smtp.Messages[2]);
         var reset = Link(2, "reset");
         (status, body, _) = await Post(reset, ("token", reset[^64..]), ("password", "new-password"), ("passwordAgain", "new-pass"));
         Assert.Equal(HttpStatusCode.BadRequest, status);
@@ -901,19 +901,19 @@ public sealed class ForumTests
         Assert.Contains("<div class=\"body\"><p>Come at <strong>five</strong>.</p>\n</div>", body);
 
         // Anna finds it new, reads it, and replies; then it is new to Bob once, and to Carol twice.
-        Assert.Contains("<a href=\"/messages\">Private messages (1)</a>", (await anna.Get("/")).Item2);
+        Assert.Contains("<a href=\"/messages\">Private (1)</a>", (await anna.Get("/")).Item2);
         (_, body) = await anna.Get("/messages");
         Assert.Contains("<span class=\"tag new\">1 new</span>", body);
         Assert.Contains(">Tea party</a>", body);
         await anna.Get("/messages/conversation?id=1");
-        Assert.Contains("<a href=\"/messages\">Private messages</a>", (await anna.Get("/")).Item2);
+        Assert.Contains("<a href=\"/messages\">Private</a>", (await anna.Get("/")).Item2);
         (status, body, at) = await anna.Post("/messages/conversation?id=1", ("body", "Five it is."), ("action", "post"));
         Assert.Equal((HttpStatusCode.OK, "/messages/conversation?id=1"), (status, at));
         Assert.Contains("<p>Five it is.</p>", body);
-        Assert.Contains("<a href=\"/messages\">Private messages (1)</a>", (await bob.Get("/")).Item2);
+        Assert.Contains("<a href=\"/messages\">Private (1)</a>", (await bob.Get("/")).Item2);
         using var carol = new Browser(address);
         (_, body, _) = await carol.Post("/account/sign-in", ("name", "Carol"), ("password", "carols-password"));
-        Assert.Contains("<a href=\"/messages\">Private messages (2)</a>", body);
+        Assert.Contains("<a href=\"/messages\">Private (2)</a>", body);
 
         // Carol leaves: the conversation is no longer hers, but still Anna's and Bob's. No one reads one they are not in.
         (status, body, at) = await carol.Post("/messages/conversation?id=1", ("action", "leave"));

@@ -49,7 +49,7 @@ export class SettingsTests {
             foreach (var statement in schema.create(db.provider)) {
                 await db.execute(statement);
             }
-            assertEqual((await settings.load(db))["name"], "WebLingo Forum");
+            assertEqual((await settings.load(db))["name"], "WASP Forum");
             await db.execute("INSERT INTO settings (name, value) VALUES ('name', '\"Tea Talk\"'), ('postsPerPage', '10'), "
                              + "('colors', '{\"accent\": \"#aa0000\", \"text\": \"black;}\", \"unknown\": \"#000000\"}'), ('unknown', '1')");
             var values = await settings.load(db);

@@ -7,7 +7,7 @@ export function plural(count) {
 
 export const texts = {
     "forum.home": "Home",
-    "forum.poweredBy": "Powered by WebLingo Forum",
+    "forum.poweredBy": "Powered by WASP",
     "forum.notFound": "Not found",
     "forum.notFoundText": "There is nothing here: it may have been moved or removed.",
     "forum.goHome": "Back to the forum's front page",
@@ -246,11 +246,11 @@ export const texts = {
     "nav.signIn": "Sign in",
     "nav.signUp": "Sign up",
     "nav.signOut": "Sign out",
-    "nav.profile": "Your profile",
+    "nav.profile": "Profile",
     "nav.members": "Members",
     "nav.moderation": "Moderation",
     "nav.administration": "Administration",
-    "nav.messages": "Private messages",
+    "nav.messages": "Private",
     "nav.search": "Search",
 
     "search.title": "Search",
@@ -266,7 +266,7 @@ export const texts = {
     "search.noWords": "Give a word of two letters or more.",
     "search.noAuthor": "No member has that name.",
     "search.by": "by {name}, {time}, in {board}",
-    "nav.messagesNew": "Private messages ({count})",
+    "nav.messagesNew": "Private ({count})",
 
     "form.expired": "This form has expired: send it again.",
     "form.save": "Save",

@@ -5,7 +5,7 @@ import { Json } from "std:json";
 
 // Every setting, with its default.
 export const defaults = {
-    "name": "WebLingo Forum",
+    "name": "WASP Forum",
     "description": "A forum written in WASP.",
     "language": "en",
     "timeZone": "UTC",
@@ -26,7 +26,7 @@ export const defaults = {
     "attachmentSize": 2048,
     "attachments": 5,
     "logo": null,
-    "mailFrom": "WebLingo Forum <forum@example.com>",
+    "mailFrom": "WASP Forum <forum@example.com>",
     "address": null,
     "colors": { "accent": "#2a6f97", "accentText": "#ffffff", "background": "#f6f7f9", "surface": "#ffffff",
                 "text": "#1d232a", "muted": "#5c6670", "border": "#d9dee3" }

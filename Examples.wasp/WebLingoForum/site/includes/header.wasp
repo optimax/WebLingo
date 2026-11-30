@@ -2,20 +2,27 @@
   <div class="bar">
     <a class="name" href="/"><% if (site.settings["logo"] != null) { %><img class="logo" src="/logo?v=<%= site.settings["logo"] %>" alt=""><% } %><%= site.settings["name"] %></a>
     <span class="description"><%= site.settings["description"] %></span>
-  </div>
-  <nav class="menu">
-    <div class="links">
-      <a href="/search"><%= site.t("nav.search") %></a>
+    <nav class="account">
       <a href="/members"><%= site.t("nav.members") %></a>
-<% foreach (var link in await site.links()) { %>
-      <a href="<%= link[1] %>"><%= link[0] %></a>
-<% } %>
-      <span class="divider" aria-hidden="true"></span>
 <% if (site.user == null) { %>
       <a href="/account/sign-in?back=<%= hereOf(request) %>"><%= site.t("nav.signIn") %></a>
       <a href="/account/sign-up"><%= site.t("nav.signUp") %></a>
 <% } else { %>
       <a href="/members/member?id=<%= site.user["id"] %>"><%= site.user["name"] %></a>
+      <form method="post" action="/account/sign-out">
+        <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
+        <button class="link"><%= site.t("nav.signOut") %></button>
+      </form>
+<% } %>
+    </nav>
+  </div>
+  <nav class="menu">
+    <div class="links">
+      <a href="/search"><%= site.t("nav.search") %></a>
+<% foreach (var link in await site.links()) { %>
+      <a href="<%= link[1] %>"><%= link[0] %></a>
+<% } %>
+<% if (site.user != null) { %>
       <a href="/messages"><%= site.unread == 0 ? site.t("nav.messages") : site.f("nav.messagesNew", { count: site.unread }) %></a>
       <a href="/account/profile"><%= site.t("nav.profile") %></a>
 <% if (site.permissions.moderates()) { %>
@@ -24,10 +31,6 @@
 <% if (site.permissions.admin) { %>
       <a href="/admin"><%= site.t("nav.administration") %></a>
 <% } %>
-      <form method="post" action="/account/sign-out">
-        <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
-        <button class="link"><%= site.t("nav.signOut") %></button>
-      </form>
 <% } %>
     </div>
   </nav>

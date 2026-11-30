@@ -149,7 +149,7 @@ public sealed class WebServerTests : IDisposable
                 };
                 async Task<string> TokenOf(string path) =>
                     Regex.Match(await client.GetStringAsync(path), "name=\"csrfToken\" value=\"([0-9a-f]{32})\"").Groups[1].Value;
-                Assert.Contains("<title>Boards · WebLingo Forum</title>", await client.GetStringAsync("/"));
+                Assert.Contains("<title>Boards · WASP Forum</title>", await client.GetStringAsync("/"));
                 using (var signIn = await client.PostAsync("/account/sign-in", new FormUrlEncodedContent([new("csrfToken", await TokenOf("/account/sign-in")),
                     new("name", "Anna"), new("password", "correct-horse")])))
                 {
