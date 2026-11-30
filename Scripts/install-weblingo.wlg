@@ -29,7 +29,7 @@ foreach (var program in ["wasp.exe", "weblingo.exe", "weblingow.exe"]) {
         throw new Error($"{published} has no {program}: publish WebLingo there first, with WebLingo/publish.ps1.");
     }
 }
-foreach (var path in runningFrom(installed)) {
+foreach (var path in await runningFrom(installed)) {
     if (path.toLower().endsWith("\\weblingo.exe")) {
         throw new Error($"weblingo runs from {installed}: run this with {published}\\weblingo.exe, as the installed one cannot replace itself.");
     }

@@ -134,9 +134,9 @@ export async function copyIntoInstallation(source, installed) {
             }
         }
         // A pool's wasp ends soon after the pool stops; any other program running from there keeps its files in use.
-        for (var i = 0; runningFrom(installed).length > 0; i++) {
+        for (var i = 0; (await runningFrom(installed)).length > 0; i++) {
             if (i == 60) {
-                throw new Error($"Programs still run from {installed}, {runningFrom(installed)}: stop them, then run this again.");
+                throw new Error($"Programs still run from {installed}, {await runningFrom(installed)}: stop them, then run this again.");
             }
             await delay(500);
         }

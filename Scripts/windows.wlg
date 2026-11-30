@@ -1,8 +1,9 @@
-// What the setup scripts share, through Windows's COM objects: running a program and waiting for it, the processes
-// running, and a certificate, made and trusted. The COM objects a script makes are listed in weblingo.config, beside it.
+// What the setup scripts share: running a program and waiting for it, through std:process; and, through Windows's COM
+// objects, the processes running, and a certificate, made and trusted. The COM objects a script makes are listed in weblingo.config, beside it.
 import com from "windows:com";
 import fs from "std:fs";
-import { delay } from "std:system";
+import process from "std:process";
+import { Environment } from "std:env";
 import { DateTime } from "std:datetime";
 import { Regex } from "std:regex";
 import { Json } from "std:json";
@@ -32,14 +33,25 @@ export class Ran {
     }
 }
 
-// Runs a command line through cmd.exe, which waits for it, and gives its exit code and what it wrote.
+// Runs a command line through cmd.exe, which waits for it, and gives its exit code and what it wrote. cmd.exe is started
+// by std:process, with no window, never by WScript.Shell's Exec, whose cmd.exe Windows gives a console of its own where
+// this script has none, under weblingow, which ended about one in five with 0xC000013A, STATUS_CONTROL_C_EXIT, before
+// it ran (Documents/implementation.md, section 11, "A Console Program Started Without a Console Gets One of Its Own").
+// The command reaches cmd.exe in a variable of this process's environment, which cmd.exe expands in its command line,
+// then reads as written, its quotes and redirections included, as std:process would quote each argument as a program's,
+// not as cmd.exe reads them; its own %names% expanded first, as cmd.exe expands them, since it expands its line once.
+var runs = 0;
+
 export async function run(command) {
-    var process = shell.Exec($"cmd.exe /d /s /c \"{command} 2>&1\"");
-    var output = process.StdOut.ReadAll();
-    while (process.Status == 0) {
-        await delay(20);
+    var name = $"WebLingoRun{++runs}";
+    Environment.setVariable(name, $"{expand(command)} 2>&1");
+    try {
+        var ran = await process.run("cmd.exe", ["/d", "/c", $"%{name}%"],
+            { "timeoutMs": 2147483647, "maxOutputBytes": 16777216 });
+        return new Ran(ran["exitCode"], ran["stdout"] + ran["stderr"]);
+    } finally {
+        Environment.setVariable(name, null);
     }
-    return new Ran(process.ExitCode, output);
 }
 
 // Runs a command line, as run does, and stops the script where it fails, with what it wrote.
@@ -103,9 +115,9 @@ export function programFiles(architecture) {
 
 // The paths of the programs running from a folder, through WMI, which shows every process's path to an administrator;
 // but the weblingo running this script, which runs from WebLingo's installation where it is run as readme.md says.
-export function runningFrom(folder) {
+export async function runningFrom(folder) {
     var wmi = com.create("WbemScripting.SWbemLocator").ConnectServer(".", "root\\cimv2");
-    var own = ownProcessId(wmi);
+    var own = await ownProcessId();
     var prefix = folder.toLower();
     if (!prefix.endsWith("\\")) {
         prefix += "\\";
@@ -120,23 +132,19 @@ export function runningFrom(folder) {
     return found;
 }
 
-// The id of the process running this script, which WebLingo does not give: the parent of a process it starts, a cmd
-// that waits for its input, ended once WMI has named its parent. Found once.
+// The id of the process running this script, which WebLingo does not give: the parent of a PowerShell it starts, which
+// asks WMI for its own parent, started by std:process, as run starts cmd.exe. Found once.
 var ownId = null;
 
-function ownProcessId(wmi) {
+async function ownProcessId() {
     if (ownId == null) {
-        var child = shell.Exec("cmd.exe /d /c pause");
-        try {
-            foreach (var process in wmi.ExecQuery($"SELECT ParentProcessId FROM Win32_Process WHERE ProcessId = {child.ProcessID}")) {
-                ownId = process.ParentProcessId;
-            }
-        } finally {
-            child.Terminate();
+        var asked = await process.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+            "(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId"]);
+        var id = asked["exitCode"] == 0 ? asked["stdout"].trim() : "";
+        if (!new Regex("^[0-9]+$").test(id)) {
+            throw new Error($"WMI does not know this script's own process. {asked["stderr"].trim()}");
         }
-        if (ownId == null) {
-            throw new Error("WMI does not know this script's own process.");
-        }
+        ownId = Integer.parse(id);
     }
     return ownId;
 }

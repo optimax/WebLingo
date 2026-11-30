@@ -34,7 +34,7 @@ if (zipped.toLower() == installed.toLower()) {
 }
 
 // A program running from the installation keeps its files in use, as IIS's sites' wasp does.
-var running = runningFrom(installed);
+var running = await runningFrom(installed);
 if (running.length > 0) {
     throw new Error($"Programs run from {installed}, {running}: stop them, then run this again.");
 }

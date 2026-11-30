@@ -379,6 +379,18 @@ In-process test hosts give `write` and `writeLn` as their own built-ins (`WebLin
 exports to them, so the VM tests still import them from there. The conformance tests that compile programs in process
 use `ConformanceHost`, which loads the real `std:console` from the `std` folder beside the tests.
 
+## Commands the scripts run
+
+`Scripts/windows.wlg`'s `run` starts `cmd.exe` through `std:process`, with no window, the command in a variable of the
+process's environment that `cmd.exe` expands, and `runningFrom` finds the script's own process through a PowerShell
+`std:process` starts; `runningFrom` is `async` now, its four callers awaiting it. `WScript.Shell`'s `Exec`, which they
+used, gave each command a console of its own where the script had none, under `weblingow`, and Windows ended about one
+in five with 0xC000013A (`Documents/implementation.md`, section 11, "A Console Program Started Without a Console Gets
+One of Its Own"). Tried here, 30 November 2026: every script checks (`weblingo check`); `run` on quoted paths,
+`%names%`, pipes, `&`, `^`, exit codes and a missing program, under `weblingow` and `weblingo` alike; 60 of 60 under
+`weblingow`; `iis-install.wlg` and `install-weblingo.wlg` unelevated, each stopping at its administrator's check. Not
+run as administrator since.
+
 ## Adding ASP.NET Core sites to IIS
 
 `Scripts/add-aspnetcore-site.wlg` adds an ASP.NET Core site that is not WASP's to IIS, as `add-wasp-site.wlg` adds a

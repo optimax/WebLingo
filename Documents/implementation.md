@@ -597,6 +597,21 @@ so, and every uninstall stopped before removing anything, its tests never runnin
 role, `IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)` (`Test-Administrator`), which its tests check
 with a principal that answers only that; a PowerShell script that checks for an administrator asks so too.
 
+### A Console Program Started Without a Console Gets One of Its Own
+
+A process without a console, `weblingow`, or `weblingo` started so, its manifest saying `detached`, that starts a console
+program through `WScript.Shell`'s `Exec`, `cmd.exe` among them, has Windows make a console of its own for each, a
+window that flashes; and about one in five ended with 0xC000013A, `STATUS_CONTROL_C_EXIT`, before writing anything: of
+60 `cmd.exe /c echo`s, 14 under `weblingow` and 8 under Windows's own `wscript.exe`, none under `weblingo` in a console,
+which the program shares (30 November 2026, Windows 11). It is Windows's doing, not WebLingo's. So `Scripts/windows.wlg`'s
+`run` starts `cmd.exe` through `std:process`, which makes it with no window (`CREATE_NO_WINDOW`): 60 of 60 under
+`weblingow`, in a quarter of the time. The command reaches `cmd.exe` in a variable of the process's environment,
+`%WebLingoRun1%` and so on, which `cmd.exe` expands in its command line, then reads as written, its quotes,
+redirections and `&` included, since `std:process` quotes each argument as a program reads it, a backslash before each
+quote, which `cmd.exe` does not; the command's own `%names%` are expanded first, by `ExpandEnvironmentStrings`, as
+`cmd.exe` expands its line once. `runningFrom` finds the script's own process as the parent of a PowerShell that
+`std:process` starts. A script starts a console program through `std:process`, not `Exec`.
+
 ### SqlClient's Native Network Layer Is Left Out
 
 Microsoft.Data.SqlClient brings, on Windows, a native network layer, Microsoft.Data.SqlClient.SNI.runtime, under Microsoft's own terms, which WebLingo does not ship (the owner's decision, 17 November 2026; specification, section 7.11). `WebLingo.Data.DotNet` references that package only to exclude it (`ExcludeAssets="all"`, `PrivateAssets="all"`), which takes it out of every project's graph, the command lines' and the tests' included, and `DotNetDatabases` sets SqlClient's switch for its managed network layer (`Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows`) in its static constructor, before SqlClient first connects: code that makes a `SqlConnection` before `DotNetDatabases` is used, a test's own among it, would ask for the missing library. `DatabaseTests.SqlClientsNativeNetworkLayerIsNotShipped` checks that no such file is beside the tests; an upgrade of SqlClient that renames the package or the switch breaks that test, or SQL Server, rather than the licence. The managed network layer reaches a server by TCP/IP, never by its shared memory, the one protocol SQL Server's Developer and Express editions enable when installed: a server whose TCP/IP is off cannot be reached (error 35). The tests that need a SQL Server (`SqlServerTests`, `WaspServeTests.TheToDoListServesItsSqlServerDatabase`) run on the machine's default instance, `localhost`, by Windows authentication, and are skipped where nothing answers on its port, 1433 (`SqlServerFactAttribute`), on Linux among them.

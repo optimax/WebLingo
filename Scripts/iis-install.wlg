@@ -64,7 +64,7 @@ var selfContained = (await fs.readText($"{zipped}\\wasp.runtimeconfig.json")).co
 // iis=no: wasp alone, IIS left as it is, so that neither its configuration nor its sites' pools are touched. A wasp
 // running from the installation keeps its files in use, and is stopped first.
 if (iis == "no") {
-    var running = runningFrom(installed);
+    var running = await runningFrom(installed);
     if (running.length > 0) {
         throw new Error($"Programs still run from {installed}, {running}: stop them, then run this again.");
     }
