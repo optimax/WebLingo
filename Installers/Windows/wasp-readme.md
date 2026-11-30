@@ -57,7 +57,7 @@ would otherwise install. Run `iis-install.wlg` again without `iis=no` to add IIS
 
 It may be run again, from a newer zip, once WebLingo's newer zip is installed: it keeps what is there, and copies
 `wasp` anew. `target=<folder>` names another installation of WebLingo. `iis=no` skips the first two steps, and copies
-`wasp` once no program runs from WebLingo's folder.
+`wasp` once no program runs from WebLingo's folder, but the `weblingo` running `iis-install.wlg`.
 
 ## Adding a site
 

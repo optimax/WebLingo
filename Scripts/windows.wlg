@@ -101,21 +101,44 @@ export function programFiles(architecture) {
     return named.startsWith("%") ? expand("%ProgramFiles%") : named;
 }
 
-// The paths of the programs running from a folder, through WMI, which shows every process's path to an administrator.
+// The paths of the programs running from a folder, through WMI, which shows every process's path to an administrator;
+// but the weblingo running this script, which runs from WebLingo's installation where it is run as readme.md says.
 export function runningFrom(folder) {
     var wmi = com.create("WbemScripting.SWbemLocator").ConnectServer(".", "root\\cimv2");
+    var own = ownProcessId(wmi);
     var prefix = folder.toLower();
     if (!prefix.endsWith("\\")) {
         prefix += "\\";
     }
     var found = [];
-    foreach (var process in wmi.ExecQuery("SELECT ExecutablePath FROM Win32_Process")) {
+    foreach (var process in wmi.ExecQuery("SELECT ProcessId, ExecutablePath FROM Win32_Process")) {
         var path = process.ExecutablePath;
-        if (path != null && path.toLower().startsWith(prefix)) {
+        if (path != null && process.ProcessId != own && path.toLower().startsWith(prefix)) {
             found.push(path);
         }
     }
     return found;
+}
+
+// The id of the process running this script, which WebLingo does not give: the parent of a process it starts, a cmd
+// that waits for its input, ended once WMI has named its parent. Found once.
+var ownId = null;
+
+function ownProcessId(wmi) {
+    if (ownId == null) {
+        var child = shell.Exec("cmd.exe /d /c pause");
+        try {
+            foreach (var process in wmi.ExecQuery($"SELECT ParentProcessId FROM Win32_Process WHERE ProcessId = {child.ProcessID}")) {
+                ownId = process.ParentProcessId;
+            }
+        } finally {
+            child.Terminate();
+        }
+        if (ownId == null) {
+            throw new Error("WMI does not know this script's own process.");
+        }
+    }
+    return ownId;
 }
 
 // A certificate for TLS, made and installed for a host name: self-signed, for that name only, not a CA, signed with

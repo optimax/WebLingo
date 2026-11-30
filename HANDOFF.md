@@ -29,13 +29,18 @@ every package on GitHub's machines from a tag, `SHA256SUMS` and a draft pre-rele
 `Installers/release-notes.md`; `Documents/beta-release.md`, section 5, says how a beta is made. Run by hand on `main`
 at `7946ef5` (28 November 2026, Release #1, run 46185127634), every job passed in about five minutes, Visual Studio's
 extension built on GitHub's Windows machine, the Linux packages tested, the release step skipped, as a run by hand
-does; its WASP zips for x86 and arm64, self-contained, came out about 2 MB larger than this machine's, not yet
-explained (`TO-DO.md`, "Beta Release, Part 2"). Part 3 added GitHub's issue forms
+does; its WASP zips for x86 and arm64, self-contained, came out about 2 MB larger than this machine's, each publish
+having taken a build number of its own, fixed by one for a run (`3508093`). Part 3 added GitHub's issue forms
 and `CONTRIBUTING.md`; GitHub's private vulnerability reporting, which `SECURITY.md` names, is on, turned on by the
 owner on 28 November 2026, as GitHub's API says (`/repos/optimax/WebLingo/private-vulnerability-reporting`). Part 4's release candidate is made locally by `package.ps1` into `Installers`, for the owner to install as a
 tester would, then tried under IIS; `build.bat`'s installation was removed by hand first, its uninstaller refusing an
 installation of another version, which found the uninstaller's administrator check never true, now fixed
-(`Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
+(`Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Installed so, WASP's
+`iis-install.wlg`, run as its readme says by the installed `weblingo`, waited for that `weblingo` itself to stop running
+from the installation, and gave up, copying nothing; `Scripts/windows.wlg`'s `runningFrom` now leaves out the process
+running the script. The owner's run also wrote a stray `ComObject {}` and ended with WL3006 at `runningFrom`'s
+`foreach`, `null` given `hasNext`, elevated, under `weblingow`, which nothing here has reproduced unelevated, the heap
+collecting constantly included (`TO-DO.md`, "A COM `foreach` Ended With `null` Given `hasNext`"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
 template files the closest use; the owner keeps the name for the beta, a lawyer's clearance before a wider launch. The
 release waits for part 4, and for the tag's go-ahead.
 
