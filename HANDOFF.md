@@ -38,9 +38,10 @@ installation of another version, which found the uninstaller's administrator che
 (`Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Installed so, WASP's
 `iis-install.wlg`, run as its readme says by the installed `weblingo`, waited for that `weblingo` itself to stop running
 from the installation, and gave up, copying nothing; `Scripts/windows.wlg`'s `runningFrom` now leaves out the process
-running the script. The owner's run also wrote a stray `ComObject {}` and ended with WL3006 at `runningFrom`'s
-`foreach`, `null` given `hasNext`, elevated, under `weblingow`, which nothing here has reproduced unelevated, the heap
-collecting constantly included (`TO-DO.md`, "A COM `foreach` Ended With `null` Given `hasNext`"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
+running the script (`a953dd3`). The owner's runs also wrote a stray `ComObject {}` and ended with WL3006, `null`
+given `hasNext`, at the first `foreach` over a COM collection after `iis-install.wlg`'s `Module.import("./iis.wlg")`:
+a module joined while the program runs kept its native members' built-ins by its own count, fixed in the VM's join
+(`Documents/implementation.md`, section 11, "A Module Joined While the Program Runs Moves Every Index It Holds"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
 template files the closest use; the owner keeps the name for the beta, a lawyer's clearance before a wider launch. The
 release waits for part 4, and for the tag's go-ahead.
 

@@ -146,6 +146,21 @@ public sealed class NativeModuleTests : IDisposable
     }
 
     [Fact]
+    public void ANativeMemberOfAModuleImportedWhileTheProgramRunsCallsItsOwnBuiltIn()
+    {
+        // A module joined to the running program brings its built-ins after the program's: a native member's built-in, which
+        // the VM calls in the member's place, is found where they now are, not by the module's own count, which named one
+        // of the program's, writeLn writing the instance (29 November 2026, WASP's iis-install.wlg and its COM objects).
+        File.WriteAllText(Path.Combine(_folder, "made.wlg"),
+            "import { Counter } from \"lib:test\";\nexport function make(n) {\n  return new Counter(n);\n}");
+        var script = Path.Combine(_folder, "script.wlg");
+        File.WriteAllText(script,
+            "import { writeLn } from \"std:console\";\nimport t from \"lib:test\";\n"
+            + "var made = await Module.import(\"./made.wlg\");\nvar c = made.make(5);\nwriteLn([c.add(2), t.twice(1), c.value + 2]);");
+        Assert.Equal((0, "[7, 2, 9]\n", ""), Weblingo(["run", "--scheme", "lib=" + _native, script]));
+    }
+
+    [Fact]
     public void WeblingoTakesItsSchemesFromItsCommandLineAndFromWeblingoJson()
     {
         var script = Path.Combine(_folder, "script.wlg");

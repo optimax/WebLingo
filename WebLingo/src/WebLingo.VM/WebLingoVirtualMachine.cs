@@ -2758,7 +2758,10 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             var addedCodes = new List<WebLingoInstruction[]>();
             foreach (var function in import.Functions)
             {
-                functions.Add(function);
+                // A native member's built-in, which a call runs in the member's place, moved as its instructions' are: by
+                // the module's own count it named one of the program's, writeLn writing the instance (29 November 2026).
+                var builtin = function.NativeBuiltin;
+                functions.Add(builtin < 0 ? function : function with { NativeBuiltin = builtin + builtinBase });
                 addedCodes.Add(Relocated(function.Code));
             }
             var entryIndex = functions.Count;
