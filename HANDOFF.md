@@ -41,7 +41,11 @@ from the installation, and gave up, copying nothing; `Scripts/windows.wlg`'s `ru
 running the script (`a953dd3`). The owner's runs also wrote a stray `ComObject {}` and ended with WL3006, `null`
 given `hasNext`, at the first `foreach` over a COM collection after `iis-install.wlg`'s `Module.import("./iis.wlg")`:
 a module joined while the program runs kept its native members' built-ins by its own count, fixed in the VM's join
-(`Documents/implementation.md`, section 11, "A Module Joined While the Program Runs Moves Every Index It Holds"). Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
+(`cafba79`); and then the classes such a module tells its native modules were freed, ComObject's `iterate` failing
+with "The object was collected while in use", fixed by the heap keeping them as roots (`Documents/implementation.md`,
+section 11, "A Module Joined While the Program Runs Moves Every Index It Holds"). `iis-install.wlg`'s IIS path, its
+administrator-only calls replaced, was run here on a heap that collects every 16 units, which found the second fault
+and passes with its fix. Part 5's name check found no live WEBLINGO trademark, and Livelink's "WebLingo"
 template files the closest use; the owner keeps the name for the beta, a lawyer's clearance before a wider launch. The
 release waits for part 4, and for the tag's go-ahead.
 

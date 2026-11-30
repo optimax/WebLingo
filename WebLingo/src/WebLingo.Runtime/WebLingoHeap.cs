@@ -145,8 +145,10 @@ public sealed class WebLingoHeap
     private Dictionary<object, WebLingoValue>? _nativeClassValues;
 
     /// <summary>
-    /// Remembers a native class's class value, which the program made, for its module's functions to make instances of; it
-    /// stays reachable, as the program's local that holds it does.
+    /// Remembers a native class's class value, which the program made, for its module's functions to make instances of: a
+    /// root of the collector's, since nothing else may hold it, a module joined while the program runs having told it from
+    /// a top level that has ended (until 29 November 2026, it was not, and the class was freed while its module made
+    /// instances of it).
     /// </summary>
     internal void RememberNativeClass(object nativeClass, WebLingoValue classValue) =>
         (_nativeClassValues ??= new Dictionary<object, WebLingoValue>(ReferenceEqualityComparer.Instance))[nativeClass] = classValue;
@@ -2035,6 +2037,10 @@ public sealed class WebLingoHeap
         foreach (var roots in _lastingRoots)
         {
             foreach (var value in roots) Mark(value, marked, pending);
+        }
+        if (_nativeClassValues is not null)
+        {
+            foreach (var value in _nativeClassValues.Values) Mark(value, marked, pending);
         }
         if (Scheduler is not null)
         {

@@ -12,7 +12,8 @@ namespace WebLingo.Native.TestModule;
 /// <c>c.value</c>, which may be assigned, and <c>c.initial</c>, which may not, and an indexer, <c>c[name]</c>, a named
 /// mark, <c>c[name] = n</c> setting it (part 4), and the static properties <c>Counter.limit</c>, which may be assigned, an
 /// integer, and <c>Counter.kind</c>, which may not; and <c>Other</c>, whose <c>peek()</c> asks for a <c>Counter</c>'s host
-/// object on its own instance. <c>released()</c> is how many tallies have been disposed, by a program or by the runtime.
+/// object on its own instance; and <c>Made</c>, whose instances its function <c>make()</c> makes, as a factory does, with
+/// <c>name()</c>. <c>released()</c> is how many tallies have been disposed, by a program or by the runtime.
 /// </summary>
 public sealed class WebLingoTestModule : IWebLingoNativeModule
 {
@@ -43,7 +44,18 @@ public sealed class WebLingoTestModule : IWebLingoNativeModule
             .DeclareStaticProperty("limit", GetLimit, SetLimit)
             .DeclareStaticProperty("kind", GetKind);
         registry.Class("Other").DeclareMethod("peek", 0, Peek);
+        // A class whose instances its module's own function makes (section 3.10), as windows:com's ComObject is.
+        _made = registry.Class("Made").DeclareMadeByModule().DeclareMethod("name", 0, MadeName);
+        registry.Function("make", 0, Make);
     }
+
+    private static WebLingoNativeClass? _made;
+
+    private static bool Make(ReadOnlySpan<WebLingoValue> arguments, WebLingoHeap heap, out WebLingoValue result, out WebLingoRuntimeError? error) =>
+        _made!.TryMakeOwn(heap, out result, out error);
+
+    private static bool MadeName(ReadOnlySpan<WebLingoValue> arguments, WebLingoHeap heap, out WebLingoValue result, out WebLingoRuntimeError? error) =>
+        heap.TryAllocateString("made", out result, out error);
 
     /// <summary>
     /// A counter's host object, which no script sees: its value, the value it started from, its named marks, and its

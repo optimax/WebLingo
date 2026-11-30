@@ -161,6 +161,21 @@ public sealed class NativeModuleTests : IDisposable
     }
 
     [Fact]
+    public void AClassAModuleImportedWhileTheProgramRunsGaveItsNativeModuleIsKept()
+    {
+        // A module joined to the running program tells each native class whose module makes its instances its own class,
+        // which nothing holds once the module's top level has ended: the collector keeps it, the module making instances
+        // of it after (29 November 2026, WASP's iis-install.wlg, ComObject's iterate failing, the object collected).
+        File.WriteAllText(Path.Combine(_folder, "told.wlg"), "import t from \"lib:test\";\nexport const told = true;");
+        var script = Path.Combine(_folder, "script.wlg");
+        File.WriteAllText(script,
+            "import { writeLn } from \"std:console\";\nimport t from \"lib:test\";\nvar told = await Module.import(\"./told.wlg\");\n"
+            + "var texts = [];\nfor (var i = 0; i < 100000; i++) {\n  texts.push($\"text {i}\");\n}\n"
+            + "texts = [];\nfor (var i = 0; i < 100000; i++) {\n  texts.push($\"again {i}\");\n}\nwriteLn(t.make().name());");
+        Assert.Equal((0, "made\n", ""), Weblingo(["run", "--scheme", "lib=" + _native, script]));
+    }
+
+    [Fact]
     public void WeblingoTakesItsSchemesFromItsCommandLineAndFromWeblingoJson()
     {
         var script = Path.Combine(_folder, "script.wlg");
