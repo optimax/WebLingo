@@ -1,5 +1,6 @@
 // What the setup scripts share: running a program and waiting for it, through std:process; and, through Windows's COM
-// objects, the processes running, and a certificate, made and trusted. The COM objects a script makes are listed in weblingo.config, beside it.
+// objects, the processes running, and a certificate, made and trusted. The COM objects a script makes are listed in
+// weblingo.config, beside it.
 import com from "windows:com";
 import fs from "std:fs";
 import process from "std:process";
