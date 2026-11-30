@@ -889,7 +889,7 @@ public sealed class ForumTests
         {
             Assert.Equal("/account/sign-in?back=/messages", (await guest.Visit("/messages")).Item3);
         }
-        Assert.Contains("<a href=\"/messages/new?to=Anna\">Send a message</a>", (await bob.Get("/members/member?id=1")).Item2);
+        Assert.Contains("<a href=\"/messages/new?to=Anna\">Send a private message</a>", (await bob.Get("/members/member?id=1")).Item2);
         var (status, body, at) = await bob.Post("/messages/new", ("to", "Anna, Nobody"), ("subject", "Tea party"), ("body", "Come at **five**."), ("action", "post"));
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Contains("No member has these names: Nobody.", body);
@@ -901,24 +901,24 @@ public sealed class ForumTests
         Assert.Contains("<div class=\"body\"><p>Come at <strong>five</strong>.</p>\n</div>", body);
 
         // Anna finds it new, reads it, and replies; then it is new to Bob once, and to Carol twice.
-        Assert.Contains("<a href=\"/messages\">Messages (1)</a>", (await anna.Get("/")).Item2);
+        Assert.Contains("<a href=\"/messages\">Private messages (1)</a>", (await anna.Get("/")).Item2);
         (_, body) = await anna.Get("/messages");
         Assert.Contains("<span class=\"tag new\">1 new</span>", body);
         Assert.Contains(">Tea party</a>", body);
         await anna.Get("/messages/conversation?id=1");
-        Assert.Contains("<a href=\"/messages\">Messages</a>", (await anna.Get("/")).Item2);
+        Assert.Contains("<a href=\"/messages\">Private messages</a>", (await anna.Get("/")).Item2);
         (status, body, at) = await anna.Post("/messages/conversation?id=1", ("body", "Five it is."), ("action", "post"));
         Assert.Equal((HttpStatusCode.OK, "/messages/conversation?id=1"), (status, at));
         Assert.Contains("<p>Five it is.</p>", body);
-        Assert.Contains("<a href=\"/messages\">Messages (1)</a>", (await bob.Get("/")).Item2);
+        Assert.Contains("<a href=\"/messages\">Private messages (1)</a>", (await bob.Get("/")).Item2);
         using var carol = new Browser(address);
         (_, body, _) = await carol.Post("/account/sign-in", ("name", "Carol"), ("password", "carols-password"));
-        Assert.Contains("<a href=\"/messages\">Messages (2)</a>", body);
+        Assert.Contains("<a href=\"/messages\">Private messages (2)</a>", body);
 
         // Carol leaves: the conversation is no longer hers, but still Anna's and Bob's. No one reads one they are not in.
         (status, body, at) = await carol.Post("/messages/conversation?id=1", ("action", "leave"));
         Assert.Equal((HttpStatusCode.OK, "/messages"), (status, at));
-        Assert.Contains("You are in no conversation yet.", body);
+        Assert.Contains("You have no private messages yet.", body);
         Assert.Equal(HttpStatusCode.NotFound, (await carol.Get("/messages/conversation?id=1")).Item1);
         Assert.Contains("In this conversation: Anna, Bob</p>", (await bob.Get("/messages/conversation?id=1")).Item2);
         Assert.Equal(HttpStatusCode.NotFound, (await bob.Get("/messages/conversation?id=99")).Item1);
