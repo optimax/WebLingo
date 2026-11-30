@@ -53,7 +53,9 @@ The candidate made from `0d59f38`, x64 framework-dependent, installed by the own
 under `C:\WWW` were copies from 18 November, `.wl` handlers among them, example2's failing with WL2001 for `write`,
 and were brought up to the repository's, their databases kept. Part 5's name check found no live WEBLINGO trademark,
 and Livelink's "WebLingo" template files the closest use; the owner keeps the name for the beta, a lawyer's clearance
-before a wider launch. The release waits for `main` pushed, and for the tag's go-ahead.
+before a wider launch. `main` was pushed at `a4fe7de`, CI passing on both platforms, and the tag `v0.26` at it
+(30 November 2026): the release's run, 46377216035, passed every job and made the draft pre-release, "WebLingo
+0.26, a beta", its 16 packages, `SHA256SUMS` and notes, which waits for the owner to read and publish it.
 
 ## Debugging WASP pages
 
