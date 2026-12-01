@@ -21,7 +21,11 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet restore WebLingo.slnx
       - run: dotnet build WebLingo.slnx --no-restore -c Release
-      - run: dotnet test WebLingo.slnx --no-build -c Release
+      - run: dotnet test WebLingo.slnx --no-build -c Release --logger trx --results-directory TestResults
+      # Each failed test an annotation of the run's, which anyone can read, where the log needs the repository's rights.
+      - if: failure()
+        shell: bash
+        run: "$(command -v python3 || command -v python)" ../.github/scripts/test-failures.py TestResults
   # The installers for Linux on x64, made, then installed, run and removed, each way (Installers/Linux/readme.md).
   linux-installer:
     runs-on: ubuntu-latest

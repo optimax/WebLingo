@@ -429,7 +429,7 @@ WebLingo is free and open source under the MIT License (the owner's answer, 24 N
 
 CI is the only place Linux is tried, and it runs on a push or a pull request, which needs the user's go-ahead: work not yet pushed has been tried on Windows only. Until 2026-11-12 the workflow was in the solution folder, where GitHub Actions does not look (it reads `.github/workflows` at the repository root only), so it never ran; its first run, from the root, passed on both platforms (CI run 1, 12 November 2026, commit `5229806`). Keep the workflow at the root and its `working-directory` pointing at the solution folder.
 
-The run logs need a signed-in GitHub account; the run's page and its result do not.
+The run logs need a signed-in GitHub account with rights to the repository; the run's page and its result do not. So a test that fails is written as an error annotation of the run, its name and the first lines of its message and stack (`.github/scripts/test-failures.py`, reading the test step's TRX files), which anyone reads through GitHub's API, `/repos/optimax/WebLingo/check-runs/<job id>/annotations`, the job's id from the run's `/jobs`; a test host that crashed leaves none failed, and says so.
 
 ### Subprocesses Can Keep Capture Pipes Open After Their Launcher Exits
 
