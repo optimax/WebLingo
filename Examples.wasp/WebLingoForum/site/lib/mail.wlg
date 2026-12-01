@@ -29,6 +29,14 @@ export async function sendConfirmation(db, site, request, user, now) {
                       { name: user["name"], link: $"{addressOf(site, request)}/account/confirm?token={token}" });
 }
 
+// Mails a member whose address someone has just signed up with, saying so, with links to sign in and to choose a new
+// password, so that the sign-up page need not tell whose the address is; gives whether it was sent.
+export async function sendAlreadyMember(site, request, user) {
+    var address = addressOf(site, request);
+    return await send(site, user["email"], "mail.signedUpAgain.subject", "mail.signedUpAgain.text",
+                      { name: user["name"], signIn: $"{address}/account/sign-in", forgot: $"{address}/account/forgot" });
+}
+
 // Mails those who watch a topic of a reply to it, by its author, each once until they have read the topic again: one
 // whose mail cannot be sent is mailed of the next reply instead, and the reply, saved first, is never lost to mail.
 export async function sendReplies(db, site, request, topic, author) {

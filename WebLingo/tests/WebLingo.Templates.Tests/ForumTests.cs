@@ -319,6 +319,7 @@ public sealed class ForumTests
                 await FilesAsync(address, copy, anna, bob);
                 await AnnouncementAsync(anna, bob);
                 await MembersOnlyBoardAsync(address, anna, bob);
+                await SignUpAgainAsync(address, smtp, anna);
             }
             finally
             {
@@ -411,7 +412,7 @@ public sealed class ForumTests
         (status, body, _) = await Post("/account/sign-up", ("name", "anna"), ("email", "ANNA@example.com"), ("password", "bobs-password"), ("passwordAgain", "bobs-password"));
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Contains("That name is someone&#39;s already.", body);
-        Assert.Contains("That address has an account already", body);
+        Assert.DoesNotContain("That address has an account already", body);
         (status, body, _) = await Post("/account/sign-up", ("name", "Bob"), ("email", "bob@example.com"), ("password", "bobs-password"), ("passwordAgain", "bobs-password"));
         Assert.True(status == HttpStatusCode.OK, body);
         Assert.Contains("We sent a link to bob@example.com.", body);
@@ -873,6 +874,32 @@ public sealed class ForumTests
         Assert.Contains(welcome, (await guest.Get("/")).Item2);
         Assert.Equal(HttpStatusCode.OK, (await guest.Get("/topic?id=2")).Item1);
         Assert.Contains("<td>Opened a board to guests</td>", (await anna.Get("/mod/log")).Item2);
+    }
+
+    /// <summary>
+    /// Signing up with a member's address, Anna's, under a new name: answered as a new member is, so that the page tells
+    /// nobody whose the address is, Anna mailed instead, with links to sign in and to choose a new password, and no account
+    /// made. Last, since it mails.
+    /// </summary>
+    private static async Task SignUpAgainAsync(string address, SmtpTestServer smtp, Browser anna)
+    {
+        using var guest = new Browser(address);
+        var mails = smtp.Messages.Count;
+        var (status, body, _) = await guest.Post("/account/sign-up", ("name", "Newcomer"), ("email", "ANNA@example.com"),
+            ("password", "newcomers-password"), ("passwordAgain", "newcomers-password"));
+        Assert.True(status == HttpStatusCode.OK, body);
+        Assert.Contains("We sent a link to ANNA@example.com.", body);
+        Assert.DoesNotContain("has an account", body);
+        Assert.Equal(mails + 1, smtp.Messages.Count);
+        var mail = smtp.Messages[mails].Replace("=\r\n", "").Replace("=3D", "=");
+        Assert.True(mail.Contains("Subject: You have an account on Tea Talk already", StringComparison.Ordinal), mail);
+        Assert.Contains("To: anna@example.com", mail);
+        Assert.Contains("/account/sign-in", mail);
+        Assert.Contains("/account/forgot", mail);
+        Assert.DoesNotContain("token=", mail);
+        Assert.DoesNotContain(">Newcomer</a>", (await anna.Get("/members")).Item2);
+        (_, body, _) = await guest.Post("/account/sign-in", ("name", "Newcomer"), ("password", "newcomers-password"));
+        Assert.DoesNotContain("Newcomer</a>", body);
     }
 
     /// <summary>

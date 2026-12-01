@@ -7,7 +7,7 @@ import { begin, open, viewOf, signIn, formOf, fieldOf, redirect, backOf } from "
 import { languages } from "./texts.wlg";
 import users from "./users.wlg";
 import tokens from "./tokens.wlg";
-import { sendConfirmation, sendReset } from "./mail.wlg";
+import { sendConfirmation, sendReset, sendAlreadyMember } from "./mail.wlg";
 import { banOf } from "./moderation.wlg";
 import uploads from "./uploads.wlg";
 
@@ -33,7 +33,11 @@ function expired(page, response) {
 }
 
 // /account/sign-up: a name, an address and a password; the member made, unconfirmed, and mailed a link to confirm
-// their address, or, where the forum's settings confirm none, signed in.
+// their address, or, where the forum's settings confirm none, signed in. An address that is a member's already gets
+// the same answer as a new one, the member mailed instead, so that the page tells nobody whose an address is (the
+// owner's request, 30 November 2026), as the page for a forgotten password does; a name taken is said, since names are
+// public. Where the forum confirms no address, a new member is signed in at once, which a member's address cannot be,
+// so that the page says the address is taken.
 export async function signUpPage(request, response) {
     var site = await begin(request);
     return await site.once("signUp", async () => {
@@ -72,15 +76,21 @@ export async function signUpPage(request, response) {
             if (await users.byName(db, users.keyOf(name)) != null) {
                 page.problems.push("signUp.nameTaken");
             }
-            if (await users.byEmail(db, users.keyOf(email)) != null) {
+            var member = await users.byEmail(db, users.keyOf(email));
+            var confirm = site.settings["confirmEmail"];
+            if (member != null && !confirm) {
                 page.problems.push("signUp.emailTaken");
             }
             if (page.problems.length > 0) {
                 response.status = 400;
                 return page;
             }
+            if (member != null) {
+                page.sent = email;
+                page.mailFailed = !(await sendAlreadyMember(site, request, member));
+                return page;
+            }
             var now = DateTime.utcNow();
-            var confirm = site.settings["confirmEmail"];
             var id = await db.transaction(async () => {
                 var made = await users.make(db, name, email, passwordHash, now, confirm ? null : now);
                 await users.join(db, made, "members");

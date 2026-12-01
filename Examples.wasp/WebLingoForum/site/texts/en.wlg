@@ -395,6 +395,8 @@ export const texts = {
 
     "mail.confirm.subject": "Confirm your address for {forum}",
     "mail.confirm.text": "Hello {name},\n\nConfirm your address for {forum} by opening this link within 48 hours:\n\n{link}\n\nIf you did not sign up there, ignore this mail: nothing more happens.\n",
+    "mail.signedUpAgain.subject": "You have an account on {forum} already",
+    "mail.signedUpAgain.text": "Hello {name},\n\nSomeone, you perhaps, has just signed up for {forum} with this address, which has an account there already, named {name}. Sign in here:\n\n{signIn}\n\nOr, if you have forgotten your password, choose a new one here:\n\n{forgot}\n\nIf it was not you, ignore this mail: nothing has changed, and no other account was made.\n",
     "mail.reset.subject": "Reset your password for {forum}",
     "mail.reset.text": "Hello {name},\n\nChoose a new password for {forum} by opening this link within an hour:\n\n{link}\n\nIf you did not ask for it, ignore this mail: your password stays as it is.\n",
     "mail.reply.subject": "{author} replied to {topic}",
