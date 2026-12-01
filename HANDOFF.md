@@ -67,13 +67,15 @@ private beta, a launch, the three months after, and, in its section 9, what the 
 
 ## macOS
 
-`Documents/macos-support.md` (`f08f4c6`): WebLingo and WASP on macOS, arm64 and x64, as on Linux, its three parts each a
-task of `TO-DO.md`; CI on macOS on every push and the package unsigned for the beta, the owner's answers of 30 November
-2026. Part 1's first step, `macos-latest` in `.github/workflows/build.yml`'s matrix, with `Documents/implementation.md`
-saying so, is the local branch `claude/macos-support` (`1df8a4d`), not on `main`, so that `main`'s CI stays green until
-macOS passes; nothing has been built or run on a Mac, and there is none here. It waits for the owner's go-ahead to push
-the branch (part 1's Q1). Expected to fail first: `std:process` on macOS uses .NET's `Process`, which leaves a
-program's descendants running (`DotNetProcessRunner`), and tests written for Linux that mean any system but Windows.
+`Documents/macos-support.md`: WebLingo and WASP on macOS, arm64 and x64, as on Linux, its three parts done (1 December
+2026), on `main` (`22d9530` to `74e9e12`), not pushed. CI's build and test run on `macos-latest` too, and passed there
+from the first run; `std:process` stops a program's descendants on macOS as on Linux, `UnixProcessCapture` (renamed
+from `LinuxProcessCapture`), its test run there; `Installers/macOS` makes the archives, signed ad hoc by the SDK,
+otherwise unsigned for the beta, its readme saying how to lift macOS's quarantine, tried by CI's `macos-installer` job,
+and the release workflow makes both, eighteen packages from 0.27. Tried on the branch `claude/macos-support`, pushed
+with the owner's go-ahead (runs 46567916715, 46568866887 and 46569158300, all passing), then cherry-picked onto `main`
+as Claude's; the branch on GitHub may be deleted once `main` is pushed. There is no Mac here: CI is where it is tried.
+Not tried: an Intel Mac, a site served on a Mac, a release with macOS's archives.
 
 ## Debugging WASP pages
 
@@ -752,8 +754,12 @@ link and page (`413e2ad`); the trail above a page as breadcrumbs (`ce8706d`); th
 sent to sign in (`214a777`, the page with the list a guess, marked so); a topic pinned and locked as a moderator starts
 it (`6dc0e5a`); and a board made members only, or opened to guests, by its moderators, through the guests' see and
 read (`e9b63ae`, `/mod/board`). Pinning and locking a topic, which the owner asked for too, were there since part 4.
-Open: "Topic and Forum Off-line", whose Q1 asks whether deleting a topic, which hides it and is undone, is renamed
-taking it off-line, and Q2 what the administrator's "entire forum" is, a board or the whole site.
+Then, on 1 December 2026, the owner's next tasks: signing up with a member's address tells nobody whose it is, the
+member mailed instead (`fcbdcd9`); topics taken off-line and brought back, as deleting and restoring them was called,
+and a board taken off-line by an administrator, kept in the settings' `offlineBoards` (`e1a58b6`); and a mail not sent
+written to the site's log, no page saying it was sent (`63abcc4`). Those three are not yet copied to the IIS forum.
+Open: "Troubleshoot Sending Emails": the IIS forum's `wasp.config` names no mail server, so that it sends no mail; its
+Q1 asks how the owner's server is to be configured, its password never written by Claude.
 
 It is served under IIS here, at `https://forum.wasp.localhost/` from `C:\WWW\forum`, by WASP installed from the
 beta's release candidate: its site the repository's at `f08f4c6` but its own `wasp.config` (30 November 2026), each copy
