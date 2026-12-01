@@ -29,15 +29,26 @@ On **Linux**, one package installs `weblingo` and `wasp` together, with .NET's r
 | Any other with glibc, on x64 | `weblingo-@VERSION@-linux-x64.tar.gz` |
 | Any other with glibc, on 64-bit ARM | `weblingo-@VERSION@-linux-arm64.tar.gz` |
 
-Install it as [its readme](https://github.com/optimax/WebLingo/blob/v@VERSION@/Installers/Linux/readme.md) says. There
-is no package for macOS.
+Install it as [its readme](https://github.com/optimax/WebLingo/blob/v@VERSION@/Installers/Linux/readme.md) says.
+
+On **macOS**, one archive installs `weblingo` and `wasp` together, with .NET's runtime:
+
+| Your Mac | Archive |
+|---|---|
+| Apple silicon, the M1 and every Mac since it | `weblingo-@VERSION@-osx-arm64.tar.gz` |
+| Intel's processor | `weblingo-@VERSION@-osx-x64.tar.gz` |
+
+Install it as [its readme](https://github.com/optimax/WebLingo/blob/v@VERSION@/Installers/macOS/readme.md) says. Its
+programs are not notarized by Apple: macOS stops what a browser downloaded until the archive's folder is allowed, once,
+`xattr -dr com.apple.quarantine weblingo-@VERSION@-osx-arm64`, as the readme shows.
 
 To check a download, compare its SHA-256 with the one `SHA256SUMS` gives: on Linux, `sha256sum -c SHA256SUMS
 --ignore-missing` in the folder of the downloads; on Windows, `Get-FileHash <file>` in PowerShell.
 
 ## What to know
 
-- **Tried** on Windows 11 on x64 and on Ubuntu on x64; the packages for arm64 and x86 are built, not yet tried.
+- **Tried** on Windows 11 on x64, on Ubuntu on x64, and on macOS on Apple silicon, GitHub's; the other packages are
+  built, not yet tried.
 - **Nothing is frozen.** The language, its standard modules, a site's `wasp.config` and the bytecode may change from
   one beta to the next, and a site or a script may then need changing; each beta's notes say what. A compiled `.wlb`
   file is compiled again. WASP compiles pages itself, so that a site has nothing to recompile.

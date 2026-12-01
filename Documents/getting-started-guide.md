@@ -6,7 +6,7 @@ gives you a file to save, an output to compare, and something to try on your own
 ## 1. Run your first script
 
 First install WebLingo, as the [README](../README.md#try-it) says: on Windows from its zip, on Linux from its archive
-or its Debian package. In a new console, `weblingo --version` then shows the version you installed.
+or its Debian package, on macOS from its archive. In a new console, `weblingo --version` then shows the version you installed.
 
 Create a folder for the lessons. Save this as `hello.wlg` in that folder. WebLingo source files currently use `.wlg`.
 

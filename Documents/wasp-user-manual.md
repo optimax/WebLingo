@@ -51,6 +51,7 @@ the packages on the repository's [releases page](https://github.com/optimax/WebL
   (section 17), and, given `iis=no` from a console, installs `wasp` alone, for `wasp serve`, leaving IIS as it is.
 - On Linux, WebLingo's archive or its Debian package, which install `wasp`, `weblingo` and the standard modules, with
   .NET's runtime, in `/opt/weblingo`, as their `readme.md` says.
+- On macOS, WebLingo's archive, which installs the same in `/opt/weblingo`, as its `readme.md` says.
 
 The self-contained packages carry .NET's runtime; the framework-dependent ones need .NET 10's runtime installed, and
 WASP's ASP.NET Core's too.
@@ -1814,3 +1815,6 @@ These are not there yet, and are planned or being designed:
 - **Linux, beyond FastCGI**: a site has been served on Linux through FastCGI behind nginx and Apache httpd, on
   Ubuntu 26.04 under WSL 2 and on CI's `ubuntu-latest` ([section 18](#18-serving-through-nginx-or-apache-fastcgi)), but
   not yet by the systemd service there, by `wasp serve` behind a reverse proxy, on another distribution, or on arm64.
+- **macOS, beyond its tests**: WebLingo and WASP are built and tested on CI's macOS, on Apple silicon, and its archive
+  installed, run and removed there, but no site has been served on a Mac yet, by `wasp serve` or behind a web server,
+  nor anything tried on an Intel Mac.

@@ -62,7 +62,9 @@ Each a task of `TO-DO.md`, of the title "Beta Release, Part N: …", under the t
 The part of the release notes, `Installers/release-notes.md`, that does not change from one beta to the next:
 
 - **Platforms.** Windows on x64, x86 and arm64; Linux on x64 and arm64, a Debian package for Debian and Ubuntu, an
-  archive for the others. Not macOS. Tried on Windows 11 on x64, and on Ubuntu on x64, CI's and WSL's; the others are
+  archive for the others; macOS on arm64 and x64, an archive, its programs not notarized, its readme saying how to
+  allow them (`Documents/macos-support.md`, from 0.27). Tried on Windows 11 on x64, on Ubuntu on x64, CI's and WSL's,
+  and on macOS on arm64, CI's; the others are
   built, not tried.
 - **.NET.** WebLingo runs on .NET 10 for now, which the self-contained packages carry; the framework-dependent ones
   need .NET 10's runtime installed. A native runtime, without .NET, comes later.
@@ -96,11 +98,14 @@ beta (A3).
 3. **The tag.** `v<version>`, `v0.26`, on that commit, pushed with the owner's go-ahead.
 4. **The packages.** `.github/workflows/release.yml`, run by the tag, refuses a tag that is not `v` and the version;
    makes WebLingo's and WASP's twelve zips for Windows on GitHub's Windows machine, with Visual Studio's extension, which
-   its Visual Studio compiles, and the four Linux packages on its Ubuntu machine, those for x64 installed, run and
-   removed by `Installers/Linux/tests/test.sh`, every package with one build number, the run's start; and writes
+   its Visual Studio compiles; the four Linux packages on its Ubuntu machine, those for x64 installed, run and removed
+   by `Installers/Linux/tests/test.sh`; and the two macOS archives on its macOS machine, from 0.27, the one for arm64
+   installed, run and removed by `Installers/macOS/tests/test.sh`; every package with one build number, the run's
+   start; and writes
    `SHA256SUMS`, each package's SHA-256 as `sha256sum` writes it.
 5. **The draft.** It drafts the release, a pre-release, "WebLingo 0.26, a beta", its notes the notes with their
-   version, its files the sixteen packages and `SHA256SUMS`; only those who may push to the repository see a draft.
+   version, its files the packages, sixteen in 0.26, eighteen from 0.27 with macOS's, and `SHA256SUMS`; only those
+   who may push to the repository see a draft.
 6. **Published** by the owner, on GitHub, once read.
 
 Run by hand from the Actions tab, on any branch, the workflow does steps 4 and 5's work without a release: the packages,

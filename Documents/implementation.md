@@ -156,7 +156,7 @@ Add projects (FastCGI, database providers, native adapters, `WebLingo.Hosting.St
 
 # 4. Development Environment
 
-- Windows and Linux: both are development and target platforms
+- Windows and Linux: both are development and target platforms; macOS a target platform too, on arm64 and x64, tried by CI alone, there being no Mac here (`Documents/macos-support.md`)
 - .NET 10 SDK; `global.json` asks for 10.0.100 and rolls forward to the latest feature band
 - C#, with `LangVersion` latest
 - Target framework: `net10.0`, not `net10.0-windows`: nothing may depend on Windows

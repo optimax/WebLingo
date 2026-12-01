@@ -35,12 +35,13 @@ Every project targets plain `net10.0`, which .NET 10 runs on macOS, and `std:env
 
 Each a task of `TO-DO.md`, of the title "macOS Support, Part N: …", under the task "macOS Support".
 
-1. **CI on macOS, and what fails there fixed.** The job's platforms gain `macos-latest`; its first run shows what fails,
-   and each failure is fixed and tried by CI there, on the branch `claude/macos-support`, which lands on `main` once
-   macOS passes, so that `main`'s CI stays green meanwhile. Trying it needs the branch pushed, with the owner's
-   go-ahead.
+1. **CI on macOS, and what fails there fixed.** The job's platforms gain `macos-latest`, on the branch
+   `claude/macos-support`, pushed with the owner's go-ahead, which lands on `main` once macOS passes, so that `main`'s
+   CI stays green meanwhile. Done: its first run passed (1 December 2026, run 46567916715); and `std:process` stops a
+   program's descendants there since, its test run there (run 46568866887).
 2. **The package.** `weblingo-<version>-osx-arm64.tar.gz` and `…-osx-x64.tar.gz`, as Linux's archive is, with
    `install.sh`, `uninstall.sh` and a readme saying how to allow it; installed, run and removed on CI's macOS machine;
-   made by the release workflow with the others, in `SHA256SUMS`.
-3. **The documents.** The release notes' table, the root `README.md`, the getting-started guide and the WASP User
-   Manual say what macOS has, and how a site is served there.
+   made by the release workflow with the others, in `SHA256SUMS`. Done: `Installers/macOS`, CI's `macos-installer`
+   job passing (run 46569158300).
+3. **The documents.** The release notes' table, the root `README.md`, the getting-started guide, the WASP User Manual
+   and `Documents/beta-release.md` say what macOS has, and what is not tried there yet.

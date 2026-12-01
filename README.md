@@ -22,6 +22,8 @@ Download WebLingo for your system from the [releases page](https://github.com/op
   for IIS or for `wasp serve` alone. [WASP's installation guide](Installers/Windows/wasp-readme.md)
 - **Linux:** the archive or the Debian package for your processor, which installs `weblingo` and `wasp` together.
   [Linux installation guide](Installers/Linux/readme.md)
+- **macOS:** the archive for your Mac's processor, Apple silicon's or Intel's, which installs `weblingo` and `wasp`
+  together. [macOS installation guide](Installers/macOS/readme.md)
 
 Then, in a new console, `weblingo --version` shows what you installed. Releases are betas for now: the language, its
 standard modules and a site's configuration may still change from one to the next. To report a bug or ask a question,
