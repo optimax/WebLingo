@@ -78,7 +78,7 @@ weblingo test accounts-tests.wlg administration-tests.wlg markdown-tests.wlg mes
 A newcomer confirms their address by a link the forum mails them, good for 48 hours; a member who forgot their password
 resets it by a link good for an hour; and a member who watches a topic is told of its replies. The forum sends mail
 through the server its `site/wasp.config`'s `"mail"` names (the Standard Library Reference, section 31), from the
-address its settings' `"mailFrom"` gives:
+address its settings' `"mailFrom"` gives; `Documents/setting-up-email.md` takes you through it step by step:
 
 ```json
 {
