@@ -69,7 +69,8 @@ export async function topicPosted(request, response) {
 }
 
 // /mod/board, posted by a board's moderation tools: the board made for members alone, hidden from guests, or opened to
-// them again, by a moderator of the board, an administrator among them (the owner's request, 30 November 2026), who is
+// them again, by a moderator of the board, an administrator among them (the owner's request, 30 November 2026); or,
+// by an administrator alone, taken off-line or brought back on-line (A2 (a) of "Topic and Forum Off-line"); who is
 // sent back to the board.
 export async function boardPosted(request, response) {
     var site = await begin(request);
@@ -85,6 +86,8 @@ export async function boardPosted(request, response) {
         var action = form?["action"];
         if (action == "membersOnly" || action == "openToGuests") {
             await moderation.membersOnly(db, site.user["id"], board, action == "membersOnly", DateTime.utcNow());
+        } else if ((action == "takeOffline" || action == "bringOnline") && site.permissions.admin) {
+            await moderation.boardOffline(db, site.user["id"], site.settings, board, action == "takeOffline", DateTime.utcNow());
         }
         redirect(response, $"/board?id={board['id']}");
     }

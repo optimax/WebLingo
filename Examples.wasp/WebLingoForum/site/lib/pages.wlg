@@ -59,6 +59,8 @@ export async function boardPage(request) {
             page.readable = site.can(board["id"], "read");
             page.moderates = site.can(board["id"], "moderate");
             page.membersOnly = site.user != null && await permissions.isMembersOnly(db, board["id"]);
+            page.offline = site.settings["offlineBoards"].contains(board["id"]);
+            page.admin = site.permissions.admin;
             if (!page.readable) {
                 page.pages = 1;
                 page.page = 1;

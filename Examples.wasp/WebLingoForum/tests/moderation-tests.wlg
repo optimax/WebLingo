@@ -72,6 +72,18 @@ export class PermissionsTests {
             assertEqual(await permissions.isAdministrator(db, 3), false);
         }
     }
+
+    async testABoardOffLineIsSeenByTheAdministratorsAndItsModeratorsAlone() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            await forum(db);
+            var guests = await permissions.of(db, null, [1]);
+            assertDeepEqual([guests.has(1, "see"), guests.has(2, "see")], [false, true]);
+            var bob = await permissions.of(db, 2, [1]);
+            assertDeepEqual([bob.has(1, "see"), bob.has(1, "read"), bob.has(2, "read")], [false, false, true]);
+            assertDeepEqual([(await permissions.of(db, 3, [1])).has(1, "read"), (await permissions.of(db, 1, [1])).has(1, "read")],
+                            [true, true]);
+        }
+    }
 }
 
 export class ModerationTests {

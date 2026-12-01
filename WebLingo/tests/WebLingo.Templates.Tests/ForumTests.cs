@@ -319,6 +319,7 @@ public sealed class ForumTests
                 await FilesAsync(address, copy, anna, bob);
                 await AnnouncementAsync(anna, bob);
                 await MembersOnlyBoardAsync(address, anna, bob);
+                await BoardOffLineAsync(address, anna, bob);
                 await SignUpAgainAsync(address, smtp, anna);
             }
             finally
@@ -747,7 +748,7 @@ public sealed class ForumTests
         (status, body, at) = await anna.Post("/mod/topic", ("topic", "32"), ("action", "delete"));
         Assert.Equal((HttpStatusCode.OK, "/board?id=1"), (status, at));
         Assert.Equal(HttpStatusCode.NotFound, (await bob.Get("/topic?id=32")).Item1);
-        Assert.Contains("This topic is deleted: only its board&#39;s moderators see it.", (await anna.Get("/topic?id=32")).Item2);
+        Assert.Contains("This topic is off-line: only its board&#39;s moderators see it.", (await anna.Get("/topic?id=32")).Item2);
         Assert.Contains("<td class=\"count\">31 topics<br>75 posts</td>", (await anna.Get("/")).Item2);
         await anna.Post("/mod/topic", ("topic", "32"), ("action", "restore"));
         Assert.Equal(HttpStatusCode.OK, (await bob.Get("/topic?id=32")).Item1);
@@ -784,11 +785,11 @@ public sealed class ForumTests
 
         // The moderation log: each of Anna's actions, the latest first.
         (_, body) = await anna.Get("/mod/log");
-        var actions = Regex.Matches(body, "<td>(Locked|Pinned|Unlocked|Edited a post|Moved|Deleted the topic|Restored the topic|"
+        var actions = Regex.Matches(body, "<td>(Locked|Pinned|Unlocked|Edited a post|Moved|Took a topic off-line|Brought a topic back on-line|"
                                           + "Deleted a post|Restored a post|Banned|Lifted the ban of|Resolved a report)</td>")
             .Select(m => m.Groups[1].Value).Reverse().ToArray();
-        Assert.Equal(["Resolved a report", "Locked", "Pinned", "Unlocked", "Edited a post", "Moved", "Moved", "Deleted the topic",
-                      "Restored the topic", "Deleted a post", "Restored a post", "Banned", "Lifted the ban of"], actions);
+        Assert.Equal(["Resolved a report", "Locked", "Pinned", "Unlocked", "Edited a post", "Moved", "Moved", "Took a topic off-line",
+                      "Brought a topic back on-line", "Deleted a post", "Restored a post", "Banned", "Lifted the ban of"], actions);
         Assert.Contains("from Welcome", body);
         Assert.Contains("from Staff", body);
     }
@@ -874,6 +875,41 @@ public sealed class ForumTests
         Assert.Contains(welcome, (await guest.Get("/")).Item2);
         Assert.Equal(HttpStatusCode.OK, (await guest.Get("/topic?id=2")).Item1);
         Assert.Contains("<td>Opened a board to guests</td>", (await anna.Get("/mod/log")).Item2);
+    }
+
+    /// <summary>
+    /// A board taken off-line by Anna, an administrator: a guest and Bob, a member who moderates no board, see it nowhere,
+    /// nor its topics; Anna sees it, tagged so; logged as hers; then brought back on-line. Bob is offered no board's tools.
+    /// </summary>
+    private static async Task BoardOffLineAsync(string address, Browser anna, Browser bob)
+    {
+        using var guest = new Browser(address);
+        var welcome = "<a class=\"board\" href=\"/board?id=1\">Welcome</a>";
+        Assert.DoesNotContain("value=\"takeOffline\"", (await bob.Get("/board?id=1")).Item2);
+        var (_, body) = await anna.Get("/board?id=1");
+        Assert.Contains("<button name=\"action\" value=\"takeOffline\" class=\"secondary\">Take off-line</button>", body);
+
+        var (status, board, at) = await anna.Post("/mod/board", ("board", "1"), ("action", "takeOffline"));
+        Assert.Equal((HttpStatusCode.OK, "/board?id=1"), (status, at));
+        Assert.Contains("<h1>Welcome <span class=\"tag\">Off-line</span></h1>", board);
+        Assert.Contains("<button name=\"action\" value=\"bringOnline\" class=\"secondary\">Bring back on-line</button>", board);
+        var home = (await anna.Get("/")).Item2;
+        Assert.Contains(welcome, home);
+        Assert.Contains("<span class=\"tag\">Off-line</span>", home);
+        foreach (var reader in new[] { guest, bob })
+        {
+            Assert.DoesNotContain(welcome, (await reader.Get("/")).Item2);
+            Assert.Equal(HttpStatusCode.NotFound, (await reader.Get("/board?id=1")).Item1);
+            Assert.Equal(HttpStatusCode.NotFound, (await reader.Get("/topic?id=2")).Item1);
+        }
+        Assert.Contains("<td>Took a board off-line</td>", (await anna.Get("/mod/log")).Item2);
+
+        (status, board, at) = await anna.Post("/mod/board", ("board", "1"), ("action", "bringOnline"));
+        Assert.Equal((HttpStatusCode.OK, "/board?id=1"), (status, at));
+        Assert.Contains("<h1>Welcome</h1>", board);
+        Assert.Contains(welcome, (await guest.Get("/")).Item2);
+        Assert.Equal(HttpStatusCode.OK, (await bob.Get("/topic?id=2")).Item1);
+        Assert.Contains("<td>Brought a board back on-line</td>", (await anna.Get("/mod/log")).Item2);
     }
 
     /// <summary>

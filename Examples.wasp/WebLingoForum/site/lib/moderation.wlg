@@ -5,6 +5,7 @@
 import { insert, page } from "./sql.wlg";
 import posts from "./posts.wlg";
 import permissions from "./permissions.wlg";
+import { setBoardOffline } from "./administration.wlg";
 
 // Logs a moderator's action, values a map of what it was done to, its topic, post and member, and its details.
 export async function log(db, user, action, values, now) {
@@ -29,6 +30,13 @@ export async function pin(db, user, topic, pinned, now) {
 export async function membersOnly(db, user, board, only, now) {
     await permissions.setMembersOnly(db, board["id"], only);
     await log(db, user, only ? "membersOnly" : "openToGuests", { details: board["name"] }, now);
+}
+
+// Takes a board off-line, so that only the administrators and its moderators see it, or brings it back; logged with
+// the board's name. The forum's settings, values, keep it.
+export async function boardOffline(db, user, values, board, offline, now) {
+    await setBoardOffline(db, values, board["id"], offline);
+    await log(db, user, offline ? "boardOffline" : "boardOnline", { details: board["name"] }, now);
 }
 
 // Moves a topic to another board, both boards' counts and latest posts made again; logged with the board it came from.

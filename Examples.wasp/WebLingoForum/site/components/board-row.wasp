@@ -1,6 +1,7 @@
 <% param site; param board; %>
 <tr>
   <td class="what">
+<% if (site.settings["offlineBoards"].contains(board["id"])) { %>    <span class="tag"><%= site.t("board.offline") %></span><% } %>
     <a class="board" href="/board?id=<%= board["id"] %>"><%= board["name"] %></a>
 <% if (board["description"] != null) { %>
     <p class="note"><%= board["description"] %></p>

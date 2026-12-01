@@ -138,6 +138,15 @@ export async function setBoardViews(db, values, board, counted) {
     await saveSettings(db, { boardsWithoutViews: without });
 }
 
+// Whether a board is off-line, kept in the forum's setting offlineBoards.
+export async function setBoardOffline(db, values, board, offline) {
+    var others = values["offlineBoards"].filter(id => id != board);
+    if (offline) {
+        others.push(board);
+    }
+    await saveSettings(db, { offlineBoards: others });
+}
+
 // Why a name cannot be a category's, a board's or a group's, a text's name, or null where it can.
 export function nameProblem(name) {
     return name == "" || name.length > longestName ? "admin.badName" : null;

@@ -76,7 +76,7 @@ export async function begin(request) {
         using (var db = await open()) {
             values = await settings.load(db);
             user = await signedIn(db, request);
-            can = await permissions.of(db, user?["id"]);
+            can = await permissions.of(db, user?["id"], values["offlineBoards"]);
             unread = user == null ? 0 : await messages.unread(db, user["id"]);
         }
         current = new Forum(values, await load(user?["language"] ?? values["language"]), user, can);

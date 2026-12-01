@@ -22,6 +22,8 @@ export const defaults = {
     // may have; and the forum's logo, an upload's id, or null for its name alone.
     // The boards whose topics' views are not counted, by id, each board's own choice in its administration.
     "boardsWithoutViews": [],
+    // The boards an administrator has taken off-line, by id, which only the administrators and their moderators see.
+    "offlineBoards": [],
     "avatarSize": 256,
     "attachmentSize": 2048,
     "attachments": 5,

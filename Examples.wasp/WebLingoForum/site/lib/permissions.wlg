@@ -62,8 +62,9 @@ export class Permissions {
     }
 }
 
-// What a member may do, or, for null, a reader not signed in.
-export async function of(db, user) {
+// What a member may do, or, for null, a reader not signed in; on a board off-line, nothing, but for the administrators
+// and its moderators (the owner's answer, 30 November 2026, A2 (a) of "Topic and Forum Off-line").
+export async function of(db, user, offline = []) {
     var rows = null;
     var columns = "p.board_id, p.can_see, p.can_read, p.can_start, p.can_reply, p.can_edit, p.can_delete, p.can_moderate";
     if (user == null) {
@@ -83,7 +84,13 @@ export async function of(db, user) {
             boards[board][name] = boards[board][name] || row["can_" + name];
         }
     }
-    return new Permissions(boards, user != null && await isAdministrator(db, user));
+    var admin = user != null && await isAdministrator(db, user);
+    foreach (var board in offline) {
+        if (!admin && !(boards?[board]?["moderate"] ?? false)) {
+            boards[board] = given(false);
+        }
+    }
+    return new Permissions(boards, admin);
 }
 
 // Whether a member is in the administrators' group.
