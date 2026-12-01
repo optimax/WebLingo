@@ -764,14 +764,16 @@ read (`e9b63ae`, `/mod/board`). Pinning and locking a topic, which the owner ask
 Then, on 1 December 2026, the owner's next tasks: signing up with a member's address tells nobody whose it is, the
 member mailed instead (`fcbdcd9`); topics taken off-line and brought back, as deleting and restoring them was called,
 and a board taken off-line by an administrator, kept in the settings' `offlineBoards` (`e1a58b6`); and a mail not sent
-written to the site's log, no page saying it was sent (`63abcc4`). Those three are not yet copied to the IIS forum.
-Open: "Troubleshoot Sending Emails": the IIS forum's `wasp.config` names no mail server, so that it sends no mail; its
-Q1 asks how the owner's server is to be configured, its password never written by Claude.
+written to the site's log, no page saying it was sent (`63abcc4`); an administrator's mail to anyone, `/admin/mail`
+(`565b71b`); and every mail the forum sends recorded, sent or not, and listed under Administration, Mail sent, the
+schema's version 9 (`bf3333d`). "Troubleshoot Sending Emails" is done: the IIS forum sends its mail through Gmail, from
+the forum's own address, its password in a file outside the site, passing SPF, DKIM and DMARC (`DONE.md`).
 
 It is served under IIS here, at `https://forum.wasp.localhost/` from `C:\WWW\forum`, by WASP installed from the
-beta's release candidate: its site the repository's at `f08f4c6` but its own `wasp.config` (30 November 2026), each copy
-made with the owner's yes, the files it replaced backed up first. Its log folder, `C:\WWW\forum\data\logs`, has not
-been written. The pilot, "WASP Pilot: the Forum in Real Use", ended on 28 November 2026.
+beta's release candidate: its site the repository's at `bf3333d` but its own `wasp.config`, which names its mail server,
+and its database upgraded to the schema's version 9 by `setup.wlg` (1 December 2026), each copy made with the owner's
+yes, the files it replaced, and its database, backed up first. Its log folder, `C:\WWW\forum\data\logs`, has not been
+written. The pilot, "WASP Pilot: the Forum in Real Use", ended on 28 November 2026.
 
 The last full suite, on Windows, in Release (25 November 2026, MySQL's and PostgreSQL's tests among them): 3,661 tests
 passing, none skipped, with the forum's parts 1 to 7 and strings read by their index. Since, each change was checked by
