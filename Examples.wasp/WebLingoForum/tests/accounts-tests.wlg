@@ -69,19 +69,20 @@ export class AccountsTests {
     }
 
     async testTheFirstVersionIsUpgradedToThisOne() {
-        assertEqual(schema.version, 8);
+        assertEqual(schema.version, 9);
         var upgraded = schema.create("postgresql", 1);
         foreach (var statement in schema.upgrade("postgresql", 1)) {
             upgraded.push(statement);
         }
         assertDeepEqual(upgraded, schema.create("postgresql"));
-        assertEqual(schema.upgrade("mysql", 8).length, 0);
-        assertEqual(schema.upgrade("mysql", 7).length, 3);
-        assertEqual(schema.upgrade("mysql", 6).length, 6);
-        assertEqual(schema.upgrade("mysql", 5).length, 8);
-        assertEqual(schema.upgrade("mysql", 4).length, 13);
-        assertEqual(schema.upgrade("mysql", 3).length, 20);
-        assertEqual(schema.upgrade("mysql", 2).length, 23);
+        assertEqual(schema.upgrade("mysql", 9).length, 0);
+        assertEqual(schema.upgrade("mysql", 8).length, 2);
+        assertEqual(schema.upgrade("mysql", 7).length, 5);
+        assertEqual(schema.upgrade("mysql", 6).length, 8);
+        assertEqual(schema.upgrade("mysql", 5).length, 10);
+        assertEqual(schema.upgrade("mysql", 4).length, 15);
+        assertEqual(schema.upgrade("mysql", 3).length, 22);
+        assertEqual(schema.upgrade("mysql", 2).length, 25);
         using (var db = await Database.open("sqlite::memory:")) {
             foreach (var statement in schema.create(db.provider, 1)) {
                 await db.execute(statement);

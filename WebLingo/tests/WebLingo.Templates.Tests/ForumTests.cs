@@ -128,7 +128,7 @@ public sealed class ForumTests
         {
             var acme = Path.Combine(copy, "clients", "acme");
             Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'sqlite:" + Path.Combine(acme, "data", "forum.db")
-                + "' on sqlite, version 8, with its administrator Anna.\n", ""),
+                + "' on sqlite, version 9, with its administrator Anna.\n", ""),
                 Run("run", Path.Combine(copy, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
                     "database=sqlite:" + Path.Combine(acme, "data", "forum.db"), "uploads=" + Path.Combine(acme, "data", "uploads")));
             var server = WebLingoWaspServer.Create(Path.Combine(acme, "site"), 0, new Dictionary<string, string>(), out var error, out _);
@@ -177,6 +177,15 @@ public sealed class ForumTests
                 Assert.Contains("The mail could not be sent to those left in To, the forum&#39;s log says why; the others have it.", body);
                 Assert.Contains("<input name=\"to\" value=\"Dora\"", body);
                 Assert.DoesNotContain("Sent to", body);
+
+                // Each of those mails recorded, none sent, with why, in "Mail sent".
+                (status, body) = await anna.Get("/admin/sent");
+                Assert.True(status == HttpStatusCode.OK, body);
+                Assert.Contains("<td>Written by Anna</td>", body);
+                Assert.Contains("<td>Confirming an address</td>", body);
+                Assert.Contains("<td>Welcome</td>", body);
+                Assert.Contains("Not sent: The message cannot be sent: the configuration names no mail server", body);
+                Assert.DoesNotContain("<td>Sent</td>", body);
             }
             finally
             {
@@ -213,9 +222,9 @@ public sealed class ForumTests
             var setup = Path.Combine(copy, "setup", "setup.wlg");
             // Its members' files' folder made by setup.wlg, given as a path of its own, the tests' folder being no forum's.
             var uploads = "uploads=" + Path.Combine(copy, "data", "uploads");
-            Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 8, with its administrator Anna.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 9, with its administrator Anna.\n", ""),
                 Run("run", setup, "name=Anna", "email=anna@example.com", "password=correct-horse", uploads));
-            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 8 already: nothing to do.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 9 already: nothing to do.\n", ""),
                 Run("run", setup, uploads));
             Assert.True(Directory.Exists(Path.Combine(copy, "data", "uploads")));
 
@@ -937,7 +946,7 @@ public sealed class ForumTests
     /// Mail an administrator writes, Anna: to Bob, by his name from his page in the administration, and to an address no
     /// member has, each mailed on their own, from the forum's address, replies to Anna's own where she chooses, and logged;
     /// a name no member has refused, and nothing sent; a mail without a recipient, a subject or a text refused. A guest
-    /// sent to sign in, and Bob refused.
+    /// sent to sign in, and Bob refused. Then every mail the forum has sent, listed in "Mail sent".
     /// </summary>
     private static async Task AdministratorsMailAsync(string address, SmtpTestServer smtp, Browser anna, Browser bob)
     {
@@ -992,6 +1001,26 @@ public sealed class ForumTests
         Assert.Contains(">Bob</a>", log);
         Assert.Contains("Tea on Friday", log);
         Assert.DoesNotContain("friend@example.org", log);
+
+        // Every mail the forum has sent, listed in "Mail sent", the latest first: Anna's, and before them the mail of Bob's
+        // sign-up, his reset password and the replies he watched. A guest sent to sign in, and Bob refused.
+        using (var guest = new Browser(address))
+        {
+            Assert.Equal("/account/sign-in?back=/admin/sent", (await guest.Visit("/admin/sent")).Item3);
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, (await bob.Get("/admin/sent")).Item1);
+        Assert.Contains("<a href=\"/admin/sent\">Mail sent</a>", (await anna.Get("/admin")).Item2);
+        (status, body) = await anna.Get("/admin/sent");
+        Assert.Equal(HttpStatusCode.OK, status);
+        var again = body.IndexOf("<td>Again</td>", StringComparison.Ordinal);
+        Assert.True(again >= 0 && body.IndexOf("<td>Tea on Friday</td>", StringComparison.Ordinal) > again, body);
+        Assert.Contains("<a href=\"/admin/member?id=2\">Bob</a>", body);
+        Assert.Contains("friend@example.org", body);
+        Assert.Contains("<td>Written by Anna</td>", body);
+        Assert.Contains("<td>Confirming an address</td>", body);
+        Assert.Contains("<td>Resetting a password</td>", body);
+        Assert.Contains("<td>A reply to a watched topic</td>", body);
+        Assert.Equal(smtp.Messages.Count, Regex.Count(body, "<td>Sent</td>"));
     }
 
     /// <summary>

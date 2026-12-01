@@ -261,7 +261,8 @@ its link to the forum.
 
 ### The site says it could not be sent
 
-The site writes why to its log, the file `wasp.config`'s `"log"` names, one a day, the date in its name:
+WebLingo Forum lists every mail it sent or tried to, with why one did not go, under **Administration**, **Mail sent**.
+The site also writes why to its log, the file `wasp.config`'s `"log"` names, one a day, the date in its name:
 `C:\WWW\forum\data\logs\forum-2026-12-01.log` for `"../data/logs/forum.log"`. Look for a line with `could not be
 sent`:
 

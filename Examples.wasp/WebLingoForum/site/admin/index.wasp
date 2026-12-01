@@ -11,6 +11,7 @@
   <li><a href="/admin/groups"><%= site.t("admin.groups") %></a> <span class="note"><%= site.t("admin.groupsNote") %></span></li>
   <li><a href="/admin/members"><%= site.t("admin.members") %></a> <span class="note"><%= site.t("admin.membersNote") %></span></li>
   <li><a href="/admin/mail"><%= site.t("admin.mail") %></a> <span class="note"><%= site.t("admin.mailNote") %></span></li>
+  <li><a href="/admin/sent"><%= site.t("admin.sent") %></a> <span class="note"><%= site.t("admin.sentNote") %></span></li>
   <li><a href="/mod/reports"><%= site.t("mod.reports") %></a> · <a href="/mod/log"><%= site.t("log.title") %></a></li>
 </ul>
 <% } %>

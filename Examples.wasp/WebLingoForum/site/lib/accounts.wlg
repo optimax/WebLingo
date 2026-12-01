@@ -87,7 +87,7 @@ export async function signUpPage(request, response) {
             }
             if (member != null) {
                 page.sent = email;
-                page.mailFailed = !(await sendAlreadyMember(site, request, member));
+                page.mailFailed = !(await sendAlreadyMember(db, site, request, member));
                 return page;
             }
             var now = DateTime.utcNow();

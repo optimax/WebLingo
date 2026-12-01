@@ -1,0 +1,26 @@
+<% param request; param response; import { sentPage } from "/lib/administering.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await sentPage(request, response)).title, crumbs: (await sentPage(request, response)).crumbs }; %>
+<% var view = await sentPage(request, response); var site = view.site; %>
+<h1><%= view.title %></h1>
+<% if (view.refused != null) { %>
+<p class="notice"><%= site.t(view.refused) %></p>
+<% } else if (site.user != null) { %>
+<% if (view.mails.length == 0) { %>
+<p class="note"><%= site.t("admin.sentEmpty") %></p>
+<% } else { %>
+<% await renderComponent("/components/pages.wasp", { site: site, base: "/admin/sent", page: view.page, pages: view.pages }); %>
+<table class="list sent">
+  <tr><th><%= site.t("admin.sentWhen") %></th><th><%= site.t("admin.sentTo") %></th><th><%= site.t("admin.sentWhat") %></th><th><%= site.t("admin.sentSubject") %></th><th><%= site.t("admin.sentResult") %></th></tr>
+<% foreach (var item in view.mails) { %>
+  <tr>
+    <td class="note"><%= site.time(item["created_at"]) %></td>
+    <td><% if (item["member_name"] != null) { %><a href="/admin/member?id=<%= item["user_id"] %>"><%= item["member_name"] %></a> <% } %><span class="note"><%= item["to_address"] %></span></td>
+    <td><%= item["kind"] == "written" ? site.f("admin.sentWritten", { name: item["writer_name"] ?? site.t("user.deleted") }) : site.t("admin.sent." + item["kind"]) %></td>
+    <td><%= item["subject"] %></td>
+    <td><%= item["sent"] ? site.t("admin.sentYes") : site.f("admin.sentNo", { why: item["failure"] ?? "" }) %></td>
+  </tr>
+<% } %>
+</table>
+<% await renderComponent("/components/pages.wasp", { site: site, base: "/admin/sent", page: view.page, pages: view.pages }); %>
+<% } %>
+<% } %>

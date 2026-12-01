@@ -6,8 +6,8 @@ import { columnType } from "./sql.wlg";
 // The schema's version, which the table schema_version holds: 1, the forum's first part's; 2, its members' tokens and
 // failed sign-ins; 3, what each member has read, and the topics they watch; 4, each board's permissions for each group,
 // bans, reports and the moderation log; 5, private messages; 6, the search's index; 7, members' uploaded files; 8, failed
-// sign-ins by the address they came from.
-export const version = 8;
+// sign-ins by the address they came from; 9, the mail the forum sent.
+export const version = 9;
 
 function id() { return { name: "id", type: "id", nullable: false }; }
 function integer(name) { return { name: name, type: "integer", nullable: false }; }
@@ -119,7 +119,14 @@ export const tables = [
     // A failed sign-in, to any name, by the address it came from, which too many of in a short time make the next wait.
     { name: "sign_in_address_failures", since: 8, columns: [id(), string("address", 45), date("failed_at")],
       indexes: [{ name: "sign_in_address_failures_address", columns: ["address", "failed_at"], unique: false },
-                { name: "sign_in_address_failures_at", columns: ["failed_at"], unique: false }] }
+                { name: "sign_in_address_failures_at", columns: ["failed_at"], unique: false }] },
+    // A mail the forum sent, or tried to: the address it went to, its member's id, where it went to a member, what it was,
+    // its subject, the administrator who wrote it, where one did, whether it went, and why not; never its text, whose
+    // links hold tokens.
+    { name: "mail_sent", since: 9, columns: [
+        id(), string("to_address", 254), optional(integer("user_id")), string("kind", 20), string("subject", 300),
+        optional(integer("written_by")), boolean("sent"), optional(string("failure", 500)), date("created_at")],
+      indexes: [{ name: "mail_sent_time", columns: ["created_at"], unique: false }] }
 ];
 
 // The schema's version that added a table.

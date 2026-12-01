@@ -12,11 +12,12 @@ import uploads from "./uploads.wlg";
 import messages from "./messages.wlg";
 import posts from "./posts.wlg";
 import moderation from "./moderation.wlg";
-import { sendWritten } from "./mail.wlg";
+import { sendWritten, sentCount, sentMail } from "./mail.wlg";
 import { languages } from "./texts.wlg";
 
-// The members on a page of the administration's list.
+// The members on a page of the administration's list, and the mails on a page of "Mail sent".
 export const membersPerPage = 50;
+export const mailsPerPage = 50;
 
 function view(site, title) {
     var page = viewOf(site, title, [[site.t("admin.title"), "/admin"]]);
@@ -388,7 +389,8 @@ export async function mailPage(request, response) {
             var replyTo = page.values["replyToMe"] ? site.user["email"] : null;
             var failed = [];
             foreach (var recipient in named["found"]) {
-                if (await sendWritten(site, recipient["email"], page.values["subject"], page.values["text"], replyTo)) {
+                if (await sendWritten(db, site, recipient["email"], recipient["member"], page.values["subject"],
+                                      page.values["text"], replyTo, site.user["id"])) {
                     await moderation.log(db, site.user["id"], "mail", { member: recipient["member"], details: page.values["subject"] },
                                          DateTime.utcNow());
                 } else {
@@ -402,6 +404,28 @@ export async function mailPage(request, response) {
             page.values["to"] = ", ".join(failed);
             page.sent = sent == 0 ? null : sent;
             page.problems.push("admin.mailFailed");
+        }
+        return page;
+    });
+}
+
+// /admin/sent?page=2: every mail the forum has sent, or tried to, the latest first, a page of them: when, to whom, what it
+// was, its subject, and whether it went, and why not.
+export async function sentPage(request, response) {
+    var site = await begin(request);
+    return await site.once("sent", async () => {
+        var page = view(site, site.t("admin.sent"));
+        page.mails = [];
+        page.pages = 1;
+        page.page = 1;
+        if (notForThem(site, page, response, "/admin/sent")) {
+            return page;
+        }
+        using (var db = await open()) {
+            page.pages = pagesOf(await sentCount(db), mailsPerPage);
+            var number = pageOf(request.query?["page"]);
+            page.page = number > page.pages ? page.pages : number;
+            page.mails = await sentMail(db, (page.page - 1) * mailsPerPage, mailsPerPage);
         }
         return page;
     });

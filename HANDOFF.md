@@ -688,7 +688,11 @@ No change to the schema. Tested by `tests/administration-tests.wlg`, and by `For
 part 8, which sends files back. And mail to anyone, `/admin/mail` (1 December 2026, the owner's request): recipients by
 address or member's name (`admin.recipientsOf`), each mailed on their own through `mail.wlg`'s `sendWritten`, and
 logged; tested by `tests/administration-tests.wlg`, by `ForumTests`' `AdministratorsMailAsync`, on all four databases,
-and by the example client's mail that cannot be sent.
+and by the example client's mail that cannot be sent. Every mail the forum sends, sent or not, is recorded in `mail_sent`,
+the schema's version 9, and listed in "Mail sent", `/admin/sent` (1 December 2026, the owner's request, "Record Mail
+Sent"): `mail.wlg`'s `deliver` records each, a record that fails a warning in the site's log, the mail sent all the
+same; never its text. Tested by `tests/mail-tests.wlg` and `ForumTests`, on all four databases. A forum's database made
+before needs `setup.wlg` run again to be upgraded.
 
 Its private messages (part 6): `site/lib/messages.wlg`, conversations of a member and up to ten others, the last message
 each member has read, and how many are new to them, which the header shows (`site.unread`, counted in `begin`); and

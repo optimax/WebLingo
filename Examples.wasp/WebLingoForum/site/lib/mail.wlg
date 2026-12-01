@@ -1,9 +1,12 @@
 // The forum's mail, sent through the server its wasp.config's "mail" names (Documents/weblingo-forum.md, section 3.10):
 // each mail's subject and text are texts of the forum's, its links to the forum's address, but for a mail an
-// administrator writes, sent as they wrote it.
+// administrator writes, sent as they wrote it. Each mail, sent or not, is recorded in the table mail_sent, which the
+// administration's "Mail sent" lists.
 
 import mail from "std:mail";
 import log from "std:log";
+import { DateTime } from "std:datetime";
+import { insert, page } from "./sql.wlg";
 import tokens from "./tokens.wlg";
 import reading from "./reading.wlg";
 
@@ -12,48 +15,94 @@ export function addressOf(site, request) {
     return site.settings["address"] ?? $"{request.scheme}://{request.host}";
 }
 
-// Sends a mail to a member, its subject and text the forum's texts of those names, filled with values, the forum's name
-// among them; gives whether it was sent, a mail not sent written to the site's log, a warning, with why, so that its
-// administrator can tell, a server not configured among the reasons.
-export async function send(site, email, subject, text, values) {
+// The longest subject, and the longest reason a mail was not sent, the table mail_sent keeps; a longer one is cut short.
+export const longestSubject = 300;
+export const longestFailure = 500;
+
+// Sends a mail to a member, by their id, its subject and text the forum's texts of those names, mail.kind.subject and
+// mail.kind.text, filled with values, the forum's name among them; its kind is what it is recorded as. Gives whether it
+// was sent, a mail not sent written to the site's log, a warning, with why, so that its administrator can tell, a server
+// not configured among the reasons.
+export async function send(db, site, email, member, subject, text, values) {
     var filled = { ...values, forum: site.settings["name"] };
-    return await deliver(site, { to: email, subject: site.f(subject, filled), text: site.f(text, filled) }, subject);
+    var kind = subject.removePrefix("mail.").removeSuffix(".subject");
+    return await deliver(db, site, { to: email, subject: site.f(subject, filled), text: site.f(text, filled) }, subject,
+                         { kind: kind, member: member, writer: null });
 }
 
-// Sends a mail an administrator wrote to one address, its subject and text as they wrote them, its replies to replyTo
-// where it is not null; gives whether it was sent, a mail not sent written to the site's log as send's is.
-export async function sendWritten(site, email, subject, text, replyTo) {
+// Sends a mail an administrator, writer, wrote to one address, a member's where member is their id, its subject and text
+// as they wrote them, its replies to replyTo where it is not null; gives whether it was sent, a mail not sent written to
+// the site's log as send's is.
+export async function sendWritten(db, site, email, member, subject, text, replyTo, writer) {
     var message = { to: email, subject: subject, text: text };
     if (replyTo != null) {
         message["replyTo"] = replyTo;
     }
-    return await deliver(site, message, "an administrator wrote");
+    return await deliver(db, site, message, "an administrator wrote", { kind: "written", member: member, writer: writer });
 }
 
-// Sends a message from the forum's address; gives whether it was sent, a mail not sent written to the site's log, a
-// warning, with why, the mail named by what.
-async function deliver(site, message, what) {
+// Sends a message from the forum's address, and records it, sent or not, as what about says it is; gives whether it was
+// sent, a mail not sent written to the site's log, a warning, with why, the mail named by what.
+async function deliver(db, site, message, what, about) {
+    var failure = null;
     try {
         await mail.send({ from: site.settings["mailFrom"], ...message });
-        return true;
     } catch (e) {
-        log.warn($"The forum's mail {what} could not be sent: {(e is Error ? e.message : e)}");
-        return false;
+        failure = e is Error ? e.message : $"{e}";
+        log.warn($"The forum's mail {what} could not be sent: {failure}");
     }
+    await record(db, message, about, failure);
+    return failure == null;
+}
+
+// Records a mail in mail_sent, its subject and its failure cut short where they are too long; a mail that cannot be
+// recorded, in a database setup.wlg has not upgraded yet among the reasons, is written to the site's log, a warning, and
+// its sending goes on as before.
+async function record(db, message, about, failure) {
+    try {
+        await insert(db, "mail_sent", {
+            to_address: message["to"], user_id: about["member"], kind: about["kind"],
+            subject: cut(message["subject"], longestSubject), written_by: about["writer"], sent: failure == null,
+            failure: failure == null ? null : cut(failure, longestFailure), created_at: DateTime.utcNow() });
+    } catch (e) {
+        log.warn($"The forum's mail to {message['to']} could not be recorded: {(e is Error ? e.message : e)}");
+    }
+}
+
+// A text cut short at most characters, where it is longer.
+function cut(text, most) {
+    return text.length > most ? text.slice(0, most) : text;
+}
+
+// How many mails the forum has recorded, and a page of them, the latest first, each with its member's name and its
+// writer's, where it has them.
+export async function sentCount(db) {
+    return (await db.query("SELECT COUNT(*) AS n FROM mail_sent"))[0]["n"];
+}
+export async function sentMail(db, skip, count) {
+    return await db.query($"""
+        SELECT s.id, s.to_address, s.user_id, s.kind, s.subject, s.written_by, s.sent, s.failure, s.created_at,
+               m.name AS member_name, w.name AS writer_name
+        FROM mail_sent s
+        LEFT JOIN users m ON m.id = s.user_id
+        LEFT JOIN users w ON w.id = s.written_by
+        ORDER BY s.id DESC
+        {page(db.provider)}
+        """, { skip: skip, count: count });
 }
 
 // Mails a member a link to confirm their address, good for 48 hours; gives whether it was sent.
 export async function sendConfirmation(db, site, request, user, now) {
     var token = await tokens.make(db, user["id"], "confirm", 48, now);
-    return await send(site, user["email"], "mail.confirm.subject", "mail.confirm.text",
+    return await send(db, site, user["email"], user["id"], "mail.confirm.subject", "mail.confirm.text",
                       { name: user["name"], link: $"{addressOf(site, request)}/account/confirm?token={token}" });
 }
 
 // Mails a member whose address someone has just signed up with, saying so, with links to sign in and to choose a new
 // password, so that the sign-up page need not tell whose the address is; gives whether it was sent.
-export async function sendAlreadyMember(site, request, user) {
+export async function sendAlreadyMember(db, site, request, user) {
     var address = addressOf(site, request);
-    return await send(site, user["email"], "mail.signedUpAgain.subject", "mail.signedUpAgain.text",
+    return await send(db, site, user["email"], user["id"], "mail.signedUpAgain.subject", "mail.signedUpAgain.text",
                       { name: user["name"], signIn: $"{address}/account/sign-in", forgot: $"{address}/account/forgot" });
 }
 
@@ -62,7 +111,7 @@ export async function sendAlreadyMember(site, request, user) {
 export async function sendReplies(db, site, request, topic, author) {
     var link = $"{addressOf(site, request)}/topic?id={topic['id']}&unread=1";
     foreach (var watcher in await reading.toMail(db, topic["id"], author["id"])) {
-        if (await send(site, watcher["email"], "mail.reply.subject", "mail.reply.text",
+        if (await send(db, site, watcher["email"], watcher["id"], "mail.reply.subject", "mail.reply.text",
                        { name: watcher["name"], author: author["name"], topic: topic["title"], link: link })) {
             await reading.mailed(db, watcher["id"], topic["id"]);
         }
@@ -72,6 +121,6 @@ export async function sendReplies(db, site, request, topic, author) {
 // Mails a member a link to reset their password, good for an hour; gives whether it was sent.
 export async function sendReset(db, site, request, user, now) {
     var token = await tokens.make(db, user["id"], "reset", 1, now);
-    return await send(site, user["email"], "mail.reset.subject", "mail.reset.text",
+    return await send(db, site, user["email"], user["id"], "mail.reset.subject", "mail.reset.text",
                       { name: user["name"], link: $"{addressOf(site, request)}/account/reset?token={token}" });
 }
