@@ -315,6 +315,7 @@ export const texts = {
     "signIn.tooMany": "Too many sign-ins to that account failed: wait 15 minutes, or reset its password.",
     "signIn.tooManyHere": "Too many sign-ins from your address failed lately: wait 15 minutes.",
     "signIn.unconfirmed": "Your address is not confirmed yet: we sent you a new link, to {email}.",
+    "signIn.unconfirmedMailFailed": "Your address is not confirmed yet, and we could not send you a new link just now: try again later.",
     "signIn.forgot": "Forgot your password?",
     "signIn.noAccount": "No account yet?",
     "signIn.banned": "This account is banned until {time}.",

@@ -200,8 +200,8 @@ export async function signInPage(request, response) {
                 return page;
             }
             if (user["confirmed_at"] == null) {
-                await sendConfirmation(db, site, request, user, now);
-                page.notice = site.f("signIn.unconfirmed", { email: user["email"] });
+                page.notice = await sendConfirmation(db, site, request, user, now)
+                    ? site.f("signIn.unconfirmed", { email: user["email"] }) : site.t("signIn.unconfirmedMailFailed");
                 return page;
             }
             signIn(request, user["id"]);

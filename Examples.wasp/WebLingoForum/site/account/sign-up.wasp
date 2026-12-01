@@ -5,8 +5,11 @@
 <% if (view.closed) { %>
 <p class="notice"><%= site.t("signUp.closed") %></p>
 <% } else if (view.sent != null) { %>
+<% if (view.mailFailed) { %>
+<p class="problems"><%= site.t("signUp.mailFailed") %></p>
+<% } else { %>
 <p class="notice" role="status"><%= site.f("signUp.sent", { email: view.sent }) %></p>
-<% if (view.mailFailed) { %><p class="problems"><%= site.t("signUp.mailFailed") %></p><% } %>
+<% } %>
 <% } else { %>
 <p><%= site.t("signUp.intro") %></p>
 <% await renderComponent("/components/problems.wasp", { site: site, problems: view.problems }); %>

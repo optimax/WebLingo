@@ -88,7 +88,7 @@ address its settings' `"mailFrom"` gives:
 }
 ```
 
-Without a mail server, a newcomer is told that their mail could not be sent, and gets it when they sign in later. The
+Without a mail server, a newcomer is told that their mail could not be sent, and gets it when they sign in later; each mail that cannot be sent is a warning in the site's log, with why, `the configuration names no mail server` where `"mail"` is missing. The
 settings, which its administration's pages change, `/admin/settings`, have `site/lib/settings.wlg`'s defaults: `"signUp"`,
 whether anyone may sign up; `"confirmEmail"`, whether a newcomer confirms their address first; `"mailFrom"`; and
 `"address"`, the forum's own address, `"https://forum.example.com"`, for the links in its mail, which, left `null`, is

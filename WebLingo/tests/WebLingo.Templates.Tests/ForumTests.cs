@@ -157,6 +157,18 @@ public sealed class ForumTests
                 (status, var body, var at) = await anna.Post("/post/reply?topic=1", ("body", "Green, :tea: please."), ("action", "post"));
                 Assert.True(status == HttpStatusCode.OK && at.StartsWith("/topic?id=1", StringComparison.Ordinal), at + "\n" + body);
                 Assert.Contains("<p>Green, \U0001F375 please.</p>", body);
+
+                // A forum whose wasp.config names no mail server, as Acme's: a newcomer is told their mail could not be
+                // sent, and not that it was; signing in before confirming, the same.
+                using var newcomer = new Browser(address);
+                (status, body, _) = await newcomer.Post("/account/sign-up", ("name", "Dora"), ("email", "dora@example.com"),
+                    ("password", "doras-password"), ("passwordAgain", "doras-password"));
+                Assert.True(status == HttpStatusCode.OK, body);
+                Assert.Contains("We could not send you mail just now.", body);
+                Assert.DoesNotContain("We sent a link", body);
+                (_, body, _) = await newcomer.Post("/account/sign-in", ("name", "Dora"), ("password", "doras-password"));
+                Assert.Contains("Your address is not confirmed yet, and we could not send you a new link just now", body);
+                Assert.DoesNotContain("we sent you a new link", body);
             }
             finally
             {
