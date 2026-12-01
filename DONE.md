@@ -5479,3 +5479,1424 @@ A3: (a), a table of the module's beside its code, an entry for each instruction 
 2026-11-25 (Claude): your answers recorded in the specification's register and its section 9, "M0.21 parts" (`7bfbc3e`), which defines its three parts, each a task below, landed in that order. WebLingo has one VM since 23 November 2026, so that "on both VMs" is the register VM. Waits for its parts.
 
 2026-11-26 (Claude): done, its three parts landed (`1be18ca`, `e914420`, `518a75f`), the version 0.21.0 (`518a75f`). Each measured against the commit before it, twelve rounds run alternately, every workload, by a rank test, none slower: the call's own cost, `calls` 22 percent faster, `closures` 10, `objects` 4; fixed places for a class's fields, `objects` 17, `this.x` read 3.5 ns where it took 11.1; a member's cache, `objects` 4, a method's call 26 percent faster and a field read by its name 41. The specification's roadmap, section 9, "M0.21 parts", and section 5.6, "The call's own cost", "Fields in places" and "A member's cache". Hidden classes, as A2 leaves for later, not begun: no field made otherwise has been measured to matter yet. Tried on Windows only; Linux not tried (CI runs on a push).
+
+## [DONE] M0.22, Part 2: Old Generations Let Go, Tested
+
+The specification's section 9, "M0.22 parts", part 2 (A2 (c) of "M0.22: Old Generations Drained"): a test, with the others, every run, reloading a site many times while clients ask for its pages, mid-request reloads, drained requests and failed compiles among them, checking by weak references that every old generation is let go, its executions' heaps with it; what it finds fixed. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): taken up, part 1's drain landed (`811d637`); its questions, a page's declaration of no time limit and the cleanup a cancelled request runs, change nothing this test looks at but what a cleanup may hold, which it checks once they are built.
+
+2026-11-26 (Claude): done (`34b34a7`): `GenerationsLetGoTests` (`WebLingo.Hosting.Tests`), through ASP.NET Core's host, a site with a layout, a component, a module with a class, a handler, a session and a page that waits past the drain, reloaded 24 times or more while four clients ask for its pages, drained requests, a page that does not compile in every third version and a reload whose routes cannot be made in every eighth among them; and `FastCgiTests.OldGenerationsAreLetGoUnderFastCgi`, through the FastCGI host, the site loaded as `wasp` loads it, its native modules among it, reloaded by its watcher as its files change. Once the clients stop, only the generation served is held, and no request's heap, by weak references, each generation through `WebLingoApplication.CurrentGeneration`, each heap through a test built-in given it. Each fails with a generation or a heap kept on purpose, 22 generations or 114 heaps held; they found nothing to fix. My guess, to change if you say so: the reloads made by the application itself in the first test, quicker than the watcher's quarter of a second, and by the watcher in the second. Checks: the Release build of the whole solution, no warnings; `WebLingo.Hosting.Tests`, 244, `WebLingo.Templates.Tests`, 295, and `WebLingo.Architecture.Tests`, 87, all passing, none skipped, the two tests five and three times more on their own; on Windows only, Linux not tried. What a cancelled request's cleanup may hold, should Q3 of part 1 have it run, is checked when that is built.
+
+## [DONE] A Topic's View Without a Write Each
+
+What "WebLingo Forum: Pages Under Load" found: a topic's page counts each view, one write of SQLite's, which takes its one writer's lock; with WAL, the page takes 180 requests a second at 64 clients, its median 17 ms, but its slowest wait seconds, 7.1 s at the 99th percentile, for the lock (`Documents/weblingo-forum.md`, section 6, part 10). SQL Server, MySQL and PostgreSQL lock a row, not the file. Added by Claude, 2026-11-25.
+
+Q1: How a topic's views are counted: (a) as now, a write for each view, SQLite advised against for a busy forum; (b) once for each session and topic, a view the same reader makes again not counted, fewer writes; (c) kept in the process's memory and written for many views at once, a view or two lost where the process stops; or (d) not counted, the board showing its replies alone?
+
+A1: (b), once for each session and topic, a view the same reader makes again not counted, the session keeping the last few hundred topics it has counted, a known crawler's view not counted; a board able to turn views off, its setting the forum's own; and kept in the process's memory, written for many views at once, (c), later, once WASP gives a site memory shared between its requests, a task of its own. 
+
+
+2026-11-26 (Claude): built on the branch `claude/forum-views`, not landed: a view counted only where the topic's board counts views, the request is no known crawler's (a User-Agent with `bot`, `crawler`, `spider`, `slurp`, `mediapartners` or `facebookexternalhit`), and its session has not counted the topic yet, the session remembering the last 300 it has; each board's choice a checkbox of its administration, kept in the forum's setting `boardsWithoutViews`, its topics' rows then showing no views; `tests/views-tests.wlg`, 5 tests. Found: the topic page says `session readonly;`, so that a browser's requests do not wait for one another, and a page that only reads its session cannot change it, WL3001; and, under IIS, where the forum's sessions are its database's, a request that may change its session takes and lets go of the session's lock by two writes, so that dropping `session readonly;` would make each view two writes, more than the one it makes now.
+
+Q2: Where a session's counted topics are kept: (a) in the session, `session readonly;` dropped from the topic page, its views then a session's requests one at a time, and two writes each under IIS's database sessions; (b) in a cookie of the forum's own, the last topics counted, the page's session still read only; or (c) in the session, changed only where the topic is new to it, WASP first letting a page that reads its session take its lock only when it changes it, a task of WASP's own before this one?
+
+A2: (b), in a cookie of the forum's own, the last topics counted, a few hundred, the oldest dropped first, kept under 4 KB, its path the topic pages', a session cookie, with WASP's defaults, `HttpOnly` and `SameSite=Lax`, unsigned, a changed or cleared one only counting a view again or not at all; the topic page's session still read only.
+
+2026-11-26 (Claude): taken up again, on `claude/forum-views`: the counted topics moved to a cookie of the forum's own (A2 (b)).
+
+2026-11-26 (Claude): done (`e01885e`): the topics a reader's browser has had a view counted of kept in a cookie of the forum's own, `viewed`, their ids, the last 300, under 3,800 characters so that the cookie stays under 4 KB, a session cookie whose path is `/topic`, with WASP's defaults, `HttpOnly` and `SameSite=Lax`, unsigned, a changed or cleared one only counting a view again or not at all (A2 (b)); the topic page's `session readonly;` kept. A known crawler's view not counted, and a board able to count none, its administration's checkbox, kept in the forum's setting `boardsWithoutViews`, its topics' rows then showing no views (A1 (b)). `tests/views-tests.wlg`, 7 tests; `ForumTests` counting one view for a reader who reads a topic twice, and one more for another reader, its `Set-Cookie` checked; `Documents/weblingo-forum.md`, section 2, "Reading". My guesses, to change if you say so: the cookie's name, `viewed`, and its ids separated by `.`. Checks: the forum's tests, 7, and `ForumTests`, 6, the forum served on SQLite, SQL Server, MySQL and PostgreSQL, all passing; on Windows only, Linux not tried. Not measured again under load: the soak of "M0.22, Part 3" holds the machine, and the forum's load is measured where it is deployed, under IIS. The views kept in memory and written many at once, (c), is the task "Memory a Site's Requests Share", below.
+
+## [DONE] M0.24, Part 1: The Work Off the Workers Bounded
+
+The specification's section 9, "M0.24 parts", part 1 (A2 (a)): `DotNetBlockingPool`'s threads, which run a database's, a file's, a subprocess's and a mail server's work off the workers, four for each processor at most by default, in place of 256 for any machine, work beyond them queued and run in the order it came; tested with more work at once than threads. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): done (`f8d4697`): `DotNetBlockingPool.MaxThreads`, four times the machine's processors, 32 here, in place of 256; work beyond them queued and run in the order it came, by the first thread free. Its tests, more work at once than threads, found a race of its own, fixed: a thread that had just taken work still counted as waiting for a moment, so that work queued then had no thread made for it and waited for one to come free, 15 of 16 pieces beginning at once, twice in six runs under load; its queue and its counts now under one lock, a waiting thread pulsed for each piece, ten runs of ten passing. My guess, to change if you say so: the most a constant of the process's, no setting of `wasp.config`'s, a site's process being one site's. Checks: the Release build of the whole solution, no warnings; `WebLingo.Conformance.Tests`, 2,328, `WebLingo.Hosting.Tests`, 244, and `WebLingo.Templates.Tests`, 295, all passing, none skipped, beside the soak of "M0.22, Part 3"; on Windows only, Linux not tried. A site's pages under many clients at once, SQL Server's among them, with the bound, are measured with part 3, on an idle machine.
+
+## [DONE] M0.23, Part 1: The Hosts' Own Code, Without ASP.NET Core
+
+The specification's section 9, "M0.23 parts", part 1: what ASP.NET Core's adapter and FastCGI's share, and is not ASP.NET Core's, in a project that does not reference ASP.NET Core, so that the standalone host uses it too: the worker pool, the streaming response, files sent, the request timer, the drain, the reloader and the sessions; a file's content type by its extension a table of WebLingo's own; nothing a site sees changed. Added by Claude, 2026-11-26.
+
+Q1: Where the hosts' shared code goes: (a) a new adapter project, `WebLingo.Hosting.DotNet`, referencing the hosting core and the .NET platform and not ASP.NET Core, which ASP.NET Core's adapter, FastCGI's and the standalone host each reference, the classes moved there whole, `WebLingoWorkerPool` and the others, with a namespace of its own, the tests and `wasp` that name them following; FastCGI's host then free of ASP.NET Core too, its status lines' reason phrases its own; or (b) the same code in the standalone host's own project, `WebLingo.Hosting.Standalone`, which ASP.NET Core's adapter and FastCGI's then reference, one project fewer, but each host then referencing another's? I recommend (a): each host references what they share and nothing of another host's, so that the dependency graph stays as `Documents/implementation.md`, section 3, draws it, one way; a project added, and classes moved out of one, which section 12 leaves to you.
+
+A1: (a)
+
+2026-11-26 (Claude): taken up.
+
+2026-11-26 (Claude): done (`f50ce72`), A1 (a): `WebLingo.Hosting.DotNet`, with the worker pool, the streaming response, files sent, the request timer, the drain, the reloader, the sessions and the execution's clock moved there whole, their namespace its own; `WebLingo.Hosting.AspNetCore` keeping `WebLingoAspNetCore` and its sink, `WebLingoAspNetCoreSink`; a file's content type, `WebLingoContentTypes`, and a status line's reason phrase, `WebLingoReasonPhrases`, made from ASP.NET Core 10's tables, MIT's, 382 extensions and 63 statuses, which `HostsOwnCodeTests` compares with ASP.NET Core's own, so that nothing a site sees changes; FastCGI's host referencing nothing of ASP.NET Core's, which `DependencyTests` checks of it and of the new project; the dependency graph drawn again. Checks: the Release build of the whole solution, no warnings; `WebLingo.Hosting.Tests`, 246, `WebLingo.Templates.Tests`, 295, nginx's and Apache httpd's among them, `WebLingo.Conformance.Tests`, 2,328, `WebLingo.Architecture.Tests`, 89, and `LoadTests`, 11, all passing, none skipped; on Windows only, Linux not tried.
+
+## [DONE] M0.22, Part 1: The Drain
+
+The specification's section 9, "M0.22 parts", part 1 (A1 (a) of "M0.22: Old Generations Drained"): `wasp.config`'s `"limits"`' `"drain"`, 60 seconds by default; a request still running on an older generation once `drain` has passed since the reload, or its own time limit where that ends later, cancelled as a request past its time is, its `finally` blocks and disposals run; one the debugger has stopped not cancelled so while it is stopped; the log saying, for each, that a reload ended it. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): found before building it. A request's time limit, `"requestTimeout"`, cannot be turned off (a number of seconds more than 0), and it counts from the request's start, before the reload: so a request still running on an old generation always reaches its own limit before the later of the two, `drain` after the reload and its own limit, and its own limit ends it. Under A1's rule the drain would end only a request that has no time limit, which today is a request under the debugger (`wasp`'s debugger serves without one), and, while it is stopped, not that either.
+
+Q1: The drain's deadline: (a) as A1 says, `drain` after the reload or the request's own limit, whichever ends later, so that it bounds only what has no time limit, a debugger's requests now; (b) `drain` after the reload alone, ending a request sooner than its own limit where that comes first, so that a reload's old generation is gone within `drain`; or (c) (b), and `"requestTimeout"` able to be turned off, `null`, the drain then the bound of those requests too?
+
+A1: (c): `"drain"` after the reload alone, a request still running then cancelled, sooner than its own limit where that comes first, so that a reload's old generation is gone within `"drain"`; its default 60 s, or `"requestTimeout"` where that is longer, so that by default a reload ends no request its own limit would not; `"requestTimeout"` able to be turned off, `null`, for a site, and, by a declaration of its own, for a page or a handler that is meant to stay open, the drain then the bound of those requests too; a request stopped by the debugger not cancelled while it is stopped.
+
+2026-11-26 (Claude): taken up, and landed but for Q2 and Q3 (`811d637`): `"limits"`' `"drain"`, in seconds, 60 by default or `"requestTimeout"` where that is longer; a request still running on an older generation once a reload has published a newer one stopped when the drain has passed since that reload, as its time limit stops it, a 503, WL3003, its message, in its page in development and in the log, `The site was reloaded, and the request, still running on its files as they were before, was stopped 60 seconds after, its site's limit, "limits"' "drain" in wasp.config.`; `"requestTimeout": null`, a site's requests without a time limit; under `wasp serve`, IIS and `wasp fastcgi`. My guesses, to change if you say so: a request its debugger has stopped since its drain began, or stops when it ends, has its drain begin anew, so that the time it waits at a breakpoint does not count, as a page's send timeout already leaves it out; and a limit of time at most 4,294,967 seconds, 49.7 days, the longest .NET's timers keep, since one beyond it, which the configuration took until now, made every request fail as its timer was made. Found: a request that is cancelled, by its time limit, its client's going or now the drain, stops where it is, the VM returning at its next look at the cancellation, no `finally` block and no disposal run; its native resources, its files, its database connections and its COM objects, are released at its execution's end, its session's lock given up and its uploads' files removed by its host. So "cancelled as a request past its time is, `finally` and disposal run" is not what a request past its time gets today. Checks: the Release build of the whole solution, no warnings; `WebLingo.Hosting.Tests`, 243, `WebLingo.Templates.Tests`, 294, `WebLingo.Architecture.Tests`, 87, and `WebLingo.Conformance.Tests`, 2,326, all passing, none skipped; on Windows only, Linux not tried. It waits for your answers to Q2 and Q3, then their work.
+
+Q2: How a page or a handler declares that it has no time limit, for one meant to stay open:
+
+- (a) a page's `timeout none;`, a statement of its own at its top level, as `session readonly;` and `crossorigin allowed;` are, and a handler's `export const timeout = "none";`, as its `session` and `crossorigin` exports are, anything else there an error of a code of its own; the request then without a time limit, its instructions and memory still limited and a reload's drain its bound; 
+- (b) (a), and a number of seconds in place of `none` too, `timeout 600;`, a page's own time limit, longer or shorter than its site's; or 
+- (c) none: a site that has pages meant to stay open turns its time limit off whole, `"requestTimeout": null`, as built? 
+
+I recommend (a): it is what A1 asks for, written as the page's two other declarations are; (b) adds a choice nothing needs yet, and fits (a)'s form if it is wanted later. Under any of them, the web server's own timeout still applies to such a page, IIS's `requestTimeout` in its `web.config` and nginx's `fastcgi_read_timeout`, which the WASP User Manual would say how to raise.
+
+A2: (a)
+
+Q3: What a cancelled request runs before it stops: (a) it unwinds as an exception nothing catches would, no `catch` seeing it, each `finally` block and each disposal, `using`'s and a class's chain, run, innermost first, in its running frames and then in each of its tasks that waits, the cleanup's own work bounded by a grace of its own, 5 seconds and 10,000,000 instructions, past which it is stopped at once, the rest not run; for every cancellation, the time limit, the client's going and the drain alike; a change to the VM, measured on the benchmark, and to WLBC, whose handlers do not say today whether they are a `catch`'s or a `finally`'s; (b) as now, every cancellation stopping a request at once, no `finally` and no disposal run, what it holds released by its host as above, A1's "`finally` and disposal run" dropped; or (c) (a) for the drain alone, a time limit and a client's going stopping a request at once, as now? I recommend (a): a page's own cleanup, a row it marked busy, a file of its own, a call it owes another server, is only the page's to do, and one rule for every cancellation keeps a `finally` meaning the same whatever ends the request; the grace keeps a cleanup from holding an old generation or a worker. (c) would give a drained request a cleanup that a timed-out one does not get, two rules for one cancellation.
+
+A3: (a)
+
+2026-11-26 (Claude): taken up again, for A2 (a), a page's and a handler's declaration of no time limit, then A3 (a), a cancelled request's cleanup.
+
+2026-11-26 (Claude): done (`811d637`, `a860a90`, `1d433f6`): the drain, `"limits"`' `"drain"` after the reload alone, 60 s or `"requestTimeout"` by default, whichever is longer, a request still running on an older generation then stopped, a 503, WL3003, its message and the log saying a reload ended it, a debugger's stopped request not stopped so; `"requestTimeout": null` for a site (A1 (c)); a page's `timeout none;` and a handler's `export const timeout = "none";`, anything else WL5011, the host told through the request's watch and stopping its timer (A2 (a)). A3 (a), every cancellation running a request's `finally` blocks and disposals within a grace of 5 s and 10,000,000 instructions, changes every cancellation, the VM's and WLBC's: it is the task "A Cancelled Request's Cleanup", which follows. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests`, 302, `WebLingo.Hosting.Tests`, 249, `WebLingo.Conformance.Tests`, 2,328, `WebLingo.Architecture.Tests`, 89, `WebLingo.Language.Tests`, 272, and `WebLingo.Compiler.Tests`, 60, all passing, none skipped; on Windows only, Linux not tried.
+
+## [DONE] M0.23, Part 2: HTTP/1.1
+
+The specification's section 9, "M0.23 parts", part 2: `WebLingo.Hosting.Standalone`, HTTP/1.1 written in WebLingo's own C# on .NET's sockets, keep-alive, bodies by `Content-Length` or chunked, `Expect: 100-continue`, responses streamed, chunked where their length is not known; a request with both `Content-Length` and `Transfer-Encoding`, or either malformed, a 400 and its connection closed; `wasp serve --host standalone`; tested byte by byte, its parser fuzzed, and by `wasp serve`'s tests run on it too. Added by Claude, 2026-11-26. Waits for part 1.
+
+2026-11-26 (Claude): taken up, part 1 landed (`f50ce72`).
+
+2026-11-26 (Claude): done (`ae82265`): `WebLingo.Hosting.Standalone`, which references nothing of ASP.NET Core's: `WebLingoHttpServer`, connections kept while both ends keep them, requests sent together answered in turn, a body read as its page asks for it by its length or in chunks, its largest the site's, `100 Continue` sent at its first read, a response with a `Date`, by its length where it comes whole, in chunks otherwise, to its connection's end for HTTP/1.0's, a client's going seen by a read held open once its request's body is in; and `WebLingoHttpParser`, strict as RFC 9112 has it, a request with both a `Content-Length` and a `Transfer-Encoding`, or either malformed, a header folded, a space before a colon, a control character, a second `Host`, a 400 and its connection closed, a transfer coding but `chunked` a 501, a version but 1.1 and 1.0 a 505, a line or headers too large a 414 or 431; its path decoded as ASP.NET Core decodes it. `wasp serve --host aspnetcore|standalone`, ASP.NET Core's the default, the standalone server refused under IIS. My guesses, to change if you say so: a refusal's reason, in plain text, its body; the limits Kestrel's defaults until part 3 reads them; the standalone server listening on 127.0.0.1 and ::1, as `localhost` is either. Tests: `StandaloneHttpTests`, 40, the parser's refusals, its path's decoding and 20,000 heads made at random, the server byte by byte, `wasp serve --host`'s usage; and every test of `wasp serve`'s run on it too, `StandaloneWaspServeTests`, 21, all passing on it as on ASP.NET Core's server. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests`, 363, `WebLingo.Hosting.Tests`, 249, `WebLingo.Conformance.Tests`, 2,328, `WebLingo.Architecture.Tests`, 90, and `LoadTests`, 11, all passing, none skipped; on Windows only, Linux not tried.
+
+## [DONE] M0.23, Part 3: Its Limits
+
+The specification's section 9, "M0.23 parts", part 3: a request's line, its headers, the time they take to arrive, its body's pace and a kept connection's idle time, each `wasp.config`'s, a request past one refused, 414, 431 or 408, its connection closed; tested with clients that send too much and too slowly. Added by Claude, 2026-11-26.
+
+Q1: The limits' settings: (a) in `"limits"`, beside a request's others, with Kestrel's defaults: `"requestLine": 8192`, the bytes of its line; `"requestHeaders": 32768`, the bytes of its headers in all, and at most 100 of them; `"requestArrival": 30`, the seconds its line and headers may take, its body then at least 240 bytes a second after its first 5 seconds; and `"keepAlive": 130`, the seconds a kept connection may wait for its next request; each applied to `wasp serve`'s ASP.NET Core server too, under IIS among it, Kestrel's own limits set from them, so that both servers refuse alike, a web server in front of FastCGI keeping its own; (b) the same in a section of their own, `"http"`; or (c) (a), applied by the standalone server alone, ASP.NET Core's keeping Kestrel's? I recommend (a): they are a request's limits, as its time and its memory are, and a site then refuses alike whichever server `wasp serve` runs, which part 5's comparison and part 6's switch need.
+
+A1: (a)
+
+2026-11-26 (Claude): taken up, part 2 landed (`ae82265`).
+
+2026-11-26 (Claude): done (`5b2c679`), A1 (a): `"requestLine"`, `"requestHeaders"` (and at most 100 headers), `"requestArrival"` (the body then at least 240 bytes a second once its first 5 seconds are over) and `"keepAlive"` in `"limits"`, Kestrel's defaults; kept by the standalone server and given to Kestrel, under IIS too, so that a site refuses alike, a 414, 431 or 408. My guesses, to change if you say so: bytes from 1 to 1,048,576; a body's pace counting only the time spent waiting for its client, as Kestrel's does; a body too slow refused by failing its read, the page then answering as for any failed read, not by a 408 of the server's. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests`, 366, `WebLingo.Hosting.Tests`, 249, `WebLingo.Conformance.Tests`, 2,328, and `WebLingo.Architecture.Tests`, 90, all passing, none skipped; on Windows only, Linux not tried.
+
+## [DONE] M0.23, Part 4: Behind a Proxy
+
+The specification's section 9, "M0.23 parts", part 4: a proxy's `Forwarded`, or `X-Forwarded-For` and `X-Forwarded-Proto`, trusted only from the proxies `wasp.config` lists, so that a request's scheme and its client are known behind one. Added by Claude, 2026-11-26.
+
+Q1: How a request's client is known, and under which hosts: (a) WLHI's request gains its client's address, and a script's request `request.clientAddress`, its text, `"203.0.113.7"`, under every host, ASP.NET Core's from its connection, FastCGI's from its `REMOTE_ADDR`, the standalone host's from its socket; `wasp.config`'s `"proxies"`, the addresses or ranges of the proxies trusted, `["127.0.0.1", "10.0.0.0/8"]`, none by default, a request from one of them taking its client and its scheme from its `Forwarded`, else its `X-Forwarded-For` and `X-Forwarded-Proto`, the client the nearest address that is not a trusted proxy's, under `wasp serve` and the standalone host alike, `request.scheme` then the client's; (b) the same for the standalone host alone, the other hosts as now and no client's address under them; or (c) (a) without `request.clientAddress`, a forwarded scheme alone used, for `request.scheme` and the cookies that need HTTPS, the client's address in the log only? I recommend (a): a site behind a proxy needs its client's address as much as its scheme, for its log and for limiting sign-ins, and a script then reads both the same way under every host.
+
+A1:(a)
+
+2026-11-26 (Claude): taken up.
+
+2026-11-26 (Claude): done (`817faaa`), A1 (a): `request.clientAddress` under every host, ASP.NET Core's from its connection, FastCGI's from its `REMOTE_ADDR`, the standalone host's from its socket; `wasp.config`'s `"proxies"`, a request from a trusted proxy taking its client and scheme from its `Forwarded`, else `X-Forwarded-For` and `X-Forwarded-Proto`, under `wasp serve` on either server (`WebLingoProxies`). My guesses, to change if you say so: `""` where a host does not know the client; an IPv4 address mapped into IPv6 written as IPv4's; a hop naming no address, `unknown` or obfuscated, where what can be known ends, the proxy then the client; a site over a base taking its own `"proxies"` in place of its base's. Found, and fixed in a test: on a busy machine, with .NET's thread pool starved by the suite's other tests, either server, ASP.NET Core's and WebLingo's own alike, gave too few answers in 5 seconds for `APageReplacedWhileItIsServedIsServedWhole`, which now goes on until it has them, up to 30. The forum can now count sign-ins by address: the task "WebLingo Forum: Sign-ins Counted by Address", added below. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests`, 369, twice, `WebLingo.Hosting.Tests`, 256, `WebLingo.Conformance.Tests`, 2,328, and `WebLingo.Architecture.Tests`, 90, all passing, none skipped; on Windows only, Linux not tried.
+
+## [DONE] M0.26, Part 1: Values Copied Between Heaps
+
+The specification's section 9, "M0.26 parts", part 1 (A2 (a)): a value copied out of its heap into a message of its own, holding no heap's handle, and from it into another heap, `null`, Booleans, integers, numbers, decimals, strings, bytes, dates, and arrays, maps and sets of them, their cycles and shared references kept, anything else WL3001 naming it; an `Error`, or an instance of a class extending it, crossing as an `Error`. Added by Claude, 2026-11-26.
+
+Q1: What an error copied from a worker holds: (a) an `Error`, its `message` and its `code` as they were, and two fields of its own, `className`, its class's name, `"NotFound"`, and `thrownAt`, where it was thrown, as the worker's host names its file, `"work.wlg(12,5)"`; (b) an `Error` whose `message` says both, `NotFound at work.wlg(12,5): not there`, its `code` as it was; or (c) (a), and the error's other fields copied too, as values are, those that cannot be left out? I recommend (a): a catch reads each part on its own, and a program that tells errors apart by their class tests `e.className == "NotFound"` rather than parsing a message; (c) carries fields that the worker's class gave and that the parent's code may not expect.
+
+A1: (a)
+
+2026-11-26 (Claude): taken up.
+
+2026-11-26 (Claude): done (`21dc11b`), A1 (a): `WebLingoMessage` in the portable runtime, `TryCopy` and `TryRead`, a value copied out whole into a message holding no heap's handle and made anew in another heap, cycles and shared references kept, neither recursing, a value 100,000 levels deep copied; an error arriving as an `Error` with its `message`, its `code`, `className` and `thrownAt`. My guesses, to change if you say so: an error's other fields left out, as A1 names only those; an `Error` copied a second time keeping the `className` it came with; where an error was thrown the one its host gives for the value it copies, an uncaught exception's, else the error's own `thrownAt`; and a value of a class extending another kind of value's, a `Stack` extending `Array`, refused as an instance is, its class not being in a message. Checks: the Release build of the whole solution, no warnings; `WebLingo.Runtime.Tests`, 97, `WebLingo.Architecture.Tests`, 90, its portability rules among them, which refused LINQ until it was taken out, and `WebLingo.VM.Tests`, 278, all passing, none skipped; on Windows only, Linux not tried.
+
+## [DONE] Your Compiled 01-hello for WLBC 0.2
+
+`Examples.wlg/01-hello.wlbr` and `Examples.wlg/01-hello.disasm.txt`, committed at your request (`368f5e1`), are WLBC 0.1's: since M0.21's part 2 (`e914420`) WLBC is 0.2, a class listing its fields' places, and this build refuses the file, `The file is WLBC 0.1, which this reader does not know: it reads WLBC 0.2.`; nothing runs it. Added by Claude, 2026-11-26.
+
+**Q1: (a) both written again by this build, the file compiled to `01-hello.wlbr` as before and the listing by `weblingo disasm`; (b) left as they are, your snapshot of WLBC 0.1; or (c) removed?**
+
+A1: (c)
+
+2026-11-26 (Claude): done, landed in `main` (`0513ae4`): `Examples.wlg/01-hello.wlbr` and `Examples.wlg/01-hello.disasm.txt` removed, as your answer, (c), has it, and `HANDOFF.md` no longer names them. Checks: `ExamplesTests`, which reads the folder, passed; nothing else names the files, and nothing was built from them. Not tried on Linux.
+
+## [DONE] M0.26, Part 2: A Worker
+
+The specification's section 9, "M0.26 parts", part 2 (A1 (c), A3 (b)): `std:workers`, `weblingo`'s, WL2015 under `wasp`; `new Worker("work.wlg")`, a module run on a thread of the host's with an execution and a heap of its own; `worker.post(message)` and `await worker.receive()`, its messages copied as part 1 copies them; the threads, queues and waits the host's, the portable core taking no lock. Added by Claude, 2026-11-26. Waits for part 1.
+
+Q1: How a worker's module talks to its parent, and how a worker ends: (a) `import { parent } from "std:workers";` in the worker's module, `await parent.receive()` the next message its `Worker` posted and `parent.post(value)` one back, as a `Worker`'s own two members, `parent` `null` in a program not run as a worker; a worker ending once its module's top level has ended and none of its tasks waits, or when its `Worker` is disposed, `worker.dispose()` or `using`, which stops it as a cancelled request stops; an exception nothing catches in it the error of its parent's next `await worker.receive()`, copied as part 1 copies it; and `receive()` of a worker that has ended, all it sent taken, `null`; (b) the worker's module exporting `onMessage(message)`, called for each message its `Worker` posts, its result posted back, the worker ending only when disposed; or (c) (a), and (b)'s `onMessage` too, for a module that only answers? I recommend (a): the same two members at both ends, as the answer's `post` and `receive` are, so that a worker asks or answers as it likes; (b) gives one answer for each message, which part 3's pool already gives.
+
+A1: (a)
+
+2026-11-26 (Claude): taken up, part 1 landed (`21dc11b`).
+
+2026-11-26 (Claude): built on the branch `claude/workers` (`79407b8`), the whole suite passing; your answer recorded in the specification's section 9, "M0.26 parts", part 2, with my guesses, Proposed, two of them asked in "M0.26: Where a Worker's Module Is Found, and an Error Nobody Received". Waits for the soak's end, at about 16:05, to compare the VM's changes with `main`'s on an idle machine, then lands.
+
+2026-11-26 (Claude): done, landed in `main` (`5f3db41` to `e574218`). `std:workers` (`WebLingo.StdLib.Workers`, `std/workers.dll`), `weblingo`'s, WL2015 under `wasp`: `new Worker(path)`, `post`, `receive`, `dispose`, and `parent` with `post` and `receive`, as your answer, A1 (a), has them; the runtime's contract `IWebLingoWorkers`, which `weblingo` implements, each worker a thread of its own with an execution and a heap of its own, its messages copied by part 1's `WebLingoMessage`; a worker's execution going on after its top level while its tasks have work, and its uncaught exception copied for its parent's next `receive()`; a native module's value made for each program (`IWebLingoNativeRegistry.Value`) and a module's declaring that its exports make errors (`MakesErrors`), both Proposed. My guesses, in the specification's section 9, "M0.26 parts", part 2, as Proposed: a worker's path from the program's own folder; its module compiled where its `Worker` is made, a missing one an `IOError`, one that does not compile WL3001; a value posted to an ended worker dropped; a `Worker` the collector frees not ending its worker; workers ended with their program, waited for 5 seconds each; an exception nobody received not reported. The first and the last are asked in "M0.26: Where a Worker's Module Is Found, and an Error Nobody Received". Checks: the Release build, no warnings; the whole suite on Windows, `WorkersTests` and `WaspTests.ASiteRunsNoWorkers` among it; `weblingo` run on scripts with workers, nested ones, errors and a compiled program, and `wasp` on a page importing the module; the VM's changes, outside `Run`'s loop, compared with `main`'s on the benchmark, 12 rounds alternating ABBA on an idle machine: no workload slower beyond the machine's noise, each within ±3 percent, `imports` 2.8 percent slower at p 0.047, about what chance gives one of 12 workloads, and 0.6 percent, p 0.12, in the next 12 rounds' comparison of `main` with this and the quantum together. Not tried on Linux.
+
+## [DONE] M0.26, Part 3: A Pool
+
+The specification's section 9, "M0.26 parts", part 3 (A1 (c)): `await workers.run("work.wlg", "name", [arguments])`, the module's exported function run on a worker of a pool, its arguments copied there and its result copied back, an exception there the task's, no closure copied; the pool's workers made as they are needed, as many as the machine's processors at most, ended with the program. Added by Claude, 2026-11-26. Waits for part 2.
+
+2026-11-26 (Claude): taken up, on part 2's branch.
+
+2026-11-26 (Claude): built on the branch `claude/worker-pool` (`01773d4`), on part 2's, its tests passing: `run(path, name, arguments)`, a pool for each module, each worker running a driver the host writes for it, a `switch` over the module's exports; recorded in the specification's section 9, "M0.26 parts", part 3. My guesses, Proposed there: a pool for each module, its processors counted alone, part 4's limits counting all; a name not exported WL3006 and arguments a function does not take WL2006, where `run` is called; an exception ending its worker, the next call made on another. Waits for part 2 to land.
+
+2026-11-26 (Claude): done, landed in `main` (`01773d4`, `e0d8718`). `std:workers`' `run(path, name, arguments)`, through the runtime's `IWebLingoWorkerPool`: a pool for each module, made where it is first asked for, its exports parsed then, a name it does not export a `MemberError` (WL3006) and arguments a function does not take an `ArgumentError` (WL2006) where `run` is called; each of its workers one of part 2's, running a driver the host writes for the module, which no file holds, a `switch` over its exports, one call at a time; an exception ending that worker, the call's task throwing it, where it was thrown kept, the next call made on another; as many workers as the machine's processors at most, a call beyond them queued. My guesses, Proposed in the specification's section 9, "M0.26 parts", part 3: a pool for each module, its processors counted alone, part 4's `"workers"` counting all. Checks: the Release build, no warnings; the whole suite on Windows, `WorkersTests`' pool cases among it; `weblingo` run on scripts calling the pool, at once and in turn, with errors. Not tried on Linux.
+
+## [DONE] M0.26, Part 4: Its Limits
+
+The specification's section 9, "M0.26 parts", part 4 (A3 (b)): the workers a script may run at once, and each one's time, instructions and memory, `weblingo.config`'s, a worker past one stopped as a request past its limits is, so that a site's own limits can later be given the same way. Added by Claude, 2026-11-26.
+
+Q1: The workers' limits in `weblingo.config`: (a) in `"limits"`, as `wasp.config` names a request's: `"workers": 8`, at most that many at once, the machine's processors by default, a `new Worker` beyond them an error where it is made, the pool keeping within them; and each worker's `"workerTimeout"`, in seconds, and `"workerInstructions"`, none by default, as a script under `weblingo` has none, and `"workerMemory"`, 128 megabytes of strings by default, a script's own; a worker past one stopped, its parent's next `receive()` its error; (b) the same values in a section of their own, `"workers": { "most": 8, "timeout": null, "instructions": null, "memory": 128 }`; or (c) (a), and the script's own time, instructions and memory limited there too, `"scriptTimeout"` and the others, which `weblingo` has none of today? I recommend (a): the same section and names as a site's requests' limits, so that a site's own workers' limits later read the same; (c) is a change to every script, a question of its own if it is wanted.
+
+A1: (a)
+
+2026-11-26 (Claude): taken up, on part 3's branch.
+
+2026-11-26 (Claude): built on the branch `claude/worker-limits` (`438161a`), on part 3's, its tests passing; your answer recorded in the specification's section 9, "M0.26 parts", part 4. My guesses, Proposed there: `"workers"` from 1 to 1,024, counting every worker of the program, a pool's call beyond them waiting for one to end; a pool's worker's time each call's, its instructions and memory its life's; past one, an `Error` of code WL3003, its message naming the setting; the settings read by `wasp.config` too, its pages not using them. Found and fixed: a worker waiting on `delay` slept through its cancellation, its clock now waiting in slices. Waits for parts 2 and 3 to land.
+
+2026-11-26 (Claude): done, landed in `main` (`438161a`, `e0d8718`). Your answer, (a), recorded in the specification's section 9, "M0.26 parts", part 4, and built: `weblingo.config`'s `"limits"`' `"workers"`, from 1 to 1,024, the machine's processors by default, counting every worker of the program, a `new Worker` beyond them WL3001, a pool's call waiting for one to end; and each worker's `"workerTimeout"`, `"workerInstructions"` and `"workerMemory"`, none, none and 128 MB by default, a pool's worker's time each call's, its instructions and memory its life's; a worker past one stopped, its parent's next `receive()`, or the call, throwing an `Error` of code WL3003. Found and fixed: a worker waiting on `delay` slept through its cancellation, its clock now waiting in slices of 20 ms. My guesses, Proposed there: the settings read by `wasp.config` too, its pages not using them; the messages. Checks: the Release build, no warnings; the whole suite on Windows, `WorkersTests`' limits cases and `WaspServeTests`' `"limits"` message among it; `weblingo` run under each limit. Not tried on Linux.
+
+## [DONE] M0.24, Part 2: The Quantum
+
+The specification's section 9, "M0.24 parts", part 2 (A1 (a)): a request that has run `"limits"`' `"quantum"` of instructions, 100,000 by default, since it last waited or yielded, yields its worker, as at an `await` already done, its worker running the other requests' ready work first, never another task of its own; at no cost while not due, measured on the benchmark. Added by Claude, 2026-11-26.
+
+Q1: Where a long request yields: the VM looks at its budget before an instruction, whichever it is, once a count of instructions is reached, not at a call or a jump back, and it can wait before any instruction, as at an `await`, as its debugger's stops show; so A1's "at a call or a jump back" and "checked where the instruction budget is" are two places, not one. (a) Where it looks at its budget: before whatever instruction comes once the quantum has passed, at no cost while the quantum is not due, any instruction being a point where it can wait; or (b) at the next call or jump back once the quantum has passed, a test of its own at every call and every jump back, a cost on each, measured? I recommend (a): it keeps A1's "at no cost while it is not due", and a call or a jump back is where a VM that cannot wait just anywhere must yield, which this VM does not need; (b) puts a cost on the paths the benchmark finds most sensitive, a call's and a loop's.
+
+A1: (a)
+
+2026-11-26 (Claude): taken up and built on the branch `claude/quantum` (`00b8a31`), on M0.26's parts' branch, its tests passing; your answer recorded in the specification's section 9, "M0.24 parts", part 2. My guesses, Proposed there: the quantum kept to the next multiple of 1,024 instructions, where the VM looks; a suspending execution's alone, a site's request's, never a script's under `weblingo`; `"quantum"` an integer more than 0, or `null` for none. Waits for M0.26's parts to land, then for the benchmark against `main` on an idle machine, after the soak.
+
+2026-11-26 (Claude): done, landed in `main` (`00b8a31` to `a713a79`). Your answer, (a), recorded in the specification's section 9, "M0.24 parts", part 2, and built: a suspending execution's quantum, `WebLingoExecutionContext.Quantum`, `wasp.config`'s `"limits"`' `"quantum"`, 100,000 by default, `null` for none, the budget `Run` runs to where it comes first, so that the budget's own look yields there, before whichever instruction comes, the request waiting as its debugger's stop leaves it, for no time; the hosts' worker pool waking a yield by its timer for no time, as a due timer, the worker free to take a new request meanwhile. A pool that queued a yield at once and let one new request in first was reverted when `StandaloneHttpTests.AClientThatGoesEndsItsRequest` failed beside it; that test was found later to fail on `e0d8718` too, before the quantum, a fault of its own, "The Standalone Server Misses a Client's Going Under Load". Found on the way: the quantum's first two forms, a check in the loop's look at the budget, then the context's properties read before the loop, made `calls` up to 8 percent slower though nothing yields; read by a helper not inlined it costs nothing, and the budget's failure, its message moved out of `Run` with it, made `loops` 21 percent faster, `calls` 9, `strings` 8, nothing slower (12 rounds ABBA against `main`, idle), in `Documents/implementation.md`'s trap. My guesses, Proposed in the specification: a site's request's quantum alone, never a script's under `weblingo`. Checks: the Release build, no warnings; the whole suite on Windows, `QuantumTests` among it. Not tried on Linux.
+
+## [DONE] M0.26, Part 5: Measured
+
+The specification's section 9, "M0.26 parts", part 5: a program that computes, split across workers, against the same on one, and a message's copying by its size; their numbers in the specification's section 5.6. Added by Claude, 2026-11-26. Waits for parts 3 and 4.
+
+2026-11-26 (Claude): done, landed in `main` (`fd31c53`): run on an idle machine, its numbers in the specification's section 5.6, "Workers", its scripts in `benchmarks/WebLingo.Benchmarks/Workers`, `Documents/implementation.md` saying how to run them. Counting primes below 2,000,000: 4.1 s on one worker, 2.6 s split in 2, 1.5 s in 4, 0.88 s in 8, 0.80 s in 16, on 8 logical processors, equal ranges being unequal work; a call on a pool's worker costing what it costs on the program's. A call's own cost about 1.3 ms, whatever it carries up to 10,000 values, a value about 0.12 µs there and back beyond. Not tried on Linux.
+
+## [DONE] M0.26: Parallel Work
+
+Workers with heaps of their own within one program, exchanging copied messages, so that a script uses more than one processor (section 3.8, "Concurrency"; open question 7; WL-P013's explicit transfer). Designed with you before it is built, in parts. Added by Claude, 2026-11-25, at the owner's answer, A1 of "The Next Milestone": (b), (d), (f), (a), (c), (e), in that order (the specification, section 9).
+
+Q1: How a script works in parallel: (a) `std:workers`, `new Worker("work.wlg")`, a module run on a worker of its own, `worker.post(message)` and `await worker.receive()`, as JavaScript's workers; (b) `Task.run(function)`, a function run on another worker, what it captures copied; or (c) another way, which you write?
+
+A1: (c): (a), `std:workers`, `new Worker("work.wlg")`, a module run on a worker of its own, `worker.post(message)` and `await worker.receive()`, as JavaScript's workers; and besides, built on it, `await workers.run("work.wlg", "name", [arguments])`, an exported function run on a worker of a pool, its arguments copied there and its result copied back, its exception the task's, no closure copied, so that nothing looks shared that is not; a parallel `map` later; under `wasp`, the workers a site may run limited by `wasp.config`, a request's ending with it. Not (b): a closure's captures, copied, would look shared and not be.
+
+Q2: What crosses between workers: (a) values copied, whole: `null`, Booleans, numbers, strings, bytes, dates, and arrays, maps and sets of them, anything else an error; or (b) the same, and bytes handed over without a copy, the sender's then empty?
+
+A2: (a), values copied, whole: `null`, Booleans, numbers, decimals, strings, bytes, dates, and arrays, maps and sets of them, their cycles and shared references kept as they are, anything else an error naming it; an error, of `Error`'s class or one extending it, crossing as an `Error`, its class's name, its message, its code and where it was thrown kept. Not (b): bytes are immutable, and one that emptied would no longer be; immutable values, strings, bytes and dates, shared between workers without a copy, later, as an optimization nothing can see, where a message's size is measured to matter.
+
+Q3: Where: (a) under `weblingo` and in a site's pages, a page's workers counted against its request's limits; or (b) under `weblingo` alone, for now?
+
+A3: (b), under `weblingo` alone, for now, its import under `wasp` WL2015, as `std:console`'s is; the number of workers a script may run, and each one's time and memory, limited by `weblingo.config`, so that a site's own limits can later be given the same way; a site's pages' workers a task of its own, later, its limits, their lifetimes, reloads and the debugger decided there.
+
+2026-11-26 (Claude): taken up: your answers recorded in the specification's register, "M0.26, parallel work", and its parts defined in its section 9, "M0.26 parts", each a task below, landed in that order. Waits for its parts, whose questions are theirs.
+
+2026-11-26 (Claude): done, its five parts landed, the version raised to 0.26.0 (`09715ce`), M0.26 whole before M0.22 to M0.25. What its parts guessed that you may want otherwise is asked in "M0.26: Where a Worker's Module Is Found, and an Error Nobody Received".
+
+## [DONE] WebLingo Forum: Sign-ins Counted by Address
+
+What "M0.23, Part 4: Behind a Proxy" made possible: the forum counts failed sign-ins for each account only, five in 15 minutes making the next wait, because WASP gave a page no client's address (`Documents/weblingo-forum.md`, section 3.4, "Signing in, and keeping members safe"); `request.clientAddress` gives it now, a trusted proxy's word behind one. Count them for each address too, so that one client trying many accounts waits as well. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): taken up, on the branch `claude/forum-address-failures`: a table of its own, `sign_in_address_failures`, the schema's version 8; my guesses, marked so in `Documents/weblingo-forum.md`, section 3.4: 20 in 15 minutes from one address, to any name, make that client's next sign-in wait, more than an account's five since many members may share an address; a sign-in that succeeds forgetting none. Its tests wait for the benchmark running now.
+
+2026-11-26 (Claude): done, landed in `main` (`6ad4d64`): failed sign-ins counted for each address too, `request.clientAddress`, a trusted proxy's word behind one, to any name, a member's or not, 20 in 15 minutes making that client's next sign-in wait, `signIn.tooManyHere`; a table of its own, `sign_in_address_failures`, the schema's version 8, upgraded from 7 by `setup.wlg` as any version is, its rows older than the window removed as a failure is written. My guesses, marked **Guess** in `Documents/weblingo-forum.md`, section 3.4: the count, 20, higher than an account's five, since many members may share an address; a sign-in that succeeds forgetting none. Checks: the Release build, no warnings; `ForumTests` on SQLite, SQL Server, MySQL and PostgreSQL, the forum's own tests among them, the members' flow now failing 20 sign-ins from another address behind the test's trusted proxy, the 21st told to wait. Not tried on Linux.
+
+## [DONE] The Standalone Server Misses a Client's Going Under Load
+
+Found by "M0.24, Part 2: The Quantum" and "M0.23, Part 5: Proved", 26 November 2026: `StandaloneHttpTests.AClientThatGoesEndsItsRequest` fails in about half the runs of the whole templates project, its client closing at once and its request, which waits a minute, still running 30 seconds later, while the test process's thread pool is idle, 14 threads, nothing pending; alone it passes every time. It fails on `e0d8718`, before the quantum, two runs of four, so that the quantum and the worker pool's set-aside change did not cause it, as I first read it: the question of "M0.24, Part 3: Measured", (c), says otherwise, written before this was found. My guess: the read that watches for the client's going (`Connection.Watch`) completes, and `gone.Cancel()` runs the request's handlers, the cancellation's, the wake's, its timer's and its drain's, one of which blocks under load, or the read never completes. To find and fix, then to measure the pool's set-aside form again. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): found and fixed, on `claude/standalone-gone`, landed as `c72775c`. The cause was not a handler that blocks. The request was woken before it was cancelled. The standalone host registered the cancellation on the client's token first and linked the request's wake to that token after it, and .NET's `CancellationTokenSource` runs its callbacks in the reverse order of their registration. So the wake ran first, and the request, seeing no cancellation, waited again for what its wait had left, a minute. The FastCGI host did the same, for an aborted request and for a closed connection. Both now cancel, then wake, in one callback, as ASP.NET Core's adapter already did (`WebLingoHttpServer`'s `Gone`, `WebLingoFastCgiServer.HandleAsync`). A second fault turned up in the same place: with two requests sent in one write, the read that watches for the client's going, begun for the first, told only the first, and the second waited its minute. The read now tells whichever request is running (`Connection.Watch`). Tests, each failing without its fix and passing three times with it:
+- `StandaloneHttpTests.AClientThatGoesWhileItsRequestBeginsEndsItEachTime`: 80 tries, the client going at once or after 1, 5 or 20 ms. Without the fix it failed at try 7.
+- `StandaloneHttpTests.AClientThatGoesEndsARequestSentBehindAnother`.
+- `FastCgiTests.ARequestTheWebServerGivesUpWhileItBeginsEndsEachTime`: 80 tries, alternating abort and close. Without the fix it failed at try 10 and at try 13.
+Their pages wait once, for a minute: a page that waits in short steps sees the cancellation at its next step and hides the fault. The lesson is in `Documents/implementation.md`, known traps, "A Token's Callbacks Run Last First". The specification's section 9 (M0.23's part 2, M0.24's part 2) and HANDOFF no longer call the cause unknown. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests` 373 of 373, after 372 of 372 before the pipelined test was added, and `WebLingo.Hosting.Tests` 260 of 260, both times. The pool's set-aside form, `671b1c6`, can now be measured again, as "M0.24, Part 3: Measured" asks. Linux not tried.
+
+## [DONE] M0.23, Part 5: Proved
+
+The specification's section 9, "M0.23 parts", part 5: the load and soak tests run on the standalone server beside ASP.NET Core's, `--host standalone` among the load benchmark's hosts, its numbers in the specification; what they find fixed. Added by Claude, 2026-11-26. Waits for parts 2 to 4.
+
+2026-11-26 (Claude): taken up, parts 2 to 4 landed: the load benchmark's `--host standalone` built on the branch `claude/load-standalone`, every page answered on it, tried briefly. Its measurement, the load site's pages on each server, and a soak, needs an idle machine: it waits for the soak of "M0.22, Part 3", running until about 16:05.
+
+2026-11-26 (Claude): taken up again, the machine idle: the branch on `main` now (`65999e0`); the load on both servers running, then a soak with reloads on the standalone one, as ASP.NET Core's had.
+
+2026-11-26 (Claude): done (`57840b6`, `8a9898a`, `1c4c28a`): part 5 passed. The load on both servers, from `65999e0`, is in the specification's section 9, "M0.23 parts", part 5. The standalone server serves as ASP.NET Core's does, within a few percent, except for the pages served fastest at 64 clients: `hello` serves 22 percent fewer requests a second and `session` 19 percent fewer, and `large` 10 to 16 percent fewer at 4 clients and more. Its working set starts at 52 MB, against 66 MB for ASP.NET Core's. The soak ran 3 hours on the standalone server, 8 clients, with a reload every 5 seconds: 23,724,286 requests, 0 errors, 2,156 reloads, nothing rising, private bytes +0.3 KB a reload, handles +0.051. What part 5 found, fixed by "The Standalone Server Misses a Client's Going Under Load" (`c72775c`): the request woken before it was cancelled, and a request sent behind another not told that its client had gone. `sqlserver` at 256 clients fails on both servers alike; it is not the standalone server's fault and is the task "SQL Server's Pages Deadlock at 256 Clients Since the Work Off the Workers Was Bounded". Checks: the Release build of the whole solution, no warnings; `LoadTests`, 14, passing on the landed tree. Run on Windows only, Linux not tried. Part 6, the default, follows.
+
+## [DONE] M0.23, Part 6: The Default
+
+The specification's section 9, "M0.23 parts", part 6 (A2 (c)): once part 5 has passed, the standalone server `wasp serve`'s own, `--host aspnetcore` choosing ASP.NET Core's, `--host standalone` kept, naming the default; IIS keeping ASP.NET Core's. Added by Claude, 2026-11-26. Waits for part 5.
+
+2026-11-26 (Claude): done (`a1c212e`). `wasp serve` without `--host` runs the standalone server, and `--host aspnetcore` runs ASP.NET Core's. Under IIS, `wasp serve` runs ASP.NET Core's server whatever is given, as before. The first line says which server runs: `WASP serving http://localhost:8080/ (Development); Ctrl+C stops it.` for the standalone one, and `…, on ASP.NET Core's server; …` for ASP.NET Core's. That wording is my guess; change it if you say so. The load benchmark gains `--host aspnetcore`, so that ASP.NET Core's server can still be measured by name; its `--host serve` measures `wasp serve` as it is, now the standalone server. Tested: `StandaloneHttpTests.WaspServeRunsWebLingosOwnServerUnlessAskedForAspNetCores` runs `wasp serve` as a process with no host, `standalone` and `aspnetcore`, telling the servers apart by Kestrel's `Server` header. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests` 376 and `LoadTests` 14, all passing. Run on Windows only, Linux not tried. The specification's section 9, "M0.23 parts", part 6, the WASP User Manual's section 16, the solution's README and HANDOFF say so.
+
+## [DONE] M0.23: A Standalone HTTP Host
+
+`WebLingo.Hosting.Standalone`: a site served without ASP.NET Core, HTTP/1.1 on .NET's sockets, written in WebLingo's own C#, as the FastCGI host is, which Native C# will need (sections 1, 6.1 and 6.13). Designed with you before it is built, in parts. Added by Claude, 2026-11-25, at the owner's answer, A1 of "The Next Milestone": (b), (d), (f), (a), (c), (e), in that order (the specification, section 9).
+
+Q1: What it speaks: (a) HTTP/1.1 alone, with keep-alive and chunked bodies, TLS and HTTP/2 left to a reverse proxy in front of it; (b) HTTP/1.1 and TLS, on .NET's `SslStream`, its certificate named by `wasp.config`; or (c) HTTP/1.1, TLS and HTTP/2?
+
+A1: (a), HTTP/1.1 alone, with keep-alive and chunked bodies, TLS and HTTP/2 left to a reverse proxy in front of it; hardened as a server facing clients is, a request with both `Content-Length` and `Transfer-Encoding`, or either malformed, refused, limits on a request's line, its headers, its body and the time it takes to arrive, each `wasp.config`'s; a proxy's `Forwarded`, or `X-Forwarded-For` and `X-Forwarded-Proto`, trusted only from the proxies `wasp.config` lists, so that a request's scheme and its client are known behind one; TLS, on `SslStream`, a task of its own, later, if asked for, with certificates renewed without a restart; and HTTP/2 not planned.
+
+Q2: How it is run: (a) `wasp serve --host standalone`, ASP.NET Core's staying `wasp serve`'s own until the standalone one has passed the load and soak tests; (b) a command of its own, `wasp http`; or (c) in place of ASP.NET Core's under `wasp serve` once it has passed them, IIS keeping ASP.NET Core's?
+
+A2: (a), then (c): `wasp serve --host standalone` while the standalone server is proved, ASP.NET Core's staying `wasp serve`'s own until the standalone one has passed the load and soak tests, both run by the same tests; then the standalone one `wasp serve`'s own, `--host aspnetcore` choosing ASP.NET Core's, and `--host standalone` kept, naming the default; IIS keeping ASP.NET Core's, IIS's running the standalone server out of process a question for later.
+
+2026-11-26 (Claude): taken up: your answers recorded in the specification's register, "M0.23, a standalone HTTP host", and its parts defined in its section 9, "M0.23 parts", each a task below, landed in that order. Found: what ASP.NET Core's adapter and FastCGI's share, the worker pool, the streaming response, files sent, the timers, the drain, the reloader and the sessions, is in `WebLingo.Hosting.AspNetCore`, which references ASP.NET Core's framework, FastCGI's host with it, though only three of its files use ASP.NET Core; and WLHI's request has no client's address, nor a script's. Waits for its parts, whose questions are theirs.
+
+2026-11-26 (Claude): done: its six parts landed, the last `a1c212e`. WebLingo's own HTTP server serves a site without ASP.NET Core, passed the load and soak tests beside ASP.NET Core's, and is `wasp serve`'s default; IIS keeps ASP.NET Core's. What A2 left for later, IIS's running the standalone server out of process, is the task "IIS Running WebLingo's Own Server", deferred.
+
+## [DONE] WebLingo's Setup Offers Visual Studio's Extension
+
+What "Visual Studio Debug Adapter" left: its guess that WebLingo's setup offers Visual Studio's extension, `Editors/VisualStudio`'s `WebLingo.VisualStudio.vsix`, as it offers VS Code's: `Installers/Windows/package.ps1` building it where Visual Studio 2022 or 2026 is installed, and `setup.wlg` installing it with `VSIXInstaller.exe /quiet` into each Visual Studio it finds, the uninstaller removing it, as it removes VS Code's. Added by Claude, 2026-11-25.
+
+2026-11-26 (Claude): built, on `claude/visual-studio-setup`, not landed. `package.ps1` builds the VSIX with `Editors/VisualStudio/build.ps1` where Visual Studio is installed. Setup finds each Visual Studio 2022 or 2026 with `vswhere`, offers the extension to those that lack it, and installs it with that installation's own `VSIXInstaller.exe /quiet /instanceIds:`. Before installing it asks you to close Visual Studio, since its installer cannot change extensions while Visual Studio runs. An installation that has the extension already, as yours does, is left alone rather than reinstalled: I do not know VSIXInstaller's exit code for "already installed" well enough to rely on it. `uninstall.ps1` records which installations setup added it to, and removes it from those alone. Tried: the uninstaller's tests, the new Visual Studio cases among them, all passing; `weblingo check` of every script in `Scripts`; `build.ps1`; and finding Visual Studio and its extension on this machine, read-only, by setup and by the uninstaller, both finding Visual Studio Community 2026 and the extension there. Not tried: installing or removing the extension for real, which would change your Visual Studio. Waits for the soak of "M0.23, Part 5: Proved" to end, about 21:30, so that a full `package.ps1` run, twelve publishes, does not disturb its numbers.
+
+2026-11-26 (Claude): done (`dea1ee8`). `package.ps1` now builds `Editors/VisualStudio`'s VSIX with its `build.ps1` where Visual Studio 2022 or 2026 is installed. It puts the VSIX in each WebLingo zip as `VisualStudio/WebLingo.VisualStudio.vsix`; elsewhere the zips leave it out. Setup finds each Visual Studio with `vswhere`. It offers the extension where it finds none of WebLingo's in that installation's own extensions for this account. It asks you to close Visual Studio first, then installs the extension with that installation's own `VSIXInstaller.exe /quiet /instanceIds:`, as your extension, without elevation. `uninstall.ps1` records which installations setup added it to and removes it from those alone, once Visual Studio is closed. My guess, which you can change: an installation that has the extension already, as yours does, is left alone rather than updated, since I do not know VSIXInstaller's exit code for "already installed" well enough to rely on it. Checks:
+- `package.ps1` ran whole, its 12 zips made, each WebLingo zip carrying the VSIX and listing it in its inventory, `uninstall-files.json`.
+- The packaged `setup.wlg` compiles with the packaged runtime, and every script in `Scripts` compiles with `weblingo check`.
+- The uninstaller's tests pass, the new Visual Studio cases among them; they replace the finder and the installer, so that no test reaches your Visual Studio.
+- Setup and the uninstaller each found Visual Studio Community 2026 and its extension on this machine, read only.
+Not tried: installing or removing the extension for real, which would change your Visual Studio; on Windows only.
+
+## [DONE] M0.25: `weblingo` and `wasp` Published AOT-Compiled
+
+the specification, section 5.6, "Where the time goes", cause 7: start-up, 136 to 172 ms, is .NET's JIT compiling the compiler and the VMs on every run. Their publish (`WebLingo/Runtime.pubxml`, `publish.ps1`, `Installers/Windows/package.ps1`) compiled ahead of time, the start-up and the programs' times measured with it and without it, and the installers' sizes. Added by Claude, 2026-11-23, at the owner's request ("Add the tasks"), after "WebLingo is the worst in practically every category. Investigate why and suggest remediation".
+
+2026-11-25 (Claude): taken out of [DEFER] into the order you gave the next milestones, A1 of "The Next Milestone", fifth, as M0.25 (the specification, section 9). To ask when it is taken up: .NET's Native AOT loads no assembly while a program runs, so that the native modules, `std/*.dll` and `windows/com.dll`, loaded now by reflection, would need another way in, or ReadyToRun instead, which keeps them.
+
+Q1: How `weblingo` and `wasp` start faster: (a) ReadyToRun, the JIT's work done when they are published, the native modules loaded as now; (b) Native AOT, no JIT at all, the native modules then built into the programs, since Native AOT loads no assembly while a program runs; or (c) ReadyToRun now, and Native AOT with Native C#?
+
+A1: (c), ReadyToRun now, `weblingo`, `weblingow`, `wasp` and the standard modules published so, the native modules loaded as now, its start-up and its steady speed each measured against the publish without it, on the comparison and the benchmark; Native AOT not now, since it loads no assembly while a program runs, and native modules are; the question of programs without a JIT left to Native C#, with how it loads native modules.
+
+2026-11-26 (Claude): taken up, and found: publishing ReadyToRun needs .NET's ReadyToRun compiler, crossgen2, a package of Microsoft's that the build restores from nuget.org, and this machine's NuGet cache does not have it; one package serves every target, x64, x86 and arm64, crossgen2 running on this machine and compiling for each, and CI restores its own for Linux. Its measurement, start-up and steady speed with ReadyToRun and without it, on the comparison and the benchmark, needs an idle machine, which the soak of "M0.22, Part 3" holds until about 16:05.
+
+Q2: May I download it: (a) yes, `microsoft.netcore.app.crossgen2.win-x64` 10.0.15, the runtime's version here, 11,888,909 bytes, from `https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.crossgen2.win-x64/10.0.15/microsoft.netcore.app.crossgen2.win-x64.10.0.15.nupkg`, restored into the NuGet cache by `dotnet publish` itself, as it restores the runtime packs; or (b) no, M0.25 left until you install it? I recommend (a): it is Microsoft's own package of the SDK's, restored as the runtime packs the installers use already were, and nothing else gives ReadyToRun.
+
+A2: (a)
+
+2026-11-26 (Claude): taken up again at your answer, on `claude/readytorun`: crossgen2 restored by `dotnet publish`, the publish made ReadyToRun; its measurement waits for the soak of "M0.23, Part 5: Proved", which holds the machine until about 21:30.
+
+2026-11-26 (Claude): built, on `claude/readytorun`, not landed: `Runtime.pubxml` compiles a publish ReadyToRun wherever it names a runtime, as the installers' and now `publish.ps1`'s do, the native modules in `std/` and `windows/` included; crossgen2 10.0.15 restored, nothing else downloaded. Found, roughly, under the soak's load: start-up halves, `empty` 432-447 ms to 217-248; but `loops` takes twice as long, 838-907 ms to 1681-1862, the VM's dispatch method staying in its precompiled code, which inlines nothing from another assembly and which the JIT does not compile again for a method that loops. So the VM is left to the JIT, `PublishReadyToRunExclude`, which gives `loops` back, 865-903 ms, and keeps the start-up, 235-248 ms (Proposed). Waits for the idle machine to measure it properly, the comparison and the benchmark, and the installers' sizes.
+
+2026-11-26 (Claude): done (`8f8f0f0`, `bc72961`), A1 (c): ReadyToRun now, Native AOT with Native C#. `WebLingo/Runtime.pubxml` compiles a publish ReadyToRun wherever it names a runtime, as `publish.ps1` (now `--use-current-runtime`) and both installers' scripts do. That covers every assembly, `weblingo`, `weblingow`, `wasp` and the native modules in `std/` and `windows/` among them, but the VM's, which it leaves to the JIT. Measured on the idle machine, both ways alternately: start-up from source 144 ms to 92, compiled 120 to 86, and every program 9 to 43 percent faster. The VM precompiled too made `loops` take 2.5 times as long, since its dispatch method, called once, stays in precompiled code that .NET never optimizes again. The runtime left to the JIT as well made every program 2 to 56 percent slower. In one process, with .NET's tiers on, seven workloads are faster and four the same, but `bytes` takes 1.54 times as long, a task of its own, "ReadyToRun's `bytes` Slower in a Long-Running Process". The zips grow: WebLingo's framework-dependent 4.6 MB to 9.7 for x64, self-contained 40.3 to 45.4; WASP's framework-dependent 0.3 to 0.6. Only `microsoft.netcore.app.crossgen2.win-x64` 10.0.15 was downloaded, as allowed (A2 (a)). Numbers in the specification's section 5.6, cause 7, and the trap in `Documents/implementation.md`, "ReadyToRun Leaves the VM to the JIT". Checks: the Release build of the whole solution, no warnings; `publish.ps1` run; `package.ps1` run whole, its x86 self-contained package run here, `--version`, a program and `setup.wlg` checked. Not tried: Linux, whose packages CI makes, with ReadyToRun once pushed; arm64, compiled but not run.
+
+## [DONE] The Server Collector for `wasp`
+
+What "WebLingo Forum: Pages Under Load" found (`Documents/weblingo-forum.md`, section 6, part 10, "Under load, found"): `wasp` runs with .NET's workstation collector, a console program's own, and its requests, each making and dropping a module's worth of objects, share it, `wasp` using about 2.3 of 8 processors at 16 clients; with the server collector, `DOTNET_gcServer=1`, the same forum's front page took 385 requests a second at 4 clients in place of 183, and a board 410 at 16 in place of 135. The server collector keeps a heap for each processor, and so more memory for each process, which a server of many sites, a `wasp` each, would feel; .NET 10's server collector adapts its heaps to an application's size (DATAS), which takes much of that back, to be measured. Added by Claude, 2026-11-25.
+
+Q1: Which collector `wasp` runs with: (a) the server collector, by default, measured under load and in memory on the load site and the forum, a site's `web.config` or environment able to choose the workstation one; (b) the workstation one, as now, the WASP User Manual saying how a busy site chooses the server one, `DOTNET_gcServer=1` in its `web.config`'s environment; or (c) a setting of `wasp.config`'s?
+
+A1: (c)
+
+2026-11-26 (Claude): taken up, and found: .NET chooses a process's collector when it starts, from its `runtimeconfig.json` or `DOTNET_gcServer`, before `wasp` reads `wasp.config`, and cannot change it after; the installation's `wasp.runtimeconfig.json` is every site's, since WebLingo is installed once per server.
+
+Q2: How `wasp.config`'s setting chooses the collector: (a) `wasp`, finding that its `wasp.config` asks for the collector it was not started with, starts itself again as a process of its own with that one, the first waiting for it, passing on its signals and ending with its exit code, under IIS, nginx and `wasp serve` alike; (b) the scripts that add a site to IIS (`Scripts/`) read it and write `DOTNET_gcServer` into the site's `web.config`'s environment, `wasp serve` and `wasp fastcgi` started again by (a)'s means; or (c) (a), and the setting's default the server collector, measured first?
+
+A2: none of them; the collector chosen where the process starts, as .NET chooses it: `wasp`'s default fixed in its own `wasp.runtimeconfig.json`, the server collector or the workstation one as the load and soak tests measure them, with .NET's DATAS on, under IIS, nginx and `wasp serve`, and `weblingo`'s the workstation one; another chosen by the process's environment, `DOTNET_gcServer`, which the WASP User Manual says how to set under each host, `web.config`'s `<environmentVariables>` for an application pool's, a service's `Environment=`, and a terminal's; `wasp.config`'s setting dropped, or kept only for `wasp` to warn, when it starts, that it asks for a collector the process does not run, naming the variable; no second process.
+
+2026-11-26 (Claude): taken up. My choice, which your answer leaves me: `wasp.config`'s setting dropped, there being none built, rather than kept to warn. The default is chosen by the load and soak tests, the load site's pages under `wasp serve` and `wasp fastcgi` with each collector, alternately, and their memory beside them, which needs an idle machine: it waits for the soak of "M0.22, Part 3", running since 13:05 for 3 hours, to end.
+
+2026-11-26 (Claude): the load measured, from `a1c212e`, on the idle machine, 21:33 to 22:02: `wasp serve`, WebLingo's own server, with each collector, two runs of each, alternately (workstation, server, server, workstation), at 4, 16 and 64 clients. The server collector, with .NET 10's DATAS, served more requests a second on every page but one, 1.04 to 2.14 times as many: `hello` 1.12 to 1.27 times, `sqlite` up to 1.35, `large` 1.25 to 1.52, `upload` up to 1.40, and `sqlserver` at 64 clients 5,472 against 2,556. The exception was `compute` at 4 clients, 0.98. Its 99th percentile was lower or the same everywhere, `large` at 4 clients 7.6 ms against 22.1. The cost is memory: its working set was 59 to 355 MB, against 52 to 172 MB for the workstation collector; `session` at 64 clients took 355 MB against 148, and `large` 202 against 130. At start, idle, the two are 36 and 35 MB, the server collector with 8 threads more, one for each processor. FastCGI was not measured: behind nginx it answered 502s with either collector, which is the task "FastCGI Behind nginx Answers 502 at 64 Clients". What is left, as your A2 asks: a soak with the server collector, 3 hours, to see its memory over time under DATAS, after M0.25's measurement; then the default fixed in `wasp`'s `wasp.runtimeconfig.json`, and the WASP User Manual's steps for choosing the other one under each host.
+
+2026-11-27 (Claude): done (`5125123`): `wasp` runs .NET's server collector with DATAS, set in its project (`ServerGarbageCollection`, `GarbageCollectionAdaptationMode`) and so in its `wasp.runtimeconfig.json`, as your A2 asks, the load and soak tests choosing it. Under load it served 1.04 to 2.14 times as many requests a second. The 3-hour soak, the same build as the standalone server's with only the collector changed, gave 33,184,400 requests against 23,724,286, none failing and nothing rising. The cost is memory: a working set of 120 to 161 MB against 97 to 105 over the soak, up to 355 against 148 under 64 clients, and idle the same, 36 against 35. `weblingo` keeps the workstation collector. `DOTNET_gcServer=0` in a site's process's environment chooses the workstation one; tried here, it overrides the runtimeconfig. The WASP User Manual's section 19, "Memory", says how to set it under IIS, systemd, `mod_fcgid` and a terminal. Not built, as my earlier note said: a `wasp.config` setting, kept to warn. The register gains the row "`wasp`'s collector", the specification's section 5.6 "The collector". Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests` 377, a test that both programs' `runtimeconfig.json` say so among them. Not compared: FastCGI behind nginx, the task "FastCGI Behind nginx Answers 502 at 64 Clients"; Linux not tried.
+
+## [DONE] A Cancelled Request's Cleanup, Part 1: Handlers That Say What They Are
+
+The specification's section 9, "A cancelled request's cleanup, parts", part 1: WLBC 0.3, each handler saying whether it is a `catch`'s or a cleanup's, and where a cleanup's code ends; the code generator, the writer, the reader, the verifier and `disasm`; nothing else changing. Added by Claude, 2026-11-27.
+
+2026-11-27 (Claude): done (`5df1882`). WLBC 0.3: each handler says whether it is a `catch`'s, a `finally`'s or a `using`'s (`WebLingoHandlerKind`), and a cleanup where its code ends, the instruction after its `Rethrow` (`CleanupEnd`). The code generator gives them, telling only a cleanup's own handlers its end once its `Rethrow` is emitted. Found: a `finally`'s body is emitted twice, on the way out and in its handler, so a `catch` inside it has two handlers, the second within the cleanup, which is the one a cancellation will let catch. The writer and the reader keep the two fields. The verifier refuses a kind it does not know, a `catch`'s handler with an end, and a cleanup that does not end with a `Rethrow` of its exception and its origin. `disasm` writes `, catch`, `, finally to 84` or `, using to 91` after each handler, my guess at its text. A file of WLBC 0.2 is refused, WL4001. Nothing runs differently yet. Checks: the Release build of the whole solution, no warnings; `WebLingo.Bytecode.Tests` 74, `WebLingo.Compiler.Tests` 61, `WebLingo.Conformance.Tests` 2,354 (every conformance program written, read back and run), `WebLingo.VM.Tests` 281, `WebLingo.Runtime.Tests` 97, `WebLingo.Templates.Tests` 377 and `WebLingo.Hosting.Tests` 260, all passing; `weblingo compile`, `run` and `disasm` of a script with a `catch`, a `finally` and a `using`. On Windows only, Linux not tried.
+
+## [DONE] A Cancelled Request's Cleanup, Part 2: The Running Frames' Cleanup
+
+The specification's section 9, "A cancelled request's cleanup, parts", part 2: a cancellation unwinding the running frames through their cleanups alone, an exception a cleanup throws caught within it or dropped and logged at `warn`, within the grace of 5 seconds and 10,000,000 instructions; the hosts waiting for it. Measured against `main` on the benchmark. Added by Claude, 2026-11-27. Waits for part 1.
+
+2026-11-27 (Claude): done (`4a431ce`). A cancellation the VM's loop sees, every 1,024 instructions, now runs the cleanups around where the request was, each `finally` and each disposal, innermost first, frame by frame, no `catch` entered. The grace is 10,000,000 instructions and 5 seconds (`WebLingoExecutionContext.CleanupInstructions` and `CleanupMilliseconds`), past which the request is stopped at once, its message saying so. A cleanup already running finishes first, a disposal chain's remaining methods included. Within the cleanup that runs, and in what it calls, handlers work as ever; an exception escaping it is dropped and the request's log says so at `warn`, the cleanup going on (your A1 (a)). Found while testing under a host: a request that computes yields its worker every 100,000 instructions, and a yield's resumption ended a cancelled request at once, so its cleanup never ran; a yield now goes on, its frames being the running ones. My guesses, which you can change: the cancellation thrown as `null`, which no program sees; a quantum's yields off while the cleanup runs; the stop's message. Not covered: a request cancelled while it waits, which part 3 does; and a `finally` on its normal way out, which has no handler to mark it, the task "A Cancellation in a Cleanup on Its Normal Way Out". Checks: the Release build of the whole solution, no warnings; `CleanupTests`, 9, and `RequestLimitTests.ARequestItsTimeLimitStopsRunsItsCleanups`, a page under ASP.NET Core's host; `WebLingo.VM.Tests` 290, `WebLingo.Conformance.Tests` 2,354, `WebLingo.Runtime.Tests` 97, `WebLingo.Hosting.Tests` 261 and `WebLingo.Templates.Tests` 377, all passing. The benchmark against `main`, twelve rounds alternately: no workload slower beyond the machine's noise. On Windows only, Linux not tried.
+
+## [DONE] A Cancelled Request's Cleanup, Part 3: The Waiting Tasks' Cleanup
+
+The specification's section 9, "A cancelled request's cleanup, parts", part 3: the cancellation thrown into each task of the request that waits, each unwound as part 2 unwinds, within the same grace. Added by Claude, 2026-11-27. Waits for part 2.
+
+2026-11-27 (Claude): done (`983e05c`). A request cancelled while it waits, for a timer, a database or another task, now runs its cleanups too. Once the running frames' cleanups are done, or when the cancellation finds the request waiting, each task that waited when the cleanup began is taken out of what it awaited, its ready resumption dropped, and resumed with the cancellation thrown at its `await`, in the order the heap holds them (my guess, which no program sees). A cleanup may itself `await`, an async function it calls included. To allow that, part 2's cleanup state moved from the VM's stack depths onto the frames: a cleanup that waits comes back marked at whatever depth it resumes at. The request's wait is kept within the grace, and it ends, WL3004, once nothing is left to clean and no cleanup waits, or at the grace's end. Its other waits, timers and work off its worker, are not waited for. Checks: the Release build of the whole solution, no warnings; `CleanupTests` 14, 5 of them new, and `RequestLimitTests`' `ARequestItsTimeLimitStopsWhileItWaitsRunsItsCleanups` and `ACleanupThatWaitsIsStoppedAtItsGracesEnd`, under ASP.NET Core's host; `WebLingo.VM.Tests` 295, `WebLingo.Conformance.Tests` 2,354, `WebLingo.Runtime.Tests` 97, `WebLingo.Hosting.Tests` 263, `WebLingo.Templates.Tests` 377 and `WebLingo.Architecture.Tests` 93, all passing. The benchmark against `main`, twelve rounds alternately: no workload slower beyond the machine's noise. On Windows only, Linux not tried.
+
+## [DONE] A Cancelled Request's Cleanup
+
+What "M0.22, Part 1: The Drain" left, its A3 (a): a request that is cancelled, by its time limit, its client's going or a reload's drain, unwinds as an exception nothing catches would, no `catch` seeing it, each `finally` block and each disposal, `using`'s and a class's chain, run, innermost first, in its running frames and then in each of its tasks that waits; the cleanup's own work bounded by a grace of its own, 5 seconds and 10,000,000 instructions, past which it is stopped at once, the rest not run; for every cancellation alike. A change to the VM, measured on the benchmark, and to WLBC, whose handlers do not say today whether they are a `catch`'s or a `finally`'s. Added by Claude, 2026-11-26; the specification's register, "M0.22, old generations drained", and section 6.12, "Reloading".
+
+2026-11-26 (Claude): taken up, designed, and set aside until you answer Q1, the other tasks going on meanwhile. How: a `finally`'s and a `using`'s handler marked in WLBC, 0.3, with where its cleanup ends; a cancellation thrown from where the request is, and, where it waits, into each of its tasks that waits, each taken out of what it waited for, no `catch` entered for it; each cleanup's `Rethrow` going on with the cancellation; the grace kept by the VM, its instructions by its budget and its time by the execution's clock, the request's wait ending at the grace's end, then stopped at once. My guess, to change if you say so: the waiting tasks cleaned up in the order the heap holds them, which no program sees.
+
+Q1: What an exception does that a cleanup throws while its request is being cancelled:
+
+- (a) caught as any exception is, by the `catch`es of the cleanup's own code, those inside the `finally` block that runs and in the functions it calls; and, where none of them catches it, dropped there, the cancellation going on to the next `finally` out, the request's log saying, at `warn`, which exception a cleanup dropped;
+- (b) as (a), but the first exception that escapes a cleanup ending the whole cleanup at once, the `finally` blocks further out not run;
+- (c) as (a), without the log's line.
+
+I recommend (a): a cleanup that fails in one place still lets the ones further out release what they hold, and the log tells you which failed; a `catch` of code the request ran before it was cancelled never sees the cancellation, nor what a cleanup threw.
+
+A1: (a)
+
+2026-11-27 (Claude): taken up at your answer, recorded in the specification's section 9, "A cancelled request's cleanup, parts", which defines its three parts, each a task below, landed in that order. Waits for its parts.
+
+2026-11-27 (Claude): done: its three parts landed (`5df1882`, `4a431ce`, `983e05c`). A request cancelled by its time limit, its client's going or a reload's drain now runs its cleanups, each `finally` and each disposal, innermost first, in its running frames and in each of its tasks that waits, no `catch` entered. An exception a cleanup throws that nothing within it catches is dropped and logged at `warn`, the cleanups further out going on (A1 (a)). All of it runs within a grace of 5 seconds and 10,000,000 instructions. What it left is a task of its own: "A Cancellation in a Cleanup on Its Normal Way Out", a `finally` running with no exception, which no handler marks.
+
+## [DONE] A Cancellation in a Cleanup on Its Normal Way Out
+
+What "A Cancelled Request's Cleanup, Part 2" found: a `finally` left with no exception, and a `using`'s disposal there, run as code the code generator writes inline after the `try`'s body, and again before each `break`, `continue` and `return` out of it, with no handler to mark it, unlike the code that runs it on the way out of an exception. So a cancellation that lands while such a cleanup runs takes it for ordinary code and leaves what is left of it. The window is narrow, the VM looking at its cancellation every 1,024 instructions, but a long `finally` widens it. Two ways to close it: mark each inline copy in the handler table, as WLBC 0.3 marks a handler's cleanup, with the VM watching for the copy's end while it runs; or have the code generator run every cleanup through its handler, the way out with no exception included. Measured against `main` either way, since the second changes the code every `try` and `using` gives. Added by Claude, 2026-11-27.
+
+2026-11-27 (Claude): done (`b792b39`), the first of the two ways: each inline copy marked, here in a list of its own beside the handlers, WLBC 0.4 (`WebLingoFunction.WaysOut`). A cancellation that lands in one waits until the frame has left it, the VM's next look at the cancellation throwing it, as if it had been seen that much later, the grace counting from the first sighting; the code the generator writes is unchanged. A task waiting in one when the cleanup begins finishes it, then is taken out of its next wait as the others are. Found and fixed with it: while the cleanup ran, the scheduler could end a program whose top level is not async as a success; a frame a cleanup calls could catch the cancellation, now thrown as an error of its own, by its identity, which no `catch` catches; and a cleanup the cancellation reaches is left without a drop logged. Checks: the Release build of the whole solution, no warnings; `WebLingo.Bytecode.Tests` 75, `WebLingo.Compiler.Tests` 62, `WebLingo.VM.Tests` 297, `WebLingo.Conformance.Tests` 2,354, `WebLingo.Runtime.Tests` 97, `WebLingo.Hosting.Tests` 263, `WebLingo.Templates.Tests` 377, `WebLingo.Architecture.Tests` 93 and `WebLingo.Language.Tests` 272, all passing; `weblingo compile`, `run` and `disasm` of a script with a `finally` and a `using`. The benchmark against `main`, twelve rounds alternately: no workload slower. On Windows only, Linux not tried.
+
+## [DONE] M0.26: Where a Worker's Module Is Found, and an Error Nobody Received
+
+What "M0.26, Part 2: A Worker" built on guesses, which users will rely on (the specification's section 9, "M0.26 parts", part 2, Proposed). Added by Claude, 2026-11-26.
+
+Q1: Where `new Worker("work.wlg")` finds its module, which a native class's constructor is not told the file of the code that makes it:
+
+- (a) from the program's own folder, that of the file `weblingo` was given, wherever the `new Worker` stands, as a browser finds a worker's script from its page's, not its script's;
+- (b) from the folder the process was started in, as Node.js finds it;
+- (c) from the folder of the file the `new Worker` stands in, as an import's path is, the compiler giving the constructor that file where `new` names the class itself, a native constructor declaring it wants it; a `Worker` made through a variable holding the class, `var W = Worker; new W("x")`, then found from the program's folder.
+
+I recommend (a), as built: the same answer wherever the `new Worker` stands and wherever the script is started from; (c) is what an import does, but differs between two ways of writing the same `new`, and needs a contract of its own; (b) changes with the folder a user starts the script from.
+
+A1: (a)
+
+Q2: An exception a worker ended with that its parent never received, by `receive()`:
+
+- (a) reported where its parent's execution ends, as a task's exception nothing awaited is (section 3.8, "Exceptions nothing awaits"): the program's run failing with it, exit code 3, its report naming the worker's file and where it was thrown, a worker's own run failing with it in turn; not where the parent disposed of the worker;
+- (b) not reported, as a value a worker posted that nobody received is not, as built.
+
+I recommend (a): section 3.8 rules out an exception nobody notices for a task, and a worker is work run elsewhere; a parent that does not care disposes of its worker.
+
+A2: (a)
+
+2026-11-27 (Claude): done (`eb5a7c8`). A1 (a): a worker's module found from the program's own folder, as built, now recorded as approved in the specification's section 9, "M0.26 parts", part 2. A2 (a): an exception a worker ended with that its parent never received is reported where its parent's execution ends. The program's run fails with it, exit code 3, reported at the file and line the worker threw it at, `fails.wlg(1,1): ERROR WL3008 (Error): unseen, a worker's exception, which its program never received`. A worker's own run fails so in turn, its parent receiving the error. My reading of your recommendation's "a parent that does not care disposes of its worker", which you can change: a worker its parent disposed of gives its error up, as a pool's worker does, whose errors are its calls'. `WebLingoMessage.ErrorReport` reads a copied error's parts for the report. Checks: the Release build of the whole solution, no warnings; `WorkersTests` 29, three of them new, each through `weblingo run`; `WebLingo.Conformance.Tests` 2,357 and `WebLingo.Runtime.Tests` 97, all passing. On Windows only, Linux not tried.
+
+## [DONE] FastCGI Behind nginx Answers 502 at 64 Clients
+
+Found by "The Server Collector for `wasp`", 26 November 2026: under `WebLingo.Benchmarks --load --host fastcgi`, `wasp fastcgi` behind nginx 1.30.6 for Windows answered thousands of 502s at 64 clients, with either collector. Two runs of four did so at 16 clients too: `compute` gave 6,560 of them at 64 clients, and `sqlite` 6,021 at 16 and 6,801 at 64. Some clients could not connect to nginx at all, and the runs after them failed with "Only one usage of each socket address", Windows' ephemeral ports used up. The commit before today's FastCGI change (`6ad4d64`) does the same, `sqlite` 6,712 502s at 64 clients, so that change did not cause it. My guess: the benchmark's nginx keeps 16 idle connections to `wasp` (`keepalive 16`), so at 64 clients it opens and closes connections for each request beyond them, each closed one waiting in TIME_WAIT for two minutes, until no port is left and nginx's connect to `wasp` fails. To find, then fix in the benchmark's configuration and the WASP User Manual's section 18 if the guess holds, measured again on an idle machine. Added by Claude, 2026-11-26.
+
+2026-11-27 (Claude): done (`6e9346c`). The guess held. After a run at 16 and 64 clients on `main`, 16,081 connections were in TIME_WAIT, all of them from nginx to `wasp fastcgi`'s port. Windows has 16,384 ephemeral ports. nginx kept 16 idle connections (`keepalive 16`) and closed the rest after each request, some 540 a second at 64 clients, so the ports ran out in about half a minute and nginx answered 502: `sqlite` 635 of them at 64 clients. The benchmark's nginx now keeps 256, run alternately with 16 on an idle machine. With 256 there were no 502s: at 64 clients `compute` 10,195 requests a second where it served 5,470, and `sqlite` 10,720 where it served 4,561 (5,114 in the rerun with 16); at 256 clients `hello` 11,393 and `sqlite` 8,238. The WASP User Manual's section 18 nginx keeps 256 too, and says why: at least as many as the requests nginx passes `wasp` at once. The numbers are in the specification's section 5.6, "Under load". My guess, which you can change: the tests' nginx (`WebServerTests`, `Installers/Linux/tests/serve.sh`) keeps 16 still, since it asks for a page or two at once and its `worker_connections` is 64. Checks: the Release build of the whole solution, no warnings; `LoadTests` 20, all passing. Windows only; Linux not tried, its nginx not changed.
+
+## [DONE] SQL Server's Pages Deadlock at 256 Clients Since the Work Off the Workers Was Bounded
+
+Found by "M0.23, Part 5: Proved", 26 November 2026: under 256 clients, the load site's `sqlserver.wasp` answers nothing, every request a 500 after about 45 seconds, under `wasp serve` and its standalone server alike; on the commit before "M0.24, Part 1" bounded the work off the workers (`f8d4697`), the same page answers 2,733 requests a second, 99 percent under 148 ms, none failing. The cause, as the numbers have it: a page opens a connection, one piece of blocking work, then queries on it, another, holding the connection between them. Under 256 requests, SqlClient's pool's 100 connections are held by requests whose queries wait in the bounded pool's queue, while all of its 32 threads, four for each of 8 processors, wait to open a connection that no request will give back until its query runs; SqlClient's wait for a connection ends after 15 seconds, the request failing, and again for the next. Before, the pool's 256 threads outnumbered the 100 connections, so that some query always ran. MySQL's and PostgreSQL's providers pool 100 connections too. Added by Claude, 2026-11-26.
+
+Q1: How the work off the workers stays bounded without a request that holds a connection waiting behind requests that wait for one:
+
+- (a) work that waits for a pooled connection, a database's open, never takes all of the bounded threads, at most three of every four, the rest kept for work that holds one, a query, a transaction's end, a close, so that a request holding a connection always finishes and gives it back; the default bound kept; the platform's contract telling the pool which work opens a connection (`IWebLingoSchedulerHost.RunBlocking` given whether it does), `std:db` saying so;
+- (b) the bound raised to at least the providers' pools, `4 × processors` or 128 where that is more; simple, the contract unchanged, but a site whose connection string raises `Max Pool Size` above it deadlocks again;
+- (c) a database's work kept off the bounded pool, on threads of its own as before, at most 256, the bound kept for files, mail and processes.
+
+I recommend (a): it keeps the bound you approved and cannot deadlock however a site sizes its pools, a request finishing before another begins; (b) moves the deadlock to sites that change a setting; (c) leaves a site's databases free to take the machine, which the bound was for.
+
+A1: (a)
+
+2026-11-27 (Claude): done (`c95f44d`). A1 (a), recorded as approved in the specification's section 6.10, the register's "M0.24, fair workers" and section 9, "M0.24 parts", part 1. Work that waits for a pooled connection now runs on at most three of every four of the blocking pool's threads at once, 24 of 32 here (`DotNetBlockingPool.MaxOpening`). The pool keeps two queues, each piece numbered as it came, and a free thread takes the first piece it may begin. The host is told which work opens one: `IWebLingoSchedulerHost.RunBlocking` takes `opensConnection`, the runtime's `TryRunOffWorker` has an overload that passes it, and `std:db`'s `open` and a site's sessions kept in its database give it. Measured on an idle machine against SQL Server 2025 at 256 clients, where every request had been a 500 after about 45 s: none failing, 546 requests a second, 99% under 522 ms, under the standalone server and under ASP.NET Core's alike; at 64 clients 4,817 a second. That is a fifth of the 2,713 the commit before the bound (`23b9947`) served the same day at 256 clients. The 8 threads left for queries are the limit: kept 16, 1,070 a second; with no open waiting (`Max Pool Size=400` in the connection string), 1,823. A new task asks what to do about it: "SQL Server's Page at 256 Clients a Fifth as Fast as Before the Bound". Checks: the Release build of the whole solution, no warnings; the whole test suite, 3,902 tests, all passing. `BlockingPoolTests` has three new tests, one of them the deadlock's shape: 96 requests sharing 16 "connections" on 32 threads. With the cap taken out for a trial, 64 of its 96 requests timed out. Windows only; Linux not tried.
+
+## [DONE] M0.24, Part 3: Measured
+
+The specification's section 9, "M0.24 parts", part 3: the load test, a page that computes for long beside pages that do not, their latencies with each quantum and without one, the quantum's default chosen from them, its numbers in the specification's section 5.6. Added by Claude, 2026-11-26. Waits for part 2, and for an idle machine.
+
+2026-11-26 (Claude): taken up: the load benchmark's `--fair none,1000000,100000,10000` built on the branch `claude/fair-measured` (`44274a9`), on part 2's: under each quantum, a client for each of the server's workers asking for `slow.wasp`, a second or so of computing, while others ask for `hello`, `hello`'s latencies and both pages' throughput. Waits for an idle machine, after the soak, and for part 2 to land.
+
+2026-11-26 (Claude): run on an idle machine and landed (`ce90390`), its numbers in the specification's section 5.6, "Fair workers": `--fair` now serves the site anew under each quantum, since a server reads its `"limits"` as it starts, and asks for `slow.wasp` with two clients for each worker. Without a quantum `hello` waits 376 ms at its median beside slow pages; with one it is answered between their quanta, and a slow page gives up some of its throughput, mostly to its yields' own cost, about 70 µs each, a yield's wake a timer's hop to the thread pool and back (a pool that requeued it at once broke a test under load, part 2's note). Waits for your answer to Q1, then sets the default.
+
+Q1: The quantum's default, from the measured numbers, a slow page computing on every worker while short ones are asked for:
+
+- (a) 100,000, as approved: a short page answered in 3 to 4 ms at its median and 13 to 15 ms at its 99th percentile, a long page giving up about a fifth of its throughput, 19 percent, while others wait for a worker;
+- (b) 1,000,000: a short page in 10 to 12 ms at its median and 33 to 36 ms at its 99th percentile, a long page giving up 4 percent;
+- (c) 100,000, and a yield made cheaper first, a task of its own: its worker requeuing it at once rather than through a timer's hop, once what made a client's going take more than 30 seconds to reach its request under that design is found, then measured again.
+
+I recommend (b): a short page then waits a thirtieth of what it waits without a quantum, for a twentieth of what (a) costs a long one; (c) may give (a)'s latency at (b)'s cost, but waits for a fault not yet understood, and can follow (b) as a task of its own.
+
+A1: (a)
+
+2026-11-27 (Claude): done (`8336339`). A1 (a): the quantum's default, 100,000, kept as approved. Recorded in the specification's register, "M0.24, fair workers", in section 9's M0.24 row and its "M0.24 parts", part 3, and in section 5.6, "Fair workers". Nothing in the code changed: 100,000 was already the default. Checks: none run, since only the specification changed and no build or test result could.
+
+## [DONE] M0.24: Fair Workers
+
+A request that computes for long made to yield its worker to the other requests on it, at safe points, after a quantum of instructions, so that one slow page does not hold up the others; and the blocking work off the workers bounded (open question 14; section 6.10). Designed with you before it is built, in parts, measured under load (`WebLingo.Benchmarks --load`). Added by Claude, 2026-11-25, at the owner's answer, A1 of "The Next Milestone": (b), (d), (f), (a), (c), (e), in that order (the specification, section 9).
+
+Q1: When a long request lets the others on its worker run: (a) after a quantum of instructions, 100,000 by default, at a call or a jump back, its worker running the other requests' ready work before it goes on; (b) after a slice of time, a few milliseconds by the host's clock; or (c) only at `await`, as now, the WASP User Manual telling a long computation to `await delay(0)`?
+
+A1: (a), after a quantum of instructions, 100,000 by default, `wasp.config`'s `"limits"`' `"quantum"`, at a call or a jump back, its worker running the other requests' ready work before it goes on, never another task of its own execution, so that a request's tasks still switch only at `await`; checked where the instruction budget is, at no cost while it is not due; its default measured by the load test, a slow page beside fast ones; a native function's work, which no quantum interrupts, left as it is.
+
+Q2: The work off the workers, files, databases and the like: (a) its threads bounded, four for each processor by default, work beyond them queued; or (b) as now, a thread made where none is free?
+
+A2: (a)
+
+2026-11-26 (Claude): taken up: your answers recorded in the specification's register, "M0.24, fair workers", and its parts defined in its section 9, "M0.24 parts", each a task below, landed in that order, the work off the workers first, having no question. Found: the VM looks at its budget before an instruction, whichever it is, once a count of instructions is reached, not at calls and jumps back. Waits for its parts.
+
+2026-11-27 (Claude): done, its three parts landed: the work off the workers bounded ("M0.24, Part 1: The Work Off the Workers Bounded"), the quantum ("M0.24, Part 2: The Quantum"), and its measurements, the default of 100,000 kept ("M0.24, Part 3: Measured", `8336339`). Since then, opens of a pooled connection run on three of every four of the bounded threads (`c95f44d`, "SQL Server's Pages Deadlock at 256 Clients Since the Work Off the Workers Was Bounded"). The specification's section 9 says M0.24 is implemented. The solution's version stays 0.26.0, which M0.26 set before M0.22 to M0.25.
+
+## [DONE] ReadyToRun's `bytes` Slower in a Long-Running Process
+
+What "M0.25: `weblingo` and `wasp` Published AOT-Compiled" found: the benchmark published ReadyToRun, run in one process with .NET's tiers on, as `wasp` runs for hours, takes 1.54 times as long on `bytes`, 17.0 ms against 11.1, eight rounds alternately, p 0.0007. Leaving the runtime's assembly to the JIT too gives it back, but makes every program as a user runs it 2 to 56 percent slower. Compiling the heap's collection at run time, `MethodImplOptions.AggressiveOptimization` on `WebLingoHeap.Collect`, does not. So some method of `WebLingo.Runtime` that `bytes` keeps busy stays in its precompiled code, which inlines nothing from .NET's own assemblies. To find, by .NET's event tracing or by leaving the runtime's methods to the JIT a few at a time, then to fix: that method compiled at run time, or its hot path kept within the runtime's assembly. Measured both ways, the comparison and the benchmark published with `-p:TieredCompilation=true` (`Documents/implementation.md`, "ReadyToRun Leaves the VM to the JIT"). Added by Claude, 2026-11-26.
+
+2026-11-27 (Claude): done (`e01b67b`), with nothing to fix: no method of the runtime stays in its precompiled code. I published the benchmark from `main` (`8336339`) both ways, with .NET's tiers on, and listed what .NET compiled at run time with `DOTNET_JitDisasmSummary=1`. After 8 warm-ups, the heap's methods that `bytes` calls most, `TryReserve` and `GetBytes` among them, had not yet been optimized in the ReadyToRun run. After 100 warm-ups they had: first "Instrumented Tier1", then "Tier1 with Dynamic PGO". A precompiled method called often is compiled again with instrumentation first, then optimized with what that measured, which takes longer than for a method the JIT compiled first, and `bytes`' hot code is the runtime's. Measured alternately against the publish without ReadyToRun, 12 runs each: 1.37 times as long after 8 warm-ups (p 0.0007), 1.09 after 30 (p 0.02), and the same after 100 (1.015, p 0.81), about a second of its work. So a process that runs for long, as `wasp` does, loses nothing. Recorded in the specification's section 5.6, "Where the time goes", cause 7, and in `Documents/implementation.md`, "ReadyToRun Leaves the VM to the JIT", which now says a comparison of publishes in one process warms up for a second or more. Not tried, which you may want: dynamic PGO turned off (`TieredPGO`), which would shorten the warm-up but may cost steady speed. Checks: none run, since only documents changed. Windows only.
+
+## [DONE] Memory a Site's Requests Share, Part 1: The Store and `std:shared`
+
+The specification's section 6.12, "Memory a site's requests share, parts", part 1: the platform's contract for the store, its .NET implementation, `std:shared` and its class `Shared`, the store's limit and a key's; under `wasp`, a store for each site, kept across its reloads, and under `weblingo`, one for a program and its workers; tested through `weblingo` and `wasp`; in the Standard Library Reference and the WASP User Manual. Added by Claude, 2026-11-27.
+
+2026-11-27 (Claude): done (`407f5d5`), as your answers have it: `std:shared`, its class `Shared`, `get`, `set` (with seconds to keep a value), `remove`, `add` and `take`, each value copied in and out as a worker's message is. Under `wasp`, one store for each site, kept across its reloads; under `weblingo`, one for a program and its workers. At most 64 MB, `"limits"`' `"shared"`; a key at most 1,024 characters. Recorded as built in the specification's section 6.12, "Memory a site's requests share", the Standard Library Reference's new section 34, and the WASP User Manual's section 9, "Memory the requests share", which says each of a site's processes has a store of its own (A4 (a)).
+
+My guesses, to change if you say so:
+- A store past its most is a new error, `SharedMemoryError`, WL3025, marked Proposed.
+- `add` to a key that holds another kind of value is WL3001, and past int64 an `OverflowError`.
+- An error is not a value the store keeps, as your A1 lists none.
+- A copy's size is measured as about 16 bytes for each value, two a string's character, one a byte. Each entry also counts its key and 64 bytes.
+- A value whose time has passed is dropped when it is next asked for, or when the store would otherwise be full.
+- `wasp run` and `wasp check` have a store of their own for the run.
+
+Checks: the Release build of the whole solution, no warnings; the whole test suite, 3,914 tests, all passing once two tests that match the configuration's message for `"limits"`, and the count of portable projects, were updated for the new setting and project. `SharedTests` (7, through `weblingo`, four workers adding 1,000 each giving 4,000) and `WaspServeTests.ASitesRequestsShareItsMemory_KeptAcrossAReload` on both servers are new. `weblingo` run on the reference's example and `wasp run` on the manual's, their output as shown. Windows only; Linux not tried.
+
+## [DONE] Memory a Site's Requests Share, Part 2: The Forum's Views
+
+The specification's section 6.12, "Memory a site's requests share, parts", part 2: WebLingo Forum's topic page counting a view with `Shared.add`, its topics' views written to its database for many at once with `Shared.take`, a view or two lost where the process stops (`Documents/weblingo-forum.md`). Added by Claude, 2026-11-27. Waits for part 1.
+
+2026-11-27 (Claude): done (`c5887c6`). The forum's topic page now counts a view with `Shared.add`, writing nothing of its own. A topic's views go to its database in one `UPDATE`, taken with `Shared.take` so that no two requests write them, once 20 have been counted, or at the view that comes a minute after the first of them. A board's rows and a topic show the views written plus those not yet, and those not yet written are lost where the site's process stops. Recorded in `Documents/weblingo-forum.md`, section 2, "Reading", and in the specification's section 6.12.
+
+My guesses, to change if you say so:
+- The 20 views and the minute, `viewsWritten` and `viewsWait` in `site/lib/topics.wlg`.
+- Views a failed write took are counted again, for the next view to write.
+
+Found and fixed on the way: `weblingo test` and a script run by the debugger had no store. Each test file's run now has one, its tests sharing it, and so does a debugged script.
+
+Checks: the Release build of the whole solution, no warnings; `WebLingo.Conformance.Tests` 2,367, the debugger's and the test runner's among them; `ForumTests` 6, the forum served on each database, its board counting views as before; the forum's own tests through `weblingo test`, 71, one of them new; all passing. Windows only; Linux not tried. Not measured under load: the forum's topic page beside the earlier 180 requests a second on SQLite with a write for each view.
+
+## [DONE] Memory a Site's Requests Share
+
+What "A Topic's View Without a Write Each" left, A1's (c), "later, once WASP gives a site memory shared between its requests, a task of its own": a site's requests share nothing today, each a heap of its own, a module run once for each request; so a forum cannot keep a topic's views in memory and write many at once. Designed with you before it is built: what a site may keep there, how requests on many workers reach it without a lock in the portable core, what a reload does to it, and its limits; then the forum's views written so. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): taken up, its design first. Found, so that each option below works on every host: values already cross from one heap to another as copies, for `std:workers` (`WebLingoMessage`), so a store of such copies, kept by the host rather than in any request's heap, gives requests on many workers the same data without sharing a heap. Its lock is the host's, in `WebLingo.Hosting.DotNet`, where locks are allowed, and the portable core reaches it through a contract of the runtime's, as it reaches workers. A store holds data only, no code, so keeping it across a reload keeps no old generation alive. But a store is one process's: IIS runs one `wasp` for a site, and `wasp fastcgi` run as a service is one process, but a web garden, or Apache's `mod_fcgid`, which starts several, gives each process a store of its own.
+
+Q1: What a site keeps there, and how a script reaches it:
+
+- (a) a store of values by key, copied in and out as workers' messages are, so that what one request reads is a copy no other can change: `null`, Booleans, numbers, decimals, strings, bytes, dates, and arrays, maps and sets of them; a standard module, `std:shared`, its class `Shared`, its members static: `Shared.get(key)`, `null` where there is none; `Shared.set(key, value)`, or `Shared.set(key, value, seconds)`, kept that long; `Shared.remove(key)`; and two that read and change in one step, which no other request can come between: `Shared.add(key, n)`, an integer added and the new total given, and `Shared.take(key)`, the value given and removed. Under `weblingo`, one store for a program and its workers;
+- (b) classic ASP's `Application`, read and assigned as a map, `Application["views"]`, with `lock()` and `unlock()` around what must not be interrupted;
+- (c) a cache only, `Cache.get(key)` and `Cache.set(key, value, seconds)`, every value given a time to live.
+
+I recommend (a): its steps that nothing can come between are what counting needs, the forum's views added with `add` and written many at once with `take`. (b)'s lock, held across an `await`, would hold up every request of the site, and its workers with them. (c) cannot count.
+
+A1: (a)
+
+Q2: What a reload does to it:
+
+- (a) nothing: the store kept across reloads, lost only when the process ends; a site that changes what a key means uses a new key;
+- (b) emptied at each reload, as ASP's `Application` was when its application restarted.
+
+I recommend (a): a reload changes a site's code, often only a page's text, and the counts or the cache kept until then are still right; and since the store holds no code, keeping it keeps no generation alive.
+
+A2: (a)
+
+Q3: Its limits:
+
+- (a) a site's store at most 64 MB of copied values by default, `wasp.config`'s `"limits"`' `"shared"`, `null` for none; a `set` or an `add` past it an error, which a script may catch; a key a string of at most 1,024 characters;
+- (b) as (a), but the least recently used values dropped to make room, as a cache drops them, never an error;
+- (c) no limit, the process's memory its bound.
+
+I recommend (a): a value dropped without a word loses a count, which (b) would do; and (c) lets one site take the machine's memory, which a site's other limits keep it from doing.
+
+A3: (a)
+
+Q4: Where a site runs as several processes, a web garden or `mod_fcgid`:
+
+- (a) each process a store of its own, the WASP User Manual saying so, and a database for what must be one across them; counting with `add` and `take` stays right, each process writing what it counted;
+- (b) one store across a site's processes on a machine, kept by a process of its own or in the operating system's shared memory.
+
+I recommend (a), now: one process is what IIS, `wasp serve` and `wasp fastcgi` as a service run by default, and (b) can come later, behind the same `Shared`, when a site needs it.
+
+A4: (a)
+
+2026-11-27 (Claude): taken up. Your answers are recorded in the specification's register, "Memory a site's requests share in WASP", and its section 6.12, "Memory a site's requests share", which defines its two parts, each a task below, landed in that order. Waits for its parts.
+
+2026-11-27 (Claude): done, its two parts landed: the store and `std:shared` ("Memory a Site's Requests Share, Part 1: The Store and `std:shared`", `407f5d5`), and the forum's views counted with it ("Memory a Site's Requests Share, Part 2: The Forum's Views", `c5887c6`). Your answers are in the specification's register, "Memory a site's requests share in WASP", and its section 6.12 (`58b43c0`).
+
+## [DONE] M0.22, Part 3: The Soak with Reloads
+
+The specification's section 9, "M0.22 parts", part 3 (A2 (c) of "M0.22: Old Generations Drained"): `--load --soak` with a reload every few seconds, the server's memory, .NET heap, handles and threads sampled, a trend that keeps rising after warming up a failure, its report giving the growth per reload; run, its numbers in the specification. Added by Claude, 2026-11-26.
+
+2026-11-26 (Claude): taken up. Found: the soak samples the server's process from outside it, its working set, its private bytes, its handles and its threads, as `System.Diagnostics.Process` reads another process; its .NET heap no other process can read without .NET's diagnostics client, a package of Microsoft's, Microsoft.Diagnostics.NETCore.Client, which speaks the runtime's diagnostics protocol, or the server's own report of it. So I build the rest first, its private bytes, which hold its .NET heap, standing for it until you answer.
+
+2026-11-26 (Claude): built on the branch `claude/soak-reloads` (`6f02d29`), not landed: `--soak HOURS --reload-every SECONDS`, `hello.wasp` replaced that often, which reloads the site, its table counting the reloads; after the warm-up, the first quarter of the samples, each measure's growth for each reload, its private bytes, handles and threads, by least squares, and a measure that rises all the way, each quarter's lowest above the one before and the last's above the first's by more than 5 percent or a least of its own, 1 MB, 20 handles or 4 threads, a failure, exit 1 (`WebLingoSoakTrend`, tested in `LoadTests`). My guesses, to change if you say so: those margins; reloads only where `--reload-every` is given, the soak without them as before. Running since 13:05: 3 hours under `wasp serve`, 8 clients, a reload every 5 seconds, a sample every 5 minutes, from a copy of the benchmark's build, so that the work meanwhile can build. It waits for that run, then lands with its numbers in the specification, and for your answer to Q1, the .NET heap, whose column comes after it.
+
+Q1: How the soak reads the server's .NET heap: (a) `wasp` writes its own numbers to its log at `debug`, once a minute and after each reload, its .NET heap after its last collection, its working set, its handles and its threads, the soak setting its site's log to `debug` and reading them there, `--log` naming the file of a site it does not serve itself, under `wasp serve`, `wasp fastcgi` and IIS alike; (b) the soak serving the site in its own process, by `WebLingoWaspServer.Create`, reading the heap by `GC.GetGCMemoryInfo`, its clients' allocations in that heap too, steady, so that a leak still shows as a rise, under `wasp serve`'s ASP.NET Core only, neither FastCGI nor IIS; or (c) Microsoft.Diagnostics.NETCore.Client, the server's counters read from its process, a package downloaded and added to the benchmark, which no installer ships? I recommend (a): the only one that reads a server under IIS, where a soak before a release matters most, without a package, and what an administrator may read in a site's log too; at `debug`, a site's log, at `info` by default, says nothing more. (b) reads a heap that is not the server's alone; (c) adds a package.
+
+A1:(c)
+
+2026-11-27 (Claude): landed but for the .NET heap (`2cbbf0a`, `dc04735`, `f12261c`): the soak with reloads, its growth per reload and its verdict, and its 3-hour runs on both servers, nothing rising, in the specification's section 9, "M0.22 parts", part 3. Taken up at your A1 (c), and found, before downloading anything: the diagnostics client, Microsoft.Diagnostics.NETCore.Client 0.2.750501, 176,946 bytes, has no call that reads a counter. It starts an event session in the server's process and hands back the runtime's events as a raw stream, in .NET's `nettrace` format, which `dotnet-counters` reads with a second package of Microsoft's, Microsoft.Diagnostics.Tracing.TraceEvent 4.0.2, 5,411,905 bytes. So (c) needs two packages, not one.
+
+Q2: How the soak reads the .NET heap, the client giving it only as a stream of events:
+
+- (a) both of Microsoft's packages, Microsoft.Diagnostics.NETCore.Client 0.2.750501 and Microsoft.Diagnostics.Tracing.TraceEvent 4.0.2, each under the MIT License, downloaded from nuget.org and referenced by the benchmark alone, which no installer ships; the server's `System.Runtime` counters read as `dotnet-counters` reads them, its GC heap's size beside its private bytes;
+- (b) the client alone, and a reader of the stream's counters of the solution's own, a few hundred lines, which a change of .NET's format between versions could break;
+- (c) neither package: `wasp` writes its own heap's size to its log at `debug`, once a minute and after each reload, as Q1's (a) had it, the soak reading its log.
+
+I recommend (a): it is Microsoft's own way to read a .NET process's counters, from outside it, under `wasp serve`, `wasp fastcgi` and IIS alike, and it touches nothing that ships; (b) saves a download for code that may break when .NET changes; (c) adds a log line to the product for a benchmark's sake.
+
+A2: (a)
+
+2026-11-27 (Claude): taken up, and built on the branch `claude/soak-heap` (`357ff92`), not landed: the server's `System.Runtime` counters read from outside its process, its `gc-heap-size` a column and a measure of the soak's beside private bytes. Restoring brought a third package as well as your two: TraceEvent's dependency System.Reflection.TypeExtensions 4.7.0, Microsoft's, MIT, 249,287 bytes, which .NET 10's SDK did not prune. It gives .NET 10 no file, its folder for .NET Core 2.0 and later holding only a placeholder, and sits in NuGet's cache alone. Both of your packages, and it, ask that their license be accepted, MIT's, which I took your (a) to do. Waits for a soak of an hour under `wasp serve`, from 11:32, a reload every 5 seconds, then lands with its numbers.
+
+2026-11-27 (Claude): done (`357ff92`, `6c86081`), A2 (a). The soak reads the server's `System.Runtime` counters from outside its process, as `dotnet-counters` does, through your two packages, which the benchmark alone references and no installer ships (`WebLingoServerCounters`). Its `gc-heap-size` is read every 10 seconds at most, a column of its own, `GC heap`, beside private bytes, and a measure of the soak's trend as the others are. A measure some sample lacks is not judged. It works under `wasp serve` and `wasp fastcgi`, which the benchmark starts, but not for a site at `--url`, whose process it does not know.
+
+Restoring brought a third package as well as your two: TraceEvent's dependency System.Reflection.TypeExtensions 4.7.0, Microsoft's, MIT, 249,287 bytes, which .NET 10's SDK did not prune. It gives .NET 10 no file, its folder for .NET Core 2.0 and later holding only a placeholder, and sits in NuGet's cache alone. All three ask that their license be accepted, MIT's, which I took your (a) to do. If you would rather not keep it, the benchmark's two references come out with it.
+
+Run: an hour under `wasp serve`, 8 clients, `hello.wasp` replaced every 5 seconds, a sample every 2 minutes, the machine building and testing meanwhile. 11,058,890 requests, none failing, 718 reloads. The GC heap was 5 to 48 MB; after the warm-up, +7.7 KB a reload, private bytes -13.2 KB, handles +0.029, threads +0.001: none keeps rising. In the specification's section 9, "M0.22 parts", part 3, and `Documents/implementation.md`, "Measuring WASP under load", which also says the benchmark now uses the two packages.
+
+Checks: the Release build of the whole solution, no warnings; `LoadTests` 21, one of them new, a measure some sample lacks given no growth and no verdict; a short soak under each server read the heap in every sample. Windows only; Linux not tried.
+
+## [DONE] SQL Server's Page at 256 Clients a Fifth as Fast as Before the Bound
+
+Found by "SQL Server's Pages Deadlock at 256 Clients Since the Work Off the Workers Was Bounded", 27 November 2026. No request fails now, but at 256 clients `sqlserver.wasp` serves 546 requests a second, 99% under 522 ms. The commit before the bound (`23b9947`) served 2,713 the same day, 99% under 167 ms. At 64 clients it serves 4,817 a second, where that commit served 3,075. The cause: beyond SqlClient's 100 connections, 24 of the blocking pool's 32 threads each wait to open one, holding the thread while they wait. So the queries of the requests that hold the connections run on the other 8. Measured: with 16 threads kept for queries, 1,070 a second; with no open waiting, `Max Pool Size=400` in the connection string, 1,823. Before the bound, 100 queries ran at once on 256 threads. MySQL's and PostgreSQL's providers pool 100 connections too. Added by Claude, 2026-11-27.
+
+Q1: How an open that must wait for a connection stops holding a thread:
+
+- (a) WebLingo counts the connections: for each database, WebLingo counts the connections its requests hold, against the pool's size. The size is read from the connection string, or is the provider's default of 100 where the string names none. An open beyond it waits as at an `await`, holding no thread. When one of the process's requests disposes of a connection to that database, the next waiting open goes ahead. The platform's database contract gains a way to wait for a connection without a thread, and the adapter, `WebLingo.Data.DotNet`, learns each provider's name for the setting: `Max Pool Size` or `Maximum Pool Size`. `std:db`'s `open` and the sessions are both counted. All 32 threads then run queries, measured with no open waiting at 1,823 a second.
+- (b) nothing built: the WASP User Manual tells a site that expects more requests at once than its pool's 100 connections to raise `Max Pool Size` in its connection string: 1,823 a second with 400. The database server then takes as many connections.
+- (c) database work made asynchronous: the providers' `OpenAsync` and `ExecuteReaderAsync`, so that neither a waiting open nor a running query holds a thread, and the platform's database contract gains asynchronous forms. It promises the most, nearer the 2,713 before the bound, and is the most work, for later.
+
+I recommend (a): it keeps the bound and gives the queries every thread, whatever a site's pool size, with no setting to know. (b) leaves slow, at many clients, every site that has not read the manual. (c) is a milestone's work, and (a) does not stand in its way.
+
+A1: (a)
+
+2026-11-27 (Claude): done (`59fcbe5`), as your A1 (a) has it, recorded in the specification's section 6.10 and the register's "M0.24, fair workers". WebLingo counts the connections its process holds of each database's pool against the pool's size. The size is read from the connection string, `Max Pool Size` or MySqlConnector's `Maximum Pool Size`, 100 by default. An open beyond it waits in the blocking pool's queue, holding no thread, until a connection of that database is given back. `std:db`'s `open` and a site's sessions in its database are both counted.
+
+How it is built:
+- The platform's database contract gives a gate for each name or connection string, `IWebLingoDatabases.Gate`, an `IWebLingoConnectionGate`, none for SQLite, whose pool has no most.
+- `Open(nameOrConnection, gate)` opens a connection in the place the host took for it.
+- The scheduler host runs such an open with its gate, `RunBlocking(work, gate)`. The blocking pool begins it once the gate gives it a place, and the gate tells the pool each time a place is given back.
+
+My guesses, to change if you say so:
+- The gate learns its pool's size when its database is first opened, since the connection string, a secret among it, is read only off the worker. So the first opens are not counted against it.
+- `Pooling=false` means no most.
+- The sessions' opens, which do not wait for a place, take one at once.
+- Two names of one connection string have a gate each, as two `DotNetDatabases` do, a program's workers' among them. Each counts its own, the pool's waiting then done in the pool, as before.
+
+Measured on SQL Server's page under the standalone server, alternately against `main` (`c5887c6`), twice each: at 256 clients 2,037 and 2,022 requests a second, 99% under 138 ms, where `main` served 604 and 615, 99% under 467 and 480 ms; at 64 clients the same, 4,902 and 5,021 against 4,924 and 5,059; none failing. That is three quarters of the 2,713 the commit before the bound served at 256 clients, and more than the 1,823 a pool of 400 connections gave. In the specification's section 5.6.
+
+Checks: the Release build of the whole solution, no warnings; the whole test suite, 3,916 tests, all passing; after it was put on top of the soak's commits, the build again and the VM tests, 304, and the pool's and the databases' tests, 45, all passing. New: `BlockingPoolTests.AnOpeningWaitsForItsGatesPlace_HoldingNoThread` and `SqlServerTests.ADatabasesGateCountsItsPoolsConnections`. Windows only; Linux not tried.
+
+## [DONE] M0.22: Old Generations Drained
+
+A reload's old generation of an application given a deadline: the requests and the tasks still running on it then ended, its resources released, and what it leaks found and fixed (open question 8; section 6.12, "Reloading"). Designed with you before it is built, in parts. Added by Claude, 2026-11-25, at the owner's answer, A1 of "The Next Milestone": (b), (d), (f), (a), (c), (e), in that order (the specification, section 9).
+
+2026-11-25 (Claude): as built, an old generation lives until its last request ends, and a request ends by its time limit, 60 s by default (section 6.12, "A request's limits"), its tasks cancelled with it; what an old generation keeps after that, its compiled pages and modules, its workers' state, is not checked.
+
+Q1: How long an old generation may live after a reload: (a) a deadline of its own, `wasp.config`'s `"limits"`' `"drain"`, 60 s by default, its requests still running then cancelled as a request past its time is; or (b) as now, until its requests end by their own limits, no deadline of its own?
+
+A1: (a), a deadline of its own, `wasp.config`'s `"limits"`' `"drain"`, 60 s by default, or the request's own time limit where that is longer, its requests still running then cancelled as a request past its time is, `finally` and disposal run; a request stopped by the debugger not cancelled so while it is stopped; and the log saying, for each request cancelled so, that a reload ended it.
+
+Q2: How a leak is found: (a) a test that reloads a site many times while clients ask for its pages, and checks, by weak references, that every old generation is let go; (b) the soak, `--soak`, with a reload every few seconds, the server's memory sampled; or (c) both?
+
+A2: (c), both: the test, with the others, every run, reloading a site many times while clients ask for its pages, mid-request reloads, drained requests and failed compiles among them, and checking, by weak references, that every old generation is let go, and its executions' heaps with it; and the soak, `--soak`, run before a release and when hosting changes, a reload every few seconds, the server's memory, its .NET heap, its handles and its threads sampled, a trend that keeps rising after warming up a failure, its report giving the growth per reload.
+
+2026-11-26 (Claude): your answers recorded in the specification's register and its section 9, "M0.22 parts" (`53a4ded`), which defines its three parts, each a task below, landed in that order. Waits for its parts.
+
+2026-11-27 (Claude): done, its three parts landed: the drain ("M0.22, Part 1: The Drain"), the test that every old generation is let go ("M0.22, Part 2: Old Generations Let Go, Tested"), and the soak with reloads, its .NET heap read ("M0.22, Part 3: The Soak with Reloads", `6c86081`). The specification's section 9 says M0.22 is implemented (`a2913c0`). The solution's version stays 0.26.0, which M0.26 set before M0.22 to M0.25.
+
+## [DONE] WebLingo Forum: MarkdownEditor.Web in the Post Form
+
+The owner's note on "Extensive WASP Example": "Use MarkdownEditor.Web for the markdown text box to enter/edit text." The forum's form for a post, a reply and an edit, `site/components/post-form.wasp`, has a `<textarea>` for its Markdown, and a preview the server renders. MarkdownEditor.Web, the owner's WYSIWYG Markdown editor in plain JavaScript (no framework, no build step, no dependencies, ES modules, about 490 KB of source), gives a `<markdown-editor name="body">` element that a form submits as it does a `<textarea>`, and a toolbar a page may cut down. Added by Claude, 2026-11-25.
+
+2026-11-25 (Claude): my guesses, to change if you say so: the editor in the forms for a post, a reply and an edit, and for a signature; the preview kept, the server's rendering being what readers see; its toolbar cut down to what the forum's renderer reads.
+
+Q1: How the forum gets the editor's files: (a) a copy in the forum's site, `site/js/markdown-editor/`, committed, made by a script of the forum's from a MarkdownEditor.Web checkout beside this repository's, `C:/PROJECTS/MarkdownEditor.Web` here, and made again when the editor changes; (b) the same copy, made by the script but ignored by git, so that each deployment makes it; or (c) from wherever the editor is published, once it is (a CDN, npm)?
+
+A1: (a) for now.
+
+Q2: Its licence: MarkdownEditor.Web has no `LICENSE` file, and this repository is MIT's and may become public (`Documents/implementation.md`, section 10), so a copy in it needs a licence that allows that: (a) MarkdownEditor.Web under the MIT License too, its `LICENSE` added in its own repository, a task of that repository's, its copy here carrying it, and `THIRD_PARTY_NOTICES.md` naming it where the forum ships; or (b) another licence, which you name?
+
+A2: (a)
+
+Q3: Markdown the editor writes that the forum's renderer does not read, pipe tables, task lists, `==underline==`, `~subscript~`, `^superscript^` and front matter: (a) the editor's toolbar cut down to what the renderer reads, the rest shown as the text it is; (b) the renderer extended to read all of it, the toolbar whole; or (c) (a) now, (b) as a task of its own later?
+
+A3: (b) as MarkdownEditor.Web change.
+
+Q4: A reader whose browser runs no script: (a) the page sends a `<textarea>`, which a script of the forum's replaces with the editor where scripts run, so that the form works without them, as the design's guess has it ("No page needs JavaScript"); or (b) the page sends the editor's element alone, scripts needed to write a post?
+
+A4: (a)
+
+2026-11-25 (Claude): taken up, and landed but for the editor's copy (`c9d2fe3`): the forms' Markdown textareas, a post's, a reply's, an edit's, a message's and a signature's, replaced by MarkdownEditor.Web's editor where scripts run and its files are in `site/js/markdown-editor`, by `site/js/forum-editor.js` (A4 (a)); `setup/copy-editor.wlg`, which copies its `src` and its `LICENSE` there from the checkout beside this repository's (A1 (a)); and the renderer reading what the editor writes, tables, task lists, `==underline==`, `~subscript~`, `^superscript^` and front matter, shown as written (A3 (b), which I read as the renderer following what MarkdownEditor.Web writes, as it changes: say if you meant another). Tried in a browser with a scratch copy of the editor. It waits for MarkdownEditor.Web's `LICENSE`, the task "A License: the MIT License", which I added to its `TO-DO.md` (A2 (a)), to commit the copy.
+
+2026-11-27 (Claude): MarkdownEditor.Web still has no `LICENSE`: its task "A License: the MIT License" is open in its `TO-DO.md`, no session there having taken it up, and its `package.json` says `"license": "UNLICENSED"`.
+
+Q5: How MarkdownEditor.Web gets its `LICENSE`, so that the forum's copy of the editor can be committed here with it:
+
+- (a) I add it from this session, in MarkdownEditor.Web, as its task says: the MIT License's text in a `LICENSE` at its root, its copyright "The MarkdownEditor.Web Authors", as WebLingo's is "The WebLingo Authors", and `"license": "MIT"` in its `package.json`; on a `claude/` branch, committed there and merged into its `main` at this answer, pushed nowhere; then I commit the copy here.
+- (b) The same, its copyright in your name or your company's, which you write in your answer.
+- (c) You have it done in a session of MarkdownEditor.Web's own, "continue todo" there; I commit the copy here once its `LICENSE` is there.
+
+I recommend (a): MIT is what you chose (A2 (a)), and a copyright held by the project's authors, as WebLingo's is, stays right as others contribute. (c) gives the same, but waits for a session there.
+
+A5: (a)
+
+2026-11-27 (Claude): done (`54f197f`), at your A5 (a). In MarkdownEditor.Web (`be093fb`, merged into its `main`, not pushed): its `LICENSE`, the MIT License's text, its copyright "The MarkdownEditor.Web Authors", `"license": "MIT"` in its `package.json`, and its README and `handoff.md` saying so; its task "A License: the MIT License" moved to its `DONE.md`, which you commit there. Here: the editor's copy, `site/js/markdown-editor`, its `src` at that commit and its `LICENSE`, made by `setup/copy-editor.wlg` and committed; `THIRD_PARTY_NOTICES.md` naming it in a section of the forum's own, "In WebLingo Forum", and among the MIT License's holders; `Documents/weblingo-forum.md`, section 3.7, and `HANDOFF.md` saying the copy is committed. The copy is also in `C:\WWW\forum`, for Q1 of "WebLingo Forum, Part 10: Deployment".
+
+Checks: `ThirdPartyNoticesTests`, 1, and `ForumTests`, 6, passing. The editor's `src` has not changed since 11 November 2026, so the browser try of 25 November, with a scratch copy, stands for it; not tried in a browser again. Windows only.
+
+## [DONE] WebLingo Forum, Part 10: Deployment
+
+`Documents/weblingo-forum.md`, section 6, part 10: the forum's `README.md`, its deployment under IIS by the repository's `Scripts` and behind nginx and Apache through FastCGI, the WASP User Manual pointing to it, and its pages measured under load, `WebLingo.Benchmarks --load --url`. Added by Claude, 2026-11-25, a part of "Extensive WASP Example".
+
+2026-11-25 (Claude): waits for parts 8 and 9: its deployment covers the folder of uploads, which part 8 makes and the site writes, and a client's folder over the forum's, which part 9 makes; deployed before them, it would be deployed again.
+
+2026-11-25 (Claude): taken up, parts 8 and 9 landed (`eefc3d5`, `607e7f7`).
+
+2026-11-25 (Claude): landed but for IIS (`075910a`): the README's "Deploying it", under IIS, behind nginx and Apache through `wasp fastcgi`, nginx's `client_max_body_size` raised for a post's files, and a client's forum over the installed one; the WASP User Manual pointing to it; `WebServerTests.NginxServesTheForumFromWaspFastCgi`, a copy of the forum behind nginx, a picture of 1.5 MB attached through it; and `WebLingo.Benchmarks --load --site forum --url`, its pages measured, in the design's section 6, part 10. Checks: the Release build of the whole solution, no warnings; `ForumTests` and `WebServerTests`, 10 passing, and `LoadTests`, 11, none skipped; on Windows only.
+
+It waits for you to deploy it under IIS, as administrator, as the README says, after copying `setup`, `site` and `data` (its README alone) to `C:\WWW\forum`: `weblingo run setup.wlg` from `C:\WWW\forum\setup`, then, from the repository's `Scripts`, `weblingo run add-wasp-site.wlg name=wasp.forum folder=C:\WWW\forum\site host=forum.wasp.localhost writable=C:\WWW\forum\data`. Then I try it at https://forum.wasp.localhost/ and measure it there, `--site forum --url https://forum.wasp.localhost/`.
+
+2026-11-27 (Claude): WebLingo installed here is still the build of 25 November 2026 (`WASP 0.20.0 (2026.11.25.1203)`), from before the work of 26 and 27 November; `build.bat`, run as administrator, installs this checkout's. I copied the forum's `setup`, `site` and `data`, `data` holding only its `README.md`, to `C:\WWW\forum`, from `main` at `56443c2`.
+
+Q1: The forum deployed under IIS on this machine, which needs an administrator, and so you:
+
+- (a) You deploy it now, as the forum's `README.md` says under "Under IIS": `build.bat` from the repository's root, as administrator, to install this checkout's WebLingo, once for this and part 3's Q1 of "Load and Soak Tests for WASP, Part 3: Under IIS"; `weblingo run setup.wlg` from `C:\WWW\forum\setup`, which asks for the first administrator's name, address and password; and, from the repository's `Scripts`, as administrator, `weblingo run add-wasp-site.wlg name=wasp.forum folder=C:\WWW\forum\site host=forum.wasp.localhost writable=C:\WWW\forum\data`. Answer "done", and I try it at https://forum.wasp.localhost/ and measure it there.
+- (b) Not now: this task deferred, [DEFER], with "WASP Pilot: the Forum in Real Use", which uses this deployment; the forum stays tried under `wasp serve` and behind nginx only.
+
+I recommend (a): it is the last step of the forum's last part, and the pilot's first.
+
+A1: (a)
+
+2026-11-27 (Claude): your (a) taken: `build.bat` has run, `WASP 0.26.0 (2026.11.27.1455)` installed; at 15:00 the forum had no database in `C:\WWW\forum\data` yet and https://forum.wasp.localhost/ did not answer, `setup.wlg` and `add-wasp-site.wlg` still to run. I watch for the site to answer, then try it and measure it.
+
+2026-11-27 (Claude): done (`31792ce`), at your A1 (a): deployed under IIS on this machine at https://forum.wasp.localhost/, from `C:\WWW\forum`, WebLingo installed by your `build.bat` (`WASP 0.26.0 (2026.11.27.1455)`). Tried in the browser as a guest: the front page, a board, a topic, a search, the members' list, and the sign-in and sign-up pages, its CSS and the editor's `index.js` served with their types, WASP's security headers on each, its database reached by no URL; dates are shown in UTC, the forum's own zone until an administrator sets one, as its design has it. Not tried signed in, the administrator's password being yours. Measured there, `--load --site forum --url https://forum.wasp.localhost/`, 1 to 256 clients, every answer right: about 440 to 675 requests a second from 4 clients up, a topic's page 516 at 16 clients, its 99th percentile 47 ms, and at 256 clients 99% under 0.5 to 0.6 s; in `Documents/weblingo-forum.md`, section 6, part 10, "Under IIS". Windows only.
+
+## [DONE] Extensive WASP Example
+
+Find a non-trivial application, such as a public bulletin board/dicsussion forum software, written in PHP and convert it to WebLingo.
+
+2026-11-23 (Claude): most PHP forums are under the GPL (FluxBB, PunBB, phpBB, Vanilla), and a conversion is a work derived from its original, under its licence, where this repository may become MIT's (`Documents/implementation.md`, section 10). My guesses, to change if you say so: the whole application converted, its administration included, page for page, as `Examples.wasp/example4`, on SQLite, its database outside the site's folder; its original's release downloaded into a git-ignored folder, and its notices kept with the conversion.
+
+Q1: Which application: (a) FluxBB 1.5, about 23,000 lines of PHP, a forum of plain pages, under the GPL v2, so that its conversion is the GPL's too, and kept outside this repository until its licence is chosen; (b) Phorum 5.2, a forum of pages with templates of its own, under the Phorum License 2.0, permissive, based on the Apache License 1.1, its conversion in the repository with its notice; or (c) none, an original forum written in WASP, with what such forums have, boards, topics, posts, users and sign-in, moderation and search, the repository's own? (a) or (b) allows me to download its release.
+
+A1: (c) Make a powerful forum software in WASP, customizable, so that it can be branded and customized for different clients.
+
+2026-11-23 (Claude): too large to land in one piece, so it will be split into parts, defined in a design document of its own first, each a task. WASP lacks what such a forum needs (the WASP User Manual, section 19): files uploaded by a form (`multipart/form-data`), sessions, a page reading the `Cookie` header and writing `Set-Cookie` itself; and the standard library sends no mail. My guesses, to change if you say so: customized by a theme of each client's, its layouts, includes, components and CSS overriding the forum's own, file by file, its texts in a file of each language's, and its settings (name, logo, colours, which features are on) in its administration's pages; extended by modules that the forum calls at named points (a post made, a page drawn), so that a client's own code stays apart from the forum's; boards in categories, topics, posts, users, groups and their permissions, moderation, private messages, search and its administration; posts written in Markdown, rendered by its own module, escaped, no HTML of the writer's; and on the page, no script of its own needed to read it.
+
+Q2: Where, and as what: (a) a product of its own, at the repository's root, `Forum/`, beside `WebLingo/`, named WebLingo Forum until you name it; or (b) an example, `Examples.wasp/example4`?
+
+A2: In `examples.wasp\WebLingoForum`.
+
+Q3: Files uploaded by a form, for avatars and attachments: (a) built into WASP first, `request.form()` reading `multipart/form-data`, a task of its own, designed with you; or (b) the forum without uploads at first?
+
+A3: (a). Pause this task until the prerequisite is done and installed.
+
+Q4: Signing in: (a) sessions built into WASP first, a task of its own, designed with you; or (b) the forum's own, a session's id in a cookie, signed with `std:crypto`'s HMAC, its sessions in the forum's database?
+
+A4: (a). Pause this task until the prerequisite is done and installed.
+
+Q5: Mail, for confirming a sign-up and resetting a password: (a) a standard module first, `std:mail`, sending by SMTP, a task of its own, designed with you; or (b) the forum without mail at first, an administrator confirming accounts and resetting passwords?
+
+A5: (a) Pause this task until the prerequisite is done and installed.
+
+Q6: Its databases: (a) SQLite and SQL Server, its SQL what both share; or (b) every database `std:db` reaches, SQLite, SQL Server, MySQL and PostgreSQL?
+
+A6: (b)
+
+2026-11-23 (Claude): waits for its prerequisites, each a task of its own below, done and installed (A3 to A5): "Uploaded Files in WASP", "Sessions in WASP" and "Mail: `std:mail`". Its folder, `Examples.wasp/WebLingoForum` (A2).
+
+2026-11-23 (Claude): "Mail: `std:mail`" is done (`2f44df3`); it waits for "Uploaded Files in WASP" and "Sessions in WASP", each with questions of its own.
+
+2026-11-24 (Claude): "Uploaded Files in WASP" is done (`8da8353`); it waits for "Sessions in WASP", whose Q5 and Q6 wait for your answers, and then for both installed (A3 to A5).
+
+2026-11-24 (Claude): "Sessions in WASP" is done (`a69a546`), its prerequisites all done; it waits for them installed on this machine (A3 to A5), as `build.bat` installs the current checkout.
+
+2026-11-25 (Claude): its prerequisites are installed: `C:\Program Files\WebLingo` holds a build of 25 November 2026 (`WASP 0.20.0 (2026.11.25.1203)`), with uploads, sessions and `std:mail`. Taken up: its design document first, which defines its parts, each a task.
+
+2026-11-25 (Claude): designed in `Documents/weblingo-forum.md` (`c05087f`): what it does, how it is built, what it needs of WASP, and its ten parts (section 6), each a task below. My guesses there, marked **Guess**, to change if you say so: no page needing a script; query strings for its pages, `/topic?id=42`, WASP having no route parameters; `setup.wlg` making its database and first administrator, run with `weblingo`, rather than an install page; names in lower case for the four databases; English first; hooks for a client's code; a Markdown subset of CommonMark, rendered by its own module; and a search index of its own. It waits for its parts.
+
+NOTE: Use MarkdownEditor.Web for the markdown text box to enter/edit text.
+
+2026-11-25 (Claude): the note is the task "WebLingo Forum: MarkdownEditor.Web in the Post Form", below, whose questions wait for your answers.
+
+2026-11-27 (Claude): done: its ten parts landed (`Documents/weblingo-forum.md`, section 6), the last "WebLingo Forum, Part 10: Deployment" (`31792ce`), and its editor, "WebLingo Forum: MarkdownEditor.Web in the Post Form" (`54f197f`). The forum is in `Examples.wasp/WebLingoForum`, served under IIS on this machine at https://forum.wasp.localhost/. What follows is "WASP Pilot: the Forum in Real Use".
+
+## [DONE] A WASP Site Served on Linux
+
+No site has been served on Linux (the WASP User Manual, section 20, "What is not there yet"). Serve `Examples.wasp/example1` on Linux behind nginx through `wasp fastcgi`, and behind Apache httpd through `mod_proxy_fcgi` and `mod_fcgid`, as the manual's section 18 configures them, WebLingo installed by the Linux installer (recommendation 3), and fix what fails; the manual's section 20 then says so. This machine has no Linux: the Windows Subsystem for Linux is not installed. Added by Claude, 2026-11-24, at the owner's request ("Turn all of its recommendations into actionable TO-DO items"), `Documents/production-readiness.md`'s recommendation 4.
+
+My guesses, to change if you say so: `WebServerTests`, which runs the web servers on Windows, run on Linux too, nginx and Apache httpd from the distribution's packages.
+
+Q1: Where: (a) both: WSL 2 with Ubuntu, which you install here (`wsl --install`, as administrator, then a restart), and a job of CI's serving the site on `ubuntu-latest` on each push, so that it stays tried; (b) WSL 2 here only; or (c) CI's job only, tried on a push?
+
+A1: (a)
+
+2026-11-24 (Claude): CI's half landed (`88c88ec`): `Installers/Linux/tests/serve.sh`, which CI's job `linux-installer` runs, serves `Examples.wasp/example1` from WebLingo installed by the Linux archive, through `wasp fastcgi` behind nginx and Apache httpd's `mod_proxy_fcgi`, and through `mod_fcgid`, Ubuntu's packages, my guess changed: the installed product served as a user serves it, rather than `WebServerTests` run on Linux. It waits for a push, which tries it, and for WSL 2 with Ubuntu installed here, `wsl --install` as administrator, then a restart (A1 (a)), to run the same there; the WASP User Manual's section 19 then says so.
+
+2026-11-25 (Claude): CI's half failed on every push from `2e27309` to `b79f11e` (runs #90 to #94), the build and its tests passing on `ubuntu-latest` and `windows-latest` each time: `serve.sh`'s `ready` took nginx's answer, its 502 while `wasp fastcgi` behind it had not yet started listening, for the site being served, so that its next check, the front page, found nginx's error page. Fixed (`eef7703`): `ready` waits, up to 60 s, for a successful answer, which only `wasp` behind the web server gives. Not tried: it waits for a push, and WSL 2 with Ubuntu, for its other half, is still not installed here.
+
+2026-11-25 (Claude): CI's half passes: pushed at your word, run #95 (`c275684`), `linux-installer`, the archive installed and `example1` served behind nginx and Apache httpd through `mod_proxy_fcgi` and `mod_fcgid` on `ubuntu-latest`, and the build and its tests on `ubuntu-latest` and `windows-latest`, all three passing. It waits for WSL 2 with Ubuntu here, its other half.
+
+2026-11-27 (Claude): WSL is still not installed here (`wsl -l`: "The Windows Subsystem for Linux is not installed").
+
+Q2: WSL 2 with Ubuntu on this machine, for this task's other half and for "Load and Soak Tests for WASP, Part 4: On Linux", which needs an administrator, and so you:
+
+- (a) You install it: `wsl --install` in a terminal run as administrator, then a restart, then Ubuntu's first start, which asks you for a user's name and password. Answer "done", and I install WebLingo there from its Linux archive, serve `Examples.wasp/example1` behind nginx and Apache httpd as CI's job does, and run part 4's measurements there.
+- (b) WSL left out: CI's job, which passes on `ubuntu-latest`, is this task's whole, so that it is done; and part 4 measured by a job of CI's on `ubuntu-latest` instead, its numbers only a rough guide, its machines shared and unlike this one.
+
+I recommend (a), as your A1 (a) has it: CI's job proves the installing and the serving, but only a Linux on this machine gives part 4 numbers that compare with Windows'.
+
+A2: (a) Done. WSL and Ubuntu installed.
+
+2026-11-27 (Claude): taken up. WSL's Ubuntu is 26.04.1 LTS, x64, with neither nginx, Apache httpd, mod_fcgid, ICU nor .NET: CI's `package.sh` needs the .NET 10 SDK on Linux to make the archive, and its `serve.sh` installs nginx, Apache httpd and mod_fcgid by apt, as `ubuntu-latest` gets them. Each is a download, which needs your word first.
+
+Q3: What may be downloaded into WSL's Ubuntu to make WebLingo's Linux archive there, install it and serve `example1` as CI's job does, the same then serving part 4's measurements; nothing is downloaded until you answer:
+
+- (a) All of it, as CI's `ubuntu-latest` gets it: Ubuntu's package lists, by `apt-get update`, some 50 MB of indexes; from Ubuntu's archive, nginx, Apache httpd and `libapache2-mod-fcgid`, with the 12 packages they bring, about 3 MB, and ICU, `libicu`, which .NET needs, about 11 MB; Microsoft's .NET 10 SDK for Linux x64, about 230 MB, unpacked into `~/.dotnet` by Microsoft's `dotnet-install.sh`, as CI's `setup-dotnet` installs it; and, from nuget.org, what the archive's publish restores, the packages `wasp` is built with, as on Windows, and .NET's runtime and ReadyToRun compiler for linux-x64, about 110 MB. Then I run `package.sh`, `test.sh` and `serve.sh` there, the last two as root through `wsl -u root`, which needs no password, so that their `sudo` asks for none.
+- (b) The same with Ubuntu's own .NET, `dotnet-sdk-10.0` 10.0.111 from Ubuntu's archive by apt, in place of Microsoft's: updated with the system, but built by Canonical from source, not the SDK CI uses, and its self-contained ReadyToRun publish untried here.
+- (c) The same as (a), but nothing run as root by me: you type your Ubuntu password for `sudo` in a terminal I open for it.
+
+I recommend (a): the SDK CI uses, so that whatever fails here is WebLingo's, not the build's; `wsl -u root` is WSL's own way of giving the Windows account that owns the distribution root in it, and what runs as root is what CI runs with `sudo`.
+
+A3: (a)
+
+2026-11-27 (Claude): done (`95d47fd`), its other half at your A2 (a) and A3 (a). On this machine's WSL 2, Ubuntu 26.04.1 LTS, as CI's `linux-installer` job does: Microsoft's .NET 10 SDK, 10.0.404, in `~/.dotnet` by `dotnet-install.sh`, and nginx 1.28.3, Apache httpd 2.4.66, `libapache2-mod-fcgid` 2.3.9 and ICU 78 by apt, their services stopped and disabled, so that nothing in WSL listens unless a script starts it; this repository cloned into WSL's own disk, `~/WebLingo`, at `31792ce`. `package.sh` made `weblingo-0.26.0-linux-x64.tar.gz`, 55 MB, and `weblingo_0.26.0_amd64.deb`, 43 MB, in 69 s; `test.sh`, as root through `wsl -u root`, installed, ran and removed each; and `serve.sh` served `Examples.wasp/example1` from the archive, through `wasp fastcgi` behind nginx, behind Apache httpd through `mod_proxy_fcgi`, and through `mod_fcgid`, every page's text right. The WASP User Manual's sections 18 and 20 say so, in place of "not yet on Linux"; `Documents/implementation.md`, section 8, says how the scripts run in WSL. Not tried: the manual's systemd service, `wasp serve` behind a reverse proxy, another distribution, arm64.
+
+## [DONE] FastCGI Behind nginx on Linux: 40 ms a Request
+
+Found by "Load and Soak Tests for WASP, Part 4: On Linux": on Linux, WSL 2's Ubuntu 26.04, `wasp fastcgi` behind nginx answered the load site's `hello` about 90 times a second at 4 clients, each request 44 ms, where Windows answers it about 5,700 times a second in 0.7 ms. `wasp fastcgi` leaves Nagle's algorithm on for the web server's TCP connections, which WebLingo's own HTTP server turns off (`NoDelay`), so that a response's last small write waits for the web server's acknowledgement, which Linux delays about 40 ms. Tried in WSL with `NoDelay` set on each TCP connection the FastCGI server accepts: `hello` 4,439 a second, 0.8 ms. Added by Claude, 2026-11-27.
+
+2026-11-27 (Claude): done (`f86b237`): each TCP connection `wasp fastcgi` accepts is given `NoDelay`, as WebLingo's own HTTP server's are (`WebLingoFastCgiServer.Accepted`), a Unix socket served as it is; `Documents/implementation.md` records the trap, "A Server's TCP Connections Need `NoDelay`, for Linux". Measured in WSL's Ubuntu, `wasp fastcgi` behind nginx, 4 clients, 2 s after 1 s: `hello` 4,061 requests a second, 0.9 ms, in place of about 90 and 44 ms; `sqlite` 4,142, 0.9 ms; `upload` 1,260, 1.0 ms, its 99th percentile still 48 ms, which part 4's measurements look at. Checks: the Release build of the whole solution, no warnings; `FastCgiTests` and `WebServerTests`, 33, one new, passing on Windows; on Linux, the benchmark above, the tests to run on CI's `ubuntu-latest` at the next push.
+
+## [DONE] Load and Soak Tests for WASP, Part 4: On Linux
+
+The specification, section 5.6, "Under load, parts", part 4: part 1's measurements on Linux. Added by Claude, 2026-11-24, a part of "Load and Soak Tests for WASP".
+
+2026-11-24 (Claude): waits for "A WASP Site Served on Linux" to have a Linux here, WSL 2.
+
+2026-11-27 (Claude): waits for your answer to Q2 of "A WASP Site Served on Linux", WSL here.
+
+2026-11-27 (Claude): done (`3187909`). Part 1's measurements on Linux, in WSL 2's Ubuntu 26.04.1 LTS on this machine, from `f86b237`: under `wasp serve`, `hello` 51,395 requests a second at 256 clients, 99% under 10.3 ms, `sqlite` 22,259 at 64; behind Ubuntu's nginx 1.28.3 through `wasp fastcgi`, 70 to 95 per cent of that; `hello.wasp` replaced 120 times in 30 s while 16 clients asked for it, 957,414 requests, none wrong. `sqlserver` left out, no SQL Server answering in WSL. In the specification's section 5.6, "On Linux". For it, the benchmark's `--host fastcgi` runs the system's nginx on Linux (`9d685a9`). What it found, each a task: `wasp fastcgi` taking 44 ms a request behind nginx, fixed ("FastCGI Behind nginx on Linux: 40 ms a Request", `f86b237`); and some uploads behind nginx still waiting 44 ms ("Uploads Behind nginx on Linux: Some Wait 44 ms"). Checks: the benchmark built on Windows and in WSL, no warnings, its FastCGI host tried on both; `LoadTests` unchanged by it.
+
+## [DONE] Uploads Behind nginx on Linux: Some Wait 44 ms
+
+Found by "Load and Soak Tests for WASP, Part 4: On Linux" (the specification's section 5.6, "On Linux"): behind Ubuntu's nginx, through `wasp fastcgi`, the load site's `upload`, a form of 100 KB, took a median of 0.9 to 1.0 ms up to 16 clients, but a twentieth or more of its requests about 44 ms, 170 a second at one client, where `wasp serve` answers 1,337. It looks like the delay `f86b237` took out of `wasp`'s responses, the other way: nginx's last record of a request's body waiting for `wasp`'s acknowledgement, which Linux delays about 40 ms. Find where, and take it out where WASP can, or say in the WASP User Manual's section 18 what nginx's configuration can do. Added by Claude, 2026-11-27.
+
+2026-11-27 (Claude): done (`47a005c`). The cause was nginx's: it sends to an upstream without Nagle's algorithm only where it does not buffer a request's body, so that, buffered, a body's last piece waited for `wasp`'s delayed acknowledgement, about 45 ms on Linux and, as it turned out, about 300 ms on Windows. Nothing of WASP's own could take it out short of Linux's `TCP_QUICKACK`, set again after every read; nginx's `fastcgi_request_buffering off;` does, a body then passed to `wasp` as it arrives. The WASP User Manual's nginx configuration, section 18, says it now, and why, its tradeoff too, a slow client's body reaching `wasp` as slowly as it is sent, `wasp` limiting its size itself; and so do the benchmark's, `serve.sh`'s and `WebServerTests`'. Measured, runs of 3 s: `upload` at 16 clients on Linux 5,154 a second, 99% under 12 ms, in place of 2,599 and 48.5 ms; on Windows, at one client, 522 and 2.9 ms in place of 58 and 316 ms, at 16, 2,466 and 14.7 ms in place of 733 and 325 ms; `hello`, which sends no body, the same, alternately 6 runs each on Windows, 10,654 a second buffered and 10,969 not. In the specification's section 5.6, "On Linux". Besides: the benchmark finds nginx before it starts `wasp`, so that a machine without nginx leaves no `wasp` running, which one did here. Checks: the Release build of the whole solution, no warnings; `WebServerTests` and `FastCgiTests`, 33, passing, nginx among them, the forum's 1.5 MB picture posted through it unbuffered; in WSL, `serve.sh` passing with the new configuration.
+
+## [DONE] Debugging a Site Where It Runs, Part 1: A Debugger Attached While a Site Runs
+
+The specification's section 5.7, "Debugging a site where it runs, parts", part 1: a debugger attached to a site that runs, and detached, each a new generation published as a reload publishes one; a request under a debugger without its time limit; and the session's `attach` request, given a site in its own process. Added by Claude, 2026-11-27, a part of "Debugging a Site Where It Runs: Under IIS and FastCGI".
+
+2026-11-27 (Claude): done (`4e76b62`). A debugger can now be attached to a site that runs, and detached: `WebLingoApplication.Attach` publishes a new generation compiled for it, or without it, as a reload publishes one, and `WebLingoReloader.Attach` makes it among the reloads and tells the drain. Each page knows the debugger it was compiled for, so a request already running finishes on its own generation, undebugged where that was. A request under a debugger no longer has its time limit kept (`WebLingoDrain.Request.Debugged`), as a site launched under the debugger has none. The session has an `attach` request, given a site in the adapter's own process (`WebLingoRunningSite`): it attaches at `configurationDone` and detaches when the session ends, the site going on, its current folder and its output left alone, and the client told only `terminated`, the site not having exited. No host lets a debugger in from outside its process yet: that is part 2, which waits for your answers. Guessed: an attached generation reuses the routes of the one it replaces, the files being unchanged. Tests: `WaspDebugTests.ADebuggerAttachesToASiteThatRunsAndDetachesFromIt`, which serves a site on WebLingo's own server with a time limit of one second, runs the adapter in the test's process, stops a request for longer than that limit, and checks the generations before, during and after; `DebugAdapterSession` now also speaks to an adapter over a connection. Checks: the Release build of the whole solution, no warnings; `WebLingo.Hosting.Tests` 263, `WebLingo.Templates.Tests` 381, the conformance tests' debugger tests 5 and the VM's 2, passing; on Windows only, Linux not tried.
+
+## [DONE] Load and Soak Tests for WASP, Part 3: Under IIS
+
+The specification, section 5.6, "Under load, parts", part 3: part 1's measurements of the load site under IIS. Added by Claude, 2026-11-24, a part of "Load and Soak Tests for WASP".
+
+2026-11-24 (Claude): waits for you to add the load site, `WebLingo/benchmarks/WebLingo.Benchmarks/LoadSite`, to IIS with the repository's `Scripts`, and to install WebLingo from this checkout with `build.bat`, both as administrator; it runs once part 1 has landed.
+
+2026-11-27 (Claude): taken up again: the load site cannot be added to IIS as it is, since its folder has no `web.config`, which `add-wasp-site.wlg` needs, and its SQLite database is made only by the benchmark, in a temporary folder of each run's. So the benchmark first gets a way to make a copy of the site that IIS can serve, then the steps go to you as a question.
+
+2026-11-27 (Claude): done on my side (`56443c2`): `WebLingo.Benchmarks --load --prepare FOLDER` makes the load site for IIS, its pages with a `web.config` that runs the installed `wasp`, and its SQLite database beside them, and writes the commands that add it (the specification's section 5.6, "Under load, parts", part 3). I made it in `C:\WWW\wasp.load`, and tried a copy of it under `wasp serve`: `hello`, `sqlite` and `sqlserver` answered, none failing. Checks: the Release build of the whole solution, no warnings; `LoadTests`, 24, three of them new, passing; on Windows only.
+
+Q1: The load site added to IIS on this machine, which needs an administrator, and so you:
+
+- (a) You add it now, as administrator: `build.bat` from the repository's root, to install this checkout's WebLingo, once for this and Q1 of "WebLingo Forum, Part 10: Deployment"; then, from the repository's `Scripts`, `weblingo run add-wasp-site.wlg name=wasp.load folder=C:\WWW\wasp.load\site host=load.wasp.localhost writable=C:\WWW\wasp.load\load-data` and `weblingo run add-sql-server-login.wlg name=wasp.load database=master`, which gives the site's pool a login of SQL Server's, for `sqlserver.wasp`, and, as the script does for every site, a user of `master` that may read and change its tables' rows. Answer "done", and I run part 1's measurements at https://load.wasp.localhost/.
+- (b) The same without the SQL Server login: `master` gets no user of the pool's, and `sqlserver.wasp` is left out under IIS, as the benchmark leaves out a page the site cannot answer.
+- (c) Not now: this task deferred, [DEFER].
+
+I recommend (a): it measures every page, as part 1 did under `wasp serve` and behind nginx, and the user it adds is on this machine's SQL Server alone.
+
+A1:(a)
+
+2026-11-27 (Claude): your (a) taken: at 15:15 https://load.wasp.localhost/ did not answer yet; I watch for it, then measure it.
+
+2026-11-27 (Claude): at 15:40 it still did not answer, and the hosts file has no `load.wasp.localhost`: `add-wasp-site.wlg` has not run for it. `build.bat` has (`WASP 0.26.0 (2026.11.27.1455)`), and the site is ready in `C:\WWW\wasp.load`.
+
+Q2: The load site's two commands, which need an administrator, and so you:
+
+- (a) Run them, from the repository's `Scripts` folder, in a terminal run as administrator: `weblingo run add-wasp-site.wlg name=wasp.load folder=C:\WWW\wasp.load\site host=load.wasp.localhost writable=C:\WWW\wasp.load\load-data`, then `weblingo run add-sql-server-login.wlg name=wasp.load database=master`; and answer "done", and I measure it.
+- (b) Not now: this task deferred, [DEFER].
+
+I recommend (a): two commands, and part 3, the load tests' last, is done.
+
+A2: (a), done.
+
+2026-11-27 (Claude): done (`682476e`). Your A2 (a) taken: every page at first gave IIS's 500.19, since the `web.config` my `--prepare` made was not well-formed XML, its comment holding `--`; fixed, `LoadTests` reading the file as XML now, and the site made again in `C:\WWW\wasp.load`, its database kept. Measured at https://load.wasp.localhost/, every page at 1 to 256 clients for 10 s each, none failing: from 16 clients on `hello` about 3,000 a second, `compute` 1,600, `sqlite` 2,000, `sqlserver` 1,300 to 1,500, `session` 2,700 to 3,000, `upload` about 480, `large`, a megabyte a page, about 140; at 256 clients, 99% of `hello`'s under 140 ms. And a reload under IIS: `hello.wasp` replaced 39 times in 10 s while 256 clients asked for it, 26,706 requests, every answer whole, for which the benchmark gained `--folder FOLDER`, the folder `--prepare` made, given with `--url`. Every request goes through IIS's TLS, then the ASP.NET Core Module's connection to `wasp`: from 16 clients on, a sixth to a tenth of what `wasp serve` gave served directly in part 1, three days and many changes older. In the specification's section 5.6, "Under IIS". Checks: the Release build of the whole solution, no warnings; `LoadTests`, 27 with the debugger's VM tests, passing; on Windows only.
+
+## [DONE] Load and Soak Tests for WASP
+
+Nothing has measured WASP under load (`Documents/production-readiness.md`, section 3.3). Measure a site's throughput and latency at 1 to 256 requests at once, on pages that compute, wait on SQLite and SQL Server, write large output, use sessions and receive uploads; its memory and handles over 8 hours; and a reload while it is busy, every request answered whole across it; served by `wasp serve`, by IIS and through FastCGI. The numbers in the specification's section 5.6; whatever fails or leaks a task of its own. Added by Claude, 2026-11-24, at the owner's request ("Turn all of its recommendations into actionable TO-DO items"), `Documents/production-readiness.md`'s recommendation 6.
+
+My guesses, to change if you say so: a load generator of the solution's own, `WebLingo.Benchmarks --load`, with no package, rather than wrk or k6, which would need downloading; 8 hours for the soak, run in the background on this machine; under IIS, the site added by the repository's `Scripts`, which you run as administrator; on Linux once recommendation 4 is done.
+
+2026-11-24 (Claude): too large to land in one piece: split into four parts, defined in the specification's section 5.6, "Under load, parts", each a task below. This task waits for them.
+
+2026-11-27 (Claude): done: its four parts are done, the last, part 3 under IIS, `682476e`. Measured: requests at once from 1 to 256 clients on pages that compute, read SQLite and SQL Server, write a megabyte, keep a session and receive uploads, under `wasp serve`, behind nginx through `wasp fastcgi`, under IIS and on Linux; an 8-hour soak, 43.6 million requests, none failing, and a soak reloading the site every few seconds, nothing rising; and reloads while busy, every answer one version's whole. What failed or leaked became tasks of their own, each done: a page replaced while served sometimes served empty, SQL Server's pages stalling under many clients, FastCGI behind nginx slow and then out of ports, `wasp fastcgi`'s 44 ms on Linux and the uploads' delay behind nginx. The numbers are in the specification's section 5.6, "Under load" and the subsections after it.
+
+## [DONE] Debugging a Site Where It Runs, Part 2: How a Debugger Reaches a Running `wasp`
+
+The specification's section 5.7, "Debugging a site where it runs, parts", part 2: a way in to a running `wasp` under `wasp serve`, `wasp fastcgi` and IIS, on Windows and Linux; `wasp --debug-adapter` attaching through it, for any client of the protocol; VS Code's attach configuration; and the WASP User Manual's steps, the web servers' timeouts among them. Added by Claude, 2026-11-27, a part of "Debugging a Site Where It Runs: Under IIS and FastCGI". Waits for part 1, and for your answers.
+
+My guesses, to change if you say so: the debugger attaches on this machine only, to the site's files where the site runs, so that a breakpoint is set in the folder IIS or nginx serves; a copy elsewhere, such as a repository's, can be mapped to it later if asked for. And the manual says to raise the ASP.NET Core Module's `requestTimeout` in the site's `web.config`, and nginx's `fastcgi_read_timeout`, while debugging, since a stop longer than either ends the request at the web server, which WASP cannot change.
+
+**Q1: When a running `wasp` lets a debugger in:**
+
+- (a) Only where its `wasp.config` turns it on, `"debug": { … }`, and only in development mode. A site under IIS, in production by default, also needs `"mode": "development"` while it is debugged, and shows its errors in its pages meanwhile.
+- (b) Where its `wasp.config` turns it on, in either mode. A failure seen only in production can be stopped at where it happens, but a stop then holds a real user's request; Q2's guards keep others out.
+
+I recommend (b): this task is for failures that show only where the site runs, and IIS runs a site in production by default. Debugging stays off unless the configuration turns it on.
+
+**Q2: How a debugger reaches it, and who may:**
+
+- (a) TCP on this machine only, 127.0.0.1, on a port `wasp.config` gives, with a token it gives as it gives its other secrets, `{ "env": … }` or `{ "file": … }`, which the debugger's attach settings give too. It works the same under IIS, FastCGI and `wasp serve`, on Windows and Linux, whatever account the site runs as. One process at a time listens on the port: where a site has several at once, IIS's while its pool recycles or `mod_fcgid`'s, the others serve without a debugger, their log saying so, and `mod_fcgid` is told to run one process while debugging.
+- (b) A named pipe on Windows and a Unix socket on Linux, one for each process, open only to the accounts `wasp.config` names, the debugger listing a site's processes to pick one. Every process can be debugged, with no token, but these are two mechanisms, one for each system. On Windows the developer's own account must be named, since an administrator's VS Code, not elevated, is not let in as one of the Administrators.
+
+I recommend (a): one way in on every host and system, tested the same way everywhere, and a site rarely needs more than one process debugged at once.
+
+A1: (a)
+
+A2: (a)
+
+2026-11-27 (Claude): done (`1c7ad3f`), as you answered: A1 (a), only where the site's `wasp.config` turns it on and only in development; A2 (a), TCP on 127.0.0.1 at a port it gives, with a token. Recorded in the specification's register and section 5.7. A site's `wasp.config` gives `"debug": { "port": 9230, "token": { "env": "WASP_DEBUG_TOKEN" } }`, both required, the token a secret as a mail server's password is, at least 16 characters, a site's own and never its base's. Every host of `wasp`'s, `wasp serve` on either server, under IIS too, and `wasp fastcgi`, then listens there, one debugger at a time, answering nothing until an `attach` gives the token, compared in constant time; in production, with a token it cannot read or one too short, or with the port taken, it lets none in and its log says why. `wasp --debug-adapter`, given an `attach` with `port` and `token`, passes its client's messages on to the site and back, so that VS Code and any other client attach as they launch; VS Code's extension, 0.5.0, has "WASP: Attach to a running site". The WASP User Manual's sections 14, 15 and 20, and `Editors/README.md`, say how, and how to give IIS's ASP.NET Core Module and nginx time for a request stopped at a breakpoint. My guesses, which you can change: a site in production that names `"debug"` serves on, letting no debugger in, rather than refusing to start; the token's 16 characters; a site that runs several processes lets a debugger in to the first that starts. Tests: `WaspServeTests` on both of `wasp serve`'s servers: a debugger attached through `wasp --debug-adapter`, stopping a request at a breakpoint while another is served, then gone; another token refused, and a site in production; and the setting's errors, 16 in all. Checks: the Release build of the whole solution, no warnings; `WebLingo.Templates.Tests` 397, `WebLingo.Conformance.Tests` 2,369, `WebLingo.Hosting.Tests` 263, and the VM's load and debugger tests 27, passing; on Windows only. Not tried: under IIS, behind nginx, in VS Code itself, or on Linux. Under IIS it needs this checkout installed with `build.bat`, as administrator, and the site's `"mode": "development"`.
+
+## [DONE] Debugging a Site Where It Runs: Under IIS and FastCGI
+
+A site can be debugged only by having the debugger serve it: `wasp --debug-adapter`, launched without a `program`, serves the site itself (`WebLingoWaspServer.ServeForDebugger`, on Kestrel). A site that IIS runs through the ASP.NET Core Module, or that nginx or Apache reach through `wasp fastcgi`, cannot be debugged where it runs, so a failure that shows only there, under that host, its account, its `web.config` or its web server's configuration, can't be stopped at. The specification's section 5.7 leaves "attaching to running processes" to separate work, and the WASP User Manual's section 20 lists it as not there yet. Make a debugger, VS Code's extension and any client of the Debug Adapter Protocol, attach to a site where it runs: under IIS, under `wasp fastcgi`, and under `wasp serve` too. It should have what a site launched under the debugger has: breakpoints, conditional ones among them, stepping, the call stack and variables, each request a thread of its own. Added by Claude, 2026-11-27, at the owner's request ("this is a real deficiency. Add it to TO-DO"), from the reassessment of production readiness.
+
+To settle when it is taken up, each a question then if the specification leaves it open:
+- How a running `wasp` lets a debugger in: off by default, allowed by the site's `wasp.config`, in development mode only or in production too.
+- How the debugger finds it. IIS may run more than one `wasp` for a site, while a pool recycles, and `mod_fcgid` starts several, so a fixed port may not be enough: a port or a pipe for each process, or a process that tells the debugger where it listens.
+- Who may connect: this machine only, the site's account, a token.
+- What a stopped request does to IIS's and the web server's timeouts, the ASP.NET Core Module's `requestTimeout` and nginx's `fastcgi_read_timeout`. It also affects the site's own request time limit (`WebLingoRequestTimer`), which counts time stopped, though its drain and its send timeout leave it out.
+
+2026-11-27 (Claude): too large to land in one piece: split in two, defined in the specification's section 5.7, "Debugging a site where it runs, parts", each a task below. This task waits for them.
+
+2026-11-27 (Claude): done: its two parts are done, `4e76b62` and `1c7ad3f`. A debugger attaches to a site where it runs, under IIS, behind nginx or Apache through `wasp fastcgi`, or under `wasp serve`, on the same machine, where its `wasp.config` lets one in, in development, with breakpoints, conditions, stepping, the call stack and variables, each request a thread, as when the debugger serves the site itself; the WASP User Manual's section 15 says how. Tested under `wasp serve` on both its servers; not tried by hand under IIS or nginx, or in VS Code itself.
+
+## [DONE] Beta Release, Part 1: Tried as a Beta Tester Would
+
+`Documents/beta-release.md`, section 3, part 1: every package made from `main`; WebLingo's zip and WASP's unpacked, not installed, and the root `README.md`, the getting-started guide and the WASP User Manual's first site followed from them on Windows, and the Linux archive installed in WSL and followed there; every step that fails, or reads wrongly to someone new, fixed. Added by Claude, 2026-11-28.
+
+2026-11-28 (Claude): done (`a5ece4d`, `e15e430`). Every package made from the branch, `package.ps1`'s twelve Windows zips in 339 s, with both editors' extensions, and `package.sh`'s four Linux packages in WSL in 78 s; the README, the getting-started guide's first lesson and the WASP User Manual's first page followed from them, WebLingo's and WASP's x64 self-contained zips unpacked here, not installed, and the x64 archive installed in WSL without `sudo`, then uninstalled: `--version`, `run`, a script by its name, `check` reporting a missing `;` where it is, `wasp run`, and `wasp serve` answering the page and a missing one with a 404, each as the documents say. Fixed, what a tester would have stumbled on: the WASP User Manual's section 1, which said "Until WASP has an installer", now naming the installers first; the README's "Try it", which named no download and not Linux; the getting-started guide's first lesson, which ran `weblingo` without saying to install it; and on Windows no way to install `wasp` without IIS, now `iis-install.wlg iis=no`, `wasp` alone, IIS left as it is, which WASP's readme describes with what the framework-dependent kind then needs, ASP.NET Core's runtime, checked in its `wasp.runtimeconfig.json`. My guess, which you can change: `iis=no`, a parameter of the existing script, as `add-wlg-file-type.wlg`'s `remove=yes` is, rather than a script of its own. Your direction recorded in the specification, the register's "Beta releases" and section 12.1. Checks: no compiled code changed, so no build or test could change; `weblingo check` of `iis-install.wlg`, passing; `iis=no` run unelevated, where it stops as the installers do, and `iis=maybe` refused, but not run as administrator, which copies into `C:\Program Files\WebLingo`. Tried on Windows 11 on x64 and Ubuntu in WSL on x64; the arm64 and x86 packages built, not tried.
+
+## [DONE] Beta Release: Deploying to IIS From the Zips
+
+Found after "Beta Release, Part 1: Tried as a Beta Tester Would" landed: the WASP User Manual's section 17, "Deploying to IIS", says only how to deploy from the repository, by `publish.ps1`, where a tester has the release's zips, whose WASP zip installs `wasp` and IIS's part, `iis-install.wlg`, and adds a site, `add-wasp-site.wlg`. The section to say both, the zips' way first. Added by Claude, 2026-11-28.
+
+2026-11-28 (Claude): done (`4994ebb`). The WASP User Manual's section 17 says first how a server is set up from the release's zips, WebLingo's, then WASP's, whose `iis-install.wlg` turns IIS on, installs the Hosting Bundle where IIS lacks its module and puts `wasp` beside `weblingo`, then the repository's way, as before; and that WASP's `add-wasp-site.wlg` does step 5, a pool of no managed code and a website served by HTTPS under its host's name, as `Scripts/iis.wlg` makes them. Checks: a document alone changed, so no build or test could change. Not tried here: the zips' installation under IIS, which "Beta Release, Part 4: The Release Candidate Tried Here" asks you about.
+
+## [DONE] Beta Release, Part 3: How Testers Report
+
+`Documents/beta-release.md`, section 3, part 3: GitHub's issue forms for a bug and for a question, and `CONTRIBUTING.md`, saying how to report and what is accepted. Added by Claude, 2026-11-28.
+
+**Q1: What testers may send:**
+
+- (a) Reports only, for now: GitHub's issue forms, one for a bug, asking for the version, the platform, the host and what was done, and one for a question; `CONTRIBUTING.md` saying how to report, and that pull requests are not accepted until the project's governance is decided (the specification, section 12.5).
+- (b) Reports and pull requests: `CONTRIBUTING.md` saying how to build and test, and every commit signed off, `Signed-off-by:`, as the Developer Certificate of Origin asks, so that a contributor states that they may give it under MIT; you review and merge each.
+- (c) Reports elsewhere, by mail or a form of yours, nothing public on GitHub: the release notes say where, which you give.
+
+I recommend (a): what a beta needs is its reports, and accepting others' code is a decision about governance and licensing that the specification keeps for later.
+
+A1: (a)
+
+2026-11-28 (Claude): done (`13282e1`), as you answered, A1 (a). GitHub's issue forms, `.github/ISSUE_TEMPLATE`: a bug's, asking for the version, the package, the system, where it runs, what was done, what was expected and what happened; a question's, pointing to the documents first; blank issues off, and a vulnerability sent to GitHub's private reporting (`config.yml`). `CONTRIBUTING.md`, at the root: how to report a bug or ask a question, a vulnerability privately as `SECURITY.md` says, and no pull requests until the governance is decided. `SECURITY.md`'s supported versions now the latest beta and `main`; the README pointing to `CONTRIBUTING.md`; the specification's section 12.4 listing it. The labels the forms give, `bug` and `question`, are the repository's already. Checks: the forms parsed as YAML; nothing compiled changed. Not tried: the forms on GitHub, shown only once `main` is pushed. Found: GitHub's private vulnerability reporting is off for the repository, so that what `SECURITY.md` asks of a reporter cannot be done yet: a task of its own, "Beta Release: Private Vulnerability Reporting Turned On".
+
+## [DONE] Beta Release: The Uninstaller's Administrator Check
+
+Found while uninstalling `build.bat`'s installation here, so that the owner tries the release candidate's installers (the owner's request, 28 November 2026, in chat): `Installers/Windows/uninstall.ps1` checks that its machine part, `-Machine`, runs as administrator with `IsInRole('Administrator')`, which PowerShell calls with the string, an account's name, not the built-in role, so that it is false in an elevated process too, and every uninstall stops with "Machine uninstall failed" before removing anything; since `73f19eb` (20 November 2026), its tests never running `-Machine`. The owner's answer, in chat: "Yes, fix it first", before installing the release candidate, its zips made again with the fix. Added by Claude, 2026-11-28.
+
+Done (Claude, 2026-11-28, `841150b`). `Installers/Windows/uninstall.ps1` asks by the built-in role, `IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)`, in a function of its own, `Test-Administrator`; its tests, `Installers/Windows/tests/uninstall.ps1`, check it with a principal that answers true only when asked so, which the old check fails on any machine, and against the token's own groups; the trap is in `Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account". The release candidate's 12 zips made again from `841150b` by `package.ps1`, in 165 s, exit 0, into `C:\PROJECTS\WebLingo\Installers`, `weblingo --version` giving `WebLingo 0.26 (2026.11.28.846)`, the x64 self-contained zip's `uninstall.ps1` holding the fix.
+
+Checks: the uninstaller's tests pass, Windows PowerShell 5.1, not elevated; the corrected check, in the script that removed `build.bat`'s installation here, ran elevated and passed, where the old one had refused. Not run: the new zip's own `uninstall.ps1 -Machine`, and the tests, elevated, its administrator prompt declined. No .NET code changed, so neither the build nor its tests. Tried on Windows only.
+
+## [DONE] The Build Number Names Its Commit
+
+The owner's request, 28 November 2026, in chat: "add a git commit signature, like -abcdef, at the end of build number to identify the commit the build was made of", so that `weblingo --version` and `wasp --version` print `WebLingo 0.26 (2026.11.28.846-841150b)`, a tester's report naming the build's commit. Added by Claude, 2026-11-28.
+
+Done (Claude, 2026-11-28, `7946ef5`). `weblingo --version` and `wasp --version` print the commit after the build number, its first seven characters, as git abbreviates it, `WebLingo 0.26 (2026.11.28.1320-7946ef5)`: `WebLingo/Directory.Build.targets`' `WebLingoBuildCommit` gives every assembly the SDK's `SourceRevisionId`, which its own git task reads from the repository's files with no git program, as metadata, `Commit`, which `WebLingoCommandLine.Commit` reads and `BuildNumber` adds; the file version stays four numbers, as Windows's version resource needs, and the product version `0.26`, which the uninstaller compares. A build outside a repository has no commit and prints the build number alone. Documented in the specification's register, "Versions" (the seven characters Proposed), section 15.2's command lines, `Documents/implementation.md`, section 5, the language reference, `Documents/beta-release.md`, section 5, and `HANDOFF.md`, "Versions and build numbers", brought up to 0.26.
+
+Checks: the Release build of the whole solution, no warnings; `TheVersionIsTheSolutionsAndComesFirstWithoutArguments`, which checks the line, the same commit in the runtime's assembly, and a commit wherever the build is in a repository, `WaspTests.VersionAndUsageNameWasp`, and `WebLingo.Architecture.Tests`, all passed; `weblingo --version` and `wasp --version` run on the branch and on `main`, each naming HEAD, and a build with `-p:EnableSourceControlManagerQueries=false` printing the build number alone. The release candidate's 12 zips made again from `7946ef5` by `package.ps1`, at the owner's go-ahead, in 177 s, exit 0, into `Installers`: the x64 self-contained WebLingo zip's `weblingo --version` giving `WebLingo 0.26 (2026.11.28.1332-7946ef5)`, its file version `2026.11.28.1332` and product version `0.26`, and the WASP zip's `wasp`, over it, `WASP 0.26 (2026.11.28.1332-7946ef5)`. Tried on Windows only; Linux, and the release workflow's build from a tag, not tried.
+
+## [DONE] Beta Release: Private Vulnerability Reporting Turned On
+
+Found by "Beta Release, Part 3: How Testers Report": `SECURITY.md`, `CONTRIBUTING.md` and the issue forms send a vulnerability to GitHub's private vulnerability reporting, which is off for the repository (GitHub's API gives `"enabled": false`), so that a tester finds no way to report one privately. It is a setting of the repository's, yours to change. Added by Claude, 2026-11-28.
+
+Q1: Whether private vulnerability reporting is turned on:
+
+- (a) You turn it on: the repository's **Settings**, **Advanced Security**, **Enable private vulnerability reporting**; then answer "on" here, and I check it by GitHub's API.
+- (b) I turn it on, in the browser here, where you are signed in to GitHub, by that button.
+- (c) Not for the beta: `SECURITY.md` names another way instead, an address of yours, which you give in A1.
+
+I recommend (b): reports stay private on GitHub, with no address of yours published, and it takes you nothing more.
+
+A1: (a), it's on.
+
+Done (Claude, 2026-11-28, `c8975ae`). Your A1 (a), "it's on", checked: GitHub's API, `/repos/optimax/WebLingo/private-vulnerability-reporting`, gives `{"enabled":true}`, so the way `SECURITY.md`, `CONTRIBUTING.md` and the issue forms name, the **Security** tab's **Report a vulnerability**, is open to testers. `HANDOFF.md`, which said it was off, says so. No code changed, so no build or tests.
+
+## [DONE] WASP Pilot: the Forum in Real Use
+
+Nothing has served real users (`Documents/production-readiness.md`, section 5). Serve the forum example, once "Extensive WASP Example" has built it, to real users for some weeks, after "Request Limits in WASP"; every failure, slow page and missing feature a task of its own. Added by Claude, 2026-11-24, at the owner's request ("Turn all of its recommendations into actionable TO-DO items"), `Documents/production-readiness.md`'s recommendation 7.
+
+Q1: Where: (a) a server of yours, under IIS, reached by its users, deployed by you with the repository's `Scripts`; or (b) this machine, under IIS, used by you alone?
+
+A1: (b)
+
+2026-11-25 (Claude): waits for the forum, "Extensive WASP Example", built; then served under IIS on this machine, for you alone (A1 (b)), its site added by you with the repository's `Scripts`, as administrator.
+
+2026-11-27 (Claude): waits for your answer to Q1 of "WebLingo Forum, Part 10: Deployment": the forum deployed there under IIS on this machine is the one the pilot serves.
+
+2026-11-27 (Claude): the forum is built and served under IIS here, at https://forum.wasp.localhost/ ("Extensive WASP Example" and "WebLingo Forum, Part 10: Deployment", both done), so the pilot can begin, its use yours (A1 (b)).
+
+Q2: How the pilot's failures reach me, so that each becomes a task of its own, as this task asks:
+
+- (a) You use the forum for some weeks, as its administrator and as members you make; and its site keeps a log, `"log": { "file": "../data/logs/forum.log", "level": "warn" }` in `C:\WWW\forum\site\wasp.config`, which I add: a file a day, outside the site, written by `wasp`, each request's runtime error in it with its stack, which I read each time you say "continue todo", each failure a task. What you notice yourself, a slow page, a missing feature, you write into `TO-DO.md`.
+- (b) The same without the log: only what you write into `TO-DO.md` becomes a task, and an error a reader never sees, a production page showing no details, goes unnoticed.
+- (c) Not now: this task deferred, [DEFER].
+
+I recommend (a): a failure a page hides from its reader still reaches a task, for one line of the site's configuration.
+
+A2: (a)
+
+2026-11-27 (Claude): your A2 (a) taken: the forum's `C:\WWW\forum\site\wasp.config` has `"log": { "file": "../data/logs/forum.log", "level": "warn" }`, and the forum was restarted to read it. Its pages answer; the log's folder, `C:\WWW\forum\data\logs`, is made with its first warning or error. The pilot runs from now on, its use yours. At each "continue todo" I read the log, and each failure becomes a task of its own, above this one; this task I leave as it is while it waits for you.
+
+Q3: When the pilot ends:
+
+- (a) After some weeks of your use, as administrator and as members you make: answer "over" here, and I write up what it found and mark it done. Until then, what you notice yourself, a slow page or a missing feature, you write into `TO-DO.md` as a task.
+- (b) Now: I write up what it has found so far, which is nothing yet, and mark it done.
+
+I recommend (a): the pilot is for the failures only weeks of real use find.
+
+A3: (a)
+
+2026-11-28 (Claude): your A3 (a) taken: the pilot runs until you say it is over. Its log has nothing yet: `C:\WWW\forum\data\logs` is not made, no warning or error having been written. It waits for your use, so it stays marked a question, Q4.
+
+Q4: Whether the pilot is over:
+
+- (a) Over: once you have used the forum for some weeks, answer "over" here; I write up what it found and mark it done.
+- (b) Still running: leave A4 empty; I read its log at each "continue todo", each failure a task of its own.
+
+I recommend (b) until you have used it for some weeks.
+
+A4: (a)
+
+Done (Claude, 2026-11-28, `caaa747`). Your A4 (a), "Over", taken: the pilot ended. What it found: the forum served under IIS here, at https://forum.wasp.localhost/, for your own use, from 27 November 2026, its `wasp.config` logging each warning and error to `C:\WWW\forum\data\logs`, which was never made, so that no request failed and no page logged a warning; and nothing you noticed was written into `TO-DO.md`. It ran about a day, not the weeks it was meant for: real use is the beta's testers' now (`Documents/beta-release.md`). The forum's site has failed since `build.bat`'s installation was removed this morning, its files and database kept in `C:\WWW\forum`, until WASP is installed again from the release candidate ("Beta Release, Part 4"). Recorded in `Documents/weblingo-forum.md`, `Documents/beta-release.md`, section 2, and `HANDOFF.md`. No code changed, so no build or tests.
+
+## [DONE] Beta Release, Part 2: The Packages, Their Checksums and the Notes
+
+`Documents/beta-release.md`, section 3, part 2: one way to make a beta's every package from a tagged commit, with a `SHA256SUMS` file beside them, and the release notes, `Installers/release-notes.md`, which the release's page carries. Added by Claude, 2026-11-28.
+
+Q1: The beta's version, which `weblingo --version` prints, the packages' names carry and the tag names:
+
+- (a) Each release its own version: `0.26.0` for this first beta, its tag `v0.26.0`, then `0.26.1`, `0.26.2` for later betas before the next milestone, which still raises it to `0.27.0`; the release marked a pre-release on GitHub and called a beta in its title and notes, nothing in the version saying so. It changes the register's "Versions" only in that a release between milestones raises the third number.
+- (b) The version saying it: `0.26.0-beta.1`, then `-beta.2`, printed by `--version` and in the packages' names, the tag `v0.26.0-beta.1`. It brings back a designation after the version, which the register dropped on 21 November 2026 ("Drop Pre-Alpha").
+- (c) The version left as it is, `0.26.0` until the next milestone, the tag `v0.26.0-beta.1` and the build number telling betas apart. Two betas' packages then have the same names, `WebLingo-0.26.0-win-x64-self-contained.zip`, which a tester downloading the second may take for the first.
+
+I recommend (a): each beta tells itself apart in its packages' names, its tag and `--version` alike, by numbers alone, as you chose when you dropped "pre-alpha".
+
+A1: Each release its own version:  `0.26`, then `0.27`, etc. , its tag `v0.26`, etc. The release marked a pre-release on GitHub and called a beta in its title and notes, nothing in the version saying so. 
+
+Q2: Where a beta's packages are made:
+
+- (a) By CI: a workflow of its own, `.github/workflows/release.yml`, run when a tag `v…` is pushed, which makes every package on GitHub's Windows and Linux machines from the tagged commit alone, writes `SHA256SUMS`, and drafts the release with them and the notes, which you read on GitHub and publish. Trying it before the first beta needs a test tag pushed, `v0.0.0-test`, and its draft deleted after; each push needs your go-ahead.
+- (b) Here: one script makes every package on this machine, Windows's and, in WSL, Linux's, with `SHA256SUMS`, and you upload them to a release you make on GitHub. Nothing new runs on GitHub, but a release then depends on this machine and its state.
+
+I recommend (a): every beta made the same way from its tag, as the specification's section 12.3 asks ("Reproducible releases"), and the draft lets you check it before anyone sees it.
+
+A2: (a)
+
+Q3: Windows's programs unsigned or signed:
+
+- (a) Unsigned for the beta: the readme already says that SmartScreen warns (**More info**, **Run anyway**) and that Smart App Control blocks them. A tester with Smart App Control on can turn it off, which Windows 11 has let be turned on again only by reinstalling, or try WebLingo on Linux or in WSL. Signing comes before a wider release.
+- (b) Signed now: you get a code-signing certificate, Microsoft's Artifact Signing (formerly Trusted Signing) for a monthly fee, or a certificate authority's, after their check of your identity, and every `.exe` and `.dll` of the packages is signed where the packages are made.
+
+I recommend (a): the beta's testers are ones you choose, and a certificate costs money and an identity check that are yours to give.
+
+A3: (a)
+
+2026-11-28 (Claude): built as you answered, on `main` (`26b694c`, and `bcd62f2`, your edits of the notes). A1: the version `0.26`, two numbers, its tag `v0.26`, each release its own, in place of `0.N.0` for a milestone, in `Directory.Build.props`, the specification's register, "Versions", `Documents/implementation.md` and the conformance test of `--version`'s form; my guess, which you can change: it is raised in a commit of its own as a release is made, so that between releases it stays the last one's, the build number telling builds apart. A2: `.github/workflows/release.yml`, run by a tag `v<version>`, which it refuses where `Directory.Build.props` gives another: the twelve Windows zips on GitHub's Windows machine, the four Linux packages on its Ubuntu machine, those for x64 installed, run and removed, `SHA256SUMS`, and a draft pre-release, "WebLingo 0.26, a beta", its notes `Installers/release-notes.md`; run by hand from the Actions tab, the same as the run's artifacts, without a release. A3: unsigned, as the notes say. `Documents/beta-release.md`, section 5, says how a beta is made. Checks: the Release build, no warnings; `WebLingo.Architecture.Tests` 96, `WebLingo.Bytecode.Tests` 75, the conformance tests of the version and of WLBC files 900, and WASP's version test, passing; the Linux packages made as `0.26` in WSL and `Installers/Linux/tests/test.sh` passing on them; the workflow parsed as YAML. Not tried: the workflow itself, which runs only on GitHub, once `main` is pushed.
+
+Q4: Whether I push `main` and try the release workflow, before any tag:
+
+- (a) Yes: I push `main`, then run "Release" by hand from the Actions tab in the browser here, where you are signed in to GitHub. It makes every package, `SHA256SUMS` and the notes as the run's artifacts, without a release, and I read its result.
+- (b) You run it: after my push, **Actions**, **Release**, **Run workflow** on `main`, then answer "run".
+- (c) Not now: the workflow is first tried by the release's own tag, in part 5.
+
+I recommend (a): a fault in it, Visual Studio's extension on GitHub's Windows machine the likeliest, is found before the tag, and nothing is published.
+
+A4: (a)
+
+2026-11-28 (Claude): your A4 (a) taken: `main` pushed, `4994ebb..7946ef5`, at your word in chat, its CI passing on both platforms; "Release" run by hand on `main` from the Actions tab here, Release #1, https://github.com/optimax/WebLingo/actions/runs/46185127634. Waits for the run to end, then I read its result.
+
+2026-11-28 (Claude): the run passed, every job, in about five minutes, with no warnings: the version, `0.26`; the twelve Windows zips on GitHub's Windows machine, Visual Studio's extension built there too (`WebLingo.VisualStudio.vsix`, 7.4 KB), the likeliest fault not found; the four Linux packages, those for x64 installed, run and removed by `test.sh`; `SHA256SUMS` and the notes; and the release step skipped, as a run by hand does. Its artifacts, kept 90 days: `packages-windows`, 203 MB, `packages-linux`, 197 MB, and `release`, 2.9 KB, the checksums and the notes. Recorded in `HANDOFF.md` (`f6256bb`). One difference from the zips made here: WASP's self-contained zips for x86 and arm64 are 14.1 and 14.3 MB there, 12.2 and 12.4 MB here, while their x64 one, and every WebLingo zip, are the same size both ways. A WASP zip holds what `wasp`'s publish has that `weblingo`'s has not, or has otherwise, so there about 2 MB of files differ between the two publishes that here are the same; the log does not say which. It works either way, since `iis-install.wlg` checks the installation against the WASP zip's own `wasp-needs.json`, but it may be files of WebLingo's replaced by WASP's own copies on those machines, which nothing here tries.
+
+Q5: Whether I find out which files those are, before the tag:
+
+- (a) I download the run's `packages-windows` artifact, 203 MB, a zip of the twelve zips, from the run's page on GitHub (https://github.com/optimax/WebLingo/actions/runs/46185127634), through the browser here, where you are signed in, into a folder of its own in my scratchpad, and compare the WASP zips' files with those made here; a fault becomes a task before the tag, and the download is deleted after.
+- (b) Not now: the tag's run makes the release's packages again; WASP's x86 and arm64 zips go out as they are, unexplained, x64's, which match, being the ones tried here.
+
+I recommend (a): an x86 or arm64 tester's WASP is otherwise the one package nobody has looked inside, and the download is the run's own, nothing published.
+
+A5: (a)
+
+Done (Claude, 2026-11-29). Your A5 (a) taken: the run's `packages-windows` downloaded through the browser here, 202,794,507 bytes, its SHA-256 the one GitHub gives for the artifact (`0ca6fdbd…f623f67`), moved from the browser's Downloads folder into a folder of its own in my scratchpad, read there without extracting anything, and deleted after. The 2 MB: WASP's self-contained zips for x86 and arm64 hold 199 files there, 162 here, the 37 more every assembly of WebLingo's, its standard modules and `windows/com.dll`, since on GitHub's machine those two WASP publishes began a minute after WebLingo's and took the next minute's build number, every file of WebLingo's then differing; every other file, and every other zip, the same both ways but for the build's own bytes. A fault, made the task "One Build Number for a Run of the Packages", before the tag. What part 2 built, the workflow, its packages, checksums and notes, works, as its run by hand showed (`f6256bb`).
+
+## [DONE] One Build Number for a Run of the Packages
+
+Found by "Beta Release, Part 2", your A5 (a), 2026-11-29: `Installers/Windows/package.ps1` publishes WebLingo, then WASP, for each architecture and kind, and each `dotnet publish` takes its build number from the minute it runs (`WebLingo/Directory.Build.props`). Where WASP's publish begins in the next minute, as on GitHub's machine for x86 and arm64, self-contained (WebLingo's `2026.11.28.2014`, WASP's `2026.11.28.2015`; arm64's `.2015` and `.2016`), every assembly of WebLingo's is built again with another file version, its bytes then differing, and the script puts all 37 of them, `weblingo.dll`, the compiler, the VM, `std/` and `windows/com.dll`, into WASP's zip as WASP's own: the 2 MB. A tester's WASP then replaces WebLingo's installed files with others a minute newer, which the uninstaller's inventory, WebLingo's, no longer matches, so that it keeps them as changed files. Here each pair fell within a minute, by chance. The fix: one build number for a run, given to every publish (`-p:BuildStamp`), in `package.ps1` and `Installers/Linux/package.sh`, and the release workflow giving both of its machines one, so that a release's every package names the same build. Added by Claude, 2026-11-29.
+
+Done (Claude, 2026-11-29, `3508093`). `Installers/Windows/package.ps1` gives every publish of a run one build number, the run's start, as `Directory.Build.props` makes it, `-BuildStamp` naming another, four numbers or refused; `Installers/Linux/package.sh` the same, `--build-stamp`; and `.github/workflows/release.yml`'s first job one for both its machines, passed to both scripts, so that a release's every package names one build (my choice, easy to change: one for the release, rather than one for each machine). Recorded in `Documents/implementation.md`, section 5, `Documents/beta-release.md`, section 5, and `HANDOFF.md`, "Versions and build numbers". Checks: `package.ps1` run here into my scratchpad, its twelve zips each `2026.11.29.1603`, WebLingo's and WASP's alike, every WASP zip self-contained 162 files, x86's 12.8 MB and arm64's 13.0 MB, framework-dependent 19, none holding a file of WebLingo's but ASP.NET Core's newer libraries, as before, the zips deleted after; `-BuildStamp 1.2.3` refused before anything is made; `package.sh` run in WSL, its four packages in 67 s, every assembly checked `2026.11.29.1605`, `--build-stamp 1.2.3` refused; the workflow parsed as YAML, and its version step run in WSL, giving `0.26` and the stamp, and still refusing a wrong tag. No C# changed, so no solution build or tests beyond the publishes, which built every shipped project in Release with no warnings. Not tried: the workflow itself on GitHub, which runs at its next run by hand or the tag's. The release candidate's zips in `Installers`, which you are installing, are left as they were: each of their pairs fell within one minute, so that they hold no such files.
+
+## [DONE] Beta Release, Part 4: The Release Candidate Tried Here
+
+`Documents/beta-release.md`, section 3, part 4: the candidate's zips installed on this machine as a tester installs them, and its sites tried under IIS. Added by Claude, 2026-11-28.
+
+Q1: Whether you will install the release candidate on this machine, once part 1 has made it:
+
+- (a) Yes: when its note here says it is ready, you run its `Install WebLingo.bat`, then WASP's `iis-install.wlg` as administrator, as its readme says, over what `build.bat` installed; I then try the example sites and the forum under IIS, and a debugger attached to a running site. `build.bat`, run again after, puts back the checkout's build.
+- (b) No: the beta goes out tried by CI on Linux, in WSL, and under `wasp serve` here; IIS only as `build.bat` installs it, through other scripts than a tester's zip uses.
+
+I recommend (a): it is the one way to try what a tester on Windows runs, and IIS is WASP's first host (WL-H009).
+
+A1: (a)
+
+2026-11-28 (Claude): the release candidate is made, from `main` at `13282e1`, version `0.26`, by `Installers/Windows/package.ps1`, the script the release workflow runs: its zips are in `C:\PROJECTS\WebLingo\Installers`, `WebLingo-0.26-win-<processor>-<kind>.zip` and `WASP-0.26-…`. What `build.bat` installed here is framework-dependent; a tester most likely takes the self-contained zips, so those are the ones to install, over it. WebLingo's installer stops while IIS's sites run `wasp` from its folder, as its readme says, so IIS is stopped for it, and started again before WASP's, which stops and starts the sites' pools itself.
+
+Q2: The release candidate installed, as a tester installs it:
+
+- (a) You install it now, then answer "installed":
+  1. Open a console as administrator, and run `iisreset /stop`.
+  2. In `C:\PROJECTS\WebLingo\Installers`, extract `WebLingo-0.26-win-x64-self-contained.zip` (right-click, **Extract All…**), and double-click **Install WebLingo.bat** in the extracted folder, from your usual account, choosing as you like; approve the administrator prompt.
+  3. In the administrator console, run `iisreset /start`.
+  4. Extract `WASP-0.26-win-x64-self-contained.zip` there too; in the administrator console, `cd /d C:\PROJECTS\WebLingo\Installers\WASP-0.26-win-x64-self-contained`, then `weblingo run iis-install.wlg`.
+- (b) Not now: the beta goes out without it, IIS tried only as `build.bat` installs it.
+
+I recommend (a). I then try the example sites and the forum under IIS, and a debugger attached to a site in development; `build.bat`, run after, puts the checkout's build back.
+
+A2:  (a)
+
+2026-11-28 (Claude): your A2 (a) taken. Since it was asked, `build.bat`'s installation was removed, at your request in chat, so that you install the candidate as a tester does: `C:\Program Files\WebLingo` and its PATH entry, VS Code's and Visual Studio's extensions and the `.wlg` file type gone, IIS's sites, their pools, `C:\WWW` and the ASP.NET Core Module kept, the sites failing until WASP is installed again. Removing it found the uninstaller's administrator check never true, fixed (`841150b`); and `weblingo --version` now names the build's commit (`7946ef5`). The candidate's zips are made again from `7946ef5`, in `C:\PROJECTS\WebLingo\Installers`, printing `WebLingo 0.26 (2026.11.28.1332-7946ef5)`; nothing is installed yet. With nothing running from the installation's folder, IIS needs no stopping.
+
+Q3: Whether the release candidate is installed:
+
+- (a) You install it, then answer "installed":
+  1. In `C:\PROJECTS\WebLingo\Installers`, extract `WebLingo-0.26-win-x64-self-contained.zip` (right-click, **Extract All…**), and double-click **Install WebLingo.bat** in the extracted folder, from your usual account, choosing as you like; approve the administrator prompt.
+  2. Extract `WASP-0.26-win-x64-self-contained.zip` there too; open a new console as administrator, so that it sees the new PATH, then `cd /d C:\PROJECTS\WebLingo\Installers\WASP-0.26-win-x64-self-contained` and `weblingo run iis-install.wlg`.
+- (b) Not now: the beta goes out without it, IIS tried only as `build.bat` installed it.
+
+I recommend (a): it is the one way to try what a tester on Windows runs. I then try the example sites and the forum under IIS, and a debugger attached to a site in development.
+
+A3: (a) I will install it.
+
+Done (Claude, 2026-11-29, `a4fe7de`). The candidate, made from `0d59f38`, its x64 framework-dependent zips, installed by you with their `Install WebLingo.bat` and `Install WASP.bat`. Under IIS, over HTTPS: every page linked from the three examples' home pages, two levels deep, 55 in all, and 16 of the forum's as a visitor sees them, its boards, a topic, a member's page, sign-in, sign-up and a search, every one 200, the forum's plugins loaded by `Module.import` among them. A debugger attached to example1 where it runs, its `wasp.config`'s `"debug"` turned on in development for the trial, through the installed `wasp --debug-adapter`'s `attach`: a request stopped at a breakpoint in `index.wasp`, its variable shown, went on to a 200 once continued, and the debugger detached; example1's `wasp.config` was put back after and the site restarted, its debug port closed. example2 failed first with a 500, not the runtime's doing: the examples deployed in `C:\WWW` were copies of 18 November, `.wl` handlers among them, example2's calling `write` without the import it has needed since; the three were brought up to the repository's, their databases kept, the old `.wl` files removed. Found and fixed while installing it: `a953dd3`, `cafba79` and `0f6dfde`; added at your request, `Install WASP.bat` (`0d59f38`). Pushed at your word with them (`a4fe7de`), CI passing on Windows and Linux, the Linux installer's job among them. Recorded in `HANDOFF.md`. Not tried here: the self-contained zips, and those for x86 and arm64.
+
+## [DONE] A COM `foreach` Ended With `null` Given `hasNext`
+
+Found in "Beta Release, Part 4", 2026-11-29: WASP's `iis-install.wlg`, run by you as administrator, by `weblingow` in a console of its own, waited for the `weblingo` running it to leave the installation (fixed, `a953dd3`), calling `Scripts/windows.wlg`'s `runningFrom` about 60 times, a `foreach` over WMI's processes, a COM collection. It wrote a stray `ComObject {}` between stopping and starting the pools, which no line of the scripts writes, and ended with `windows.wlg(112,29): ERROR WL3006 (MemberError): Null has no member 'hasNext'`: the iterator `foreach` keeps was `null`. A value the VM holds turning into another is what a value freed too early does (`Documents/implementation.md`, section 11, "A Value Just Made Is No Root"), or a frame resumed wrongly. Not reproduced here without elevation, by `weblingo` or `weblingow`, with the same loop, the pools' stops and starts with `echo` for `appcmd`, nor by a trial build whose heap collects every 16 units. Added by Claude, 2026-11-29.
+
+Q1: Whether you run a diagnostic as administrator, so that I can find it:
+
+- (a) Yes: I put a script beside the installer's, `C:\temp\diagnose.wlg`, which repeats the installer's wait and its pools' stops and starts, `appcmd` replaced by `echo`, changing nothing, each step logged to a file; you run it as you ran the installer, from an administrator console, and answer "run"; I read its log.
+- (b) Not now: the fixed installer no longer waits, so it no longer reaches that loop; the fault waits until something meets it again.
+
+I recommend (a): a value turning into another is the runtime's fault, not the script's, and could show in a site's pages too.
+
+A1: (a)
+
+Done (Claude, 2026-11-29, `cafba79` and `0f6dfde`). Your A1 (a) is no longer needed: the fault was found without a diagnostic, by repeating the installer's IIS path here without elevation, its `Module.import("./iis.wlg")` among it, which my earlier tries had left out. Two faults of the runtime's, not the script's. The VM called the built-in of a native member of a module joined while the program runs by the module's own count (`WebLingoFunction.NativeBuiltin`, which `TryLink` did not move), so that `iterate()` on a COM collection ran whichever of the program's built-ins was there, `writeLn`, which wrote the `ComObject {}` and gave `null` as the iterator (`cafba79`). And the classes such a module tells its native modules, `ComObject` and `ComEnumerator` among them, were no roots, and were freed once its top level had ended, "The object was collected while in use" (`0f6dfde`). Each has a test in `NativeModuleTests` that fails without its fix, and a trap in `Documents/implementation.md`, section 11, "A Module Joined While the Program Runs Moves Every Index It Holds". The installer then ran through, by you, under IIS. A site whose pages `Module.import` a module that uses a native class could have met either.
+
+## [DONE] WebLingo Forum
+
+- It should say Powered by WASP at the bottom.
+- The forum name should be WASP Forum.
+
+![pasted](<TO-DO.images/pasted.png>)
+
+- Change the header to resemble the attached mockup.
+
+Done (Claude, 2026-11-30, `4cd17df`). The forum's name is WASP Forum by default (`site/lib/settings.wlg`, the sender of its mail too), a forum whose administrator gave it a name keeping theirs; its foot says "Powered by WASP" (`forum.poweredBy`), the example client Acme's own foot as it was. The header as the mockup has it: the name and its description, and on the right Members, the member's own name in a chip and Sign out, or Sign in and Sign up for a guest; under them a band, a shade darker, left-aligned: Search, a client's own links, Private, Profile, Moderation and Administration, labelled as the mockup labels them, the private messages' pages keeping "Private messages" and their other texts. Each link is a rounded tab with an icon, the page's section lit. Not copied: the mockup's two weights in the name, "WASP" light and "Forum" bold, which I took for the editing of the picture, the name being one setting, written in one weight. `ForumTests`, the nginx test and the forum's own tests pass; tried in a browser at desktop and phone widths, on Windows only, Linux not tried until a push. Not yet in the forum IIS serves from `C:\WWW\forum`, whose database keeps no name of its own, so that it shows WASP Forum once its files are copied.
+
+## [DONE] Commands Run by `weblingow` Without a Console End With 0xC000013A
+
+Found 2026-11-29, looking for the task above: `weblingow`, its output piped, so that it makes no console, ran `Scripts/windows.wlg`'s `run("echo Started")`, `WScript.Shell`'s `Exec` of a `cmd.exe`, 200 times, and 41 of the `cmd`s ended with 0xC000013A, `STATUS_CONTROL_C_EXIT`, having written nothing; `weblingo`, 0 of 200. A script `weblingow` runs without importing `std:console`, double-clicked, has no console either, so that its commands may fail so. To find whether it is WebLingo's or Windows's doing, and what a script or `weblingow` does about it. Added by Claude, 2026-11-29.
+
+Done (Claude, 2026-11-30, `72ab0ac` and `60de276`). Windows's doing, not WebLingo's: of 60 `cmd.exe /c echo Started`s through `WScript.Shell`'s `Exec`, 14 ended so under `weblingow`, 8 under Windows's own `wscript.exe`, a program of Windows's without a console as `weblingow` is, and none under `weblingo` in a console. A console program that a process without a console starts so gets a console of its own from Windows, a window that flashes, and about one in five of those ended with `STATUS_CONTROL_C_EXIT` before the command ran. What a script does about it: start its programs through `std:process`, which makes them with no window, 60 of 60 under `weblingow`, in 3.4 s against 14. `Scripts/windows.wlg`'s `run` does so now, the command reaching `cmd.exe` in a variable of the process's environment, so that `cmd.exe` reads its quotes, `%names%`, pipes and `&` as before; and `runningFrom`, which found the script's own process by an `Exec`'s `cmd`, finds it through a PowerShell `std:process` starts, and is `async`, its four callers awaiting it. `weblingow` itself is unchanged: a script that does not import `std:console` runs without a console by design. Tried here: every script checks; `run` on quoted paths, `%names%`, a pipe, `&`, `^`, an exit code and a missing program, under `weblingow` and `weblingo` alike; `iis-install.wlg` and `install-weblingo.wlg` unelevated, each stopping at its administrator's check; none run as administrator since. The trap is in `Documents/implementation.md`, section 11, "A Console Program Started Without a Console Gets One of Its Own".
+
+## [DONE] Home Link in WASP Forum
+
+![pasted-2](<TO-DO.images/pasted-2.png>)
+
+Move the Home link to the menu bar and add an icon.
+
+Done (Claude, 2026-11-30, `ce8706d`). Changed by your word in the chat, the same day: "The home link is a breadcrumb. Keep the breadcrumbs where they are, Just make them look more like breadcrumbs." So the trail stays above the page, and reads as breadcrumbs: Home with a house, each page above this one, then the page itself, by its title, in bold and not a link, a chevron between each step; on the front page, Home alone, not a link. It is marked up as breadcrumbs are, a list, the page itself `aria-current="page"`, the chevrons drawn by the CSS, so that a screen reader reads the steps and not the marks between them. Files: `site/includes/crumbs.wasp`, `site/css/forum.css`; `Documents/weblingo-forum.md` says so. Tried in the browser on a trial copy, at a desktop's width and a phone's: the front page, a board and a topic. Checks: the forum's tests, `ForumTests` on SQLite, SQL Server, MySQL and PostgreSQL and under nginx, 7 of 7, their three checks of the trail changed to its new markup, and the forum's own, 71 of 71. Tried on Windows only. The IIS forum, `C:\WWW\forum`, still has the old trail until you say to copy it.
+
+## [DONE] Forum Content Pages
+
+The content pages, starting with the Home page, and including all others, are too airy; there is too much whitespace and padding, wasting valuable real estate.
+
+On the other hand, the font being used is too small.  Make it bigger, more suitable for mobile screens. 
+
+Done (Claude, 2026-11-30, `de098cd`). The type: the page's root a size larger than the browser's, 17 px, and 18 px on a phone, every size following it, so that the notes, counts, dates and trail, 14 px before, are 15 px, and 16 px on a phone. The whitespace: the column 76 rem wide, 1292 px, where it was 1024, so that a wide screen's margins are narrower; the padding of the boards' and topics' tables, the posts, the forms and the boxes about a third less, and so the space between boxes, under headings and around the trail and the footer; a phone's side margins 8 px. The header is as it was, but its column's width, which matches the page's. Only `site/css/forum.css` changed; `Documents/weblingo-forum.md` says so. Tried in the browser on a trial copy, at 1440 px wide and a phone's 375: the front page and a topic, their sizes read from the page. Checks: `ForumTests`, 7 of 7, its check that a client's site serves its base's stylesheet reading the new `h1` rule, and the forum's own tests, 71 of 71. Tried on Windows only. The IIS forum, `C:\WWW\forum`, still has the old look until you say to copy it.
+
+## [DONE] Close a Topic in Forum
+
+Allow the administrator and forum moderator to close the comments section on a topic. This will frequently be related to pinning a topic.
+
+2026-11-30 (Claude): the forum closes topics already, since `3a0d18b`, calling it locking: "Lock" (or "Unlock") under
+"Moderate this topic" on a topic's page, for its board's moderators and every administrator. A locked topic says "This
+topic is locked: it takes no more replies.", shows no reply form to members, is tagged "Locked" on its board, and its
+posts can no longer be edited by their authors; its moderators can still reply and edit, to add news to an announcement.
+Closing it as it is started is the question under "Pin a Topic in Forum". What is left is its name.
+
+Q1: What the forum calls it:
+
+- (a) "Lock" as now: "Lock" and "Unlock", a topic "Locked", as phpBB, XenForo and Reddit call it; this task closed as
+  done.
+- (b) "Close" as your task calls it: "Close" and "Reopen", a topic "Closed", "This topic is closed: it takes no more
+  replies.", as Discourse calls it; the texts in `site/texts/en.wlg` and the forum's document changed, nothing else.
+
+I recommend (a): it is what most forums' members know, and "closed" is sometimes taken for hidden or deleted.
+
+A1: (a)
+
+Done (Claude, 2026-11-30). Your A1 (a) taken: the forum keeps "Lock" and "Unlock", a topic "Locked", as built since `3a0d18b`, so nothing changed here. A topic locked as it is started is "Pin a Topic in Forum"'s, its box named "Locked" to match.
+
+## [DONE] Members List
+
+The list of Members should only be visible to actual registered members. It should not be visible to guests.
+
+Done (Claude, 2026-11-30, `214a777`). A guest asking for the list of members, `/members`, is sent to sign in first, and back to it after, as for private messages; the header offers "Members" to a member alone. A guess, which the forum's document marks so: a member's own page, `/members/member`, goes with the list, members alone seeing it too, since it shows when they joined, were last seen, their posts and their signature, and a guest could otherwise go through them by number; a post still names its author, whose name a guest may follow to sign in. Say if a member's page should stay open to guests. Files: `site/lib/pages.wlg`, `site/members/index.wasp` and `member.wasp`, `site/includes/header.wasp`; `Documents/weblingo-forum.md`. Checks: `ForumTests`, 7 of 7, which now sends a guest to both pages and checks the header for a guest and a member, its check of a member's avatar on their page made as Bob, a member, and the forum's own tests, 71 of 71. Tried on Windows only. The IIS forum, `C:\WWW\forum`, does not have it until you say to copy it.
+
+## [DONE] Pin a Topic in Forum
+
+Make it possible for an admin and moderator to pin a topic in a forum, making it permanently appear at the top of topics within a forum, as "pinned".
+
+2026-11-30 (Claude): the forum pins topics already, since `3a0d18b` (WebLingo Forum, part 4, its moderation). On a
+topic's page, its board's moderators and every administrator have "Moderate this topic", folded under the topic's
+"Reply", which opens on "Lock", "Pin" (or "Unpin"), "Delete the topic" and "Move to". A pinned topic is listed first on
+its board, at the top of its first page, tinted and tagged "Pinned"; the forum's log records who pinned it. Tried here, on a trial
+copy, as its administrator: the welcome topic the setup makes is pinned so, and its tools offer "Unpin". What is left
+is whether a topic can be pinned as it is started, which is what your "Close a Topic" says goes with it.
+
+Q1: Whether a moderator pins a topic, and closes it, as it is started:
+
+- (a) Yes: the "New topic" form gives its board's moderators and the administrators two boxes, "Pinned" and "Closed to
+  replies", so that an announcement is posted pinned and closed at once, rather than posted and then pinned and closed
+  from its page; members see no boxes.
+- (b) No: a topic is pinned and closed from its page only, as now; this task closed as done.
+
+I recommend (a): an announcement is the topic most often pinned and closed, and it takes one step instead of three.
+
+A1: (a)
+
+2026-11-30 (Claude): your A1 (a) taken, the second box named "Locked" rather than "Closed to replies", since your A1 (a) under "Close a Topic in Forum" keeps the name "Lock".
+
+2026-11-30 (Claude): queued behind "Members List", which you put above it.
+
+Done (Claude, 2026-11-30, `6dc0e5a`). The "New topic" form gives its board's moderators and the administrators a "Moderation" box of two choices, "Pinned: listed first on its board" and "Locked: only its moderators may reply"; a preview keeps them; posted, each is the moderation's own pin and lock, logged as the moderator's, so that an announcement is posted pinned and locked in one step. A member sees no boxes, and what a member's form sends for them anyway is ignored. Files: `site/lib/writing.wlg`, `site/components/post-form.wasp`, `site/post/new.wasp`, `site/texts/en.wlg`, `site/css/forum.css`; `Documents/weblingo-forum.md`. Tried in the browser on a trial copy, as its administrator: the form's box. Checks: `ForumTests`, 7 of 7, with a step of its own, last since it adds topics: the boxes for Anna and none for Bob, a preview, the topic first on its board, tagged "Pinned" and "Locked", taking Anna's reply and not Bob's, the log, and Bob's ticks ignored; and the forum's own tests, 71 of 71. Tried on Windows only. The IIS forum, `C:\WWW\forum`, does not have it until you say to copy it.
+
+## [DONE] Topic and Forum Visiblity
+
+Make it possible to designate a forum "members only" in which case it is only visible to registered members of the board. Admins and forum moderators can choose to do so.
+
+Done (Claude, 2026-11-30, `e9b63ae`), "forum" read as a board, as your other tasks use it. The administrator could already hide a board from guests, by unticking the guests' "See" and "Read" in the board's permissions, under Administration, and no moderator could. Now a board's page gives its moderators and the administrators "Moderate this board", whose switch, "Make it members only" or "Open it to guests", takes the guests' "See" and "Read" on that board away, or gives them back as a new board's guests have them, the same permissions the administrator's grid sets, which shows the change; their other permissions are kept. A guest then sees the board nowhere, neither on the front page nor by its address, nor any of its topics; a member sees it tagged "Members only"; the log records each change, by whom, with the board's name. Files: `site/board.wasp`, `site/mod/board.wlg`, new, `site/lib/moderating.wlg`, `moderation.wlg`, `permissions.wlg`, `pages.wlg`, `site/texts/en.wlg`; `Documents/weblingo-forum.md`. Checks: `ForumTests`, 7 of 7, with a step of its own, last: the switch for Anna, none for Bob, who moderates nothing, and his post refused, the board gone for a guest, kept for Bob, the log, and the board opened again; and the forum's own tests, 71 of 71. Tried on Windows only. The IIS forum, `C:\WWW\forum`, does not have it until you say to copy it.
+
+## [DONE] Marketing Campaign for WebLingo and WASP
+
+Design a step-by-step plan to announce and promote the products. Put it in `Documents\marketing-plan.md`.
+
+Done (Claude, 2026-11-30, `36ca9d3`): `Documents/marketing-plan.md`, which `Documents/implementation.md` lists among the documents. What there is to announce, and what not to claim; whom it is for, owners of classic ASP sites first, whose VBScript Microsoft is deprecating; the message; what to have ready before announcing, the beta published, the first five minutes tried again, a website on `weblingo.dev`, a live demo of WebLingo Forum, three articles, a video, the name cleared and signing weighed; a private beta of 10 to 20 chosen testers; the launch day, its channels and their order; the three months after; what to measure, from GitHub's download counts on; and, in its section 9, what you decide: when, who speaks, the website, the demo, spending, pull requests and the goals. A plan of mine from what the repository says, not researched channel by channel: each channel's rules are to be read before posting there.
+
+## [DONE] Sign Up Reveals Too Much
+
+![pasted-3](<TO-DO.images/pasted-3.png>)
+
+The message as it stands, reveals that a particular email has an account on the board.
+
+Done (Claude, 2026-11-30, `fcbdcd9`). Signing up with an address that is a member's now gets the same answer as a new address, "We sent a link to … Open it within 48 hours to confirm your address.", and the member is mailed instead, "You have an account on … already", with links to sign in and to choose a new password; no account is made. So the page tells nobody whose an address is, as the page for a forgotten password already did not. A name taken is still said, "That name is someone's already.", since members' names are public on every post. One case cannot be hidden: where the forum's settings confirm no address, a new member is signed in at once, which a member's address cannot be, so that the page says the address is taken there. Files: `site/lib/accounts.wlg`, `site/lib/mail.wlg`, `site/texts/en.wlg`; `Documents/weblingo-forum.md`, section 3.4. Checks: `ForumTests`, 7 of 7, signing up with Anna's address last, the answer, her mail and no account made checked, and the forum's own tests, 71 of 71. Tried on Windows only. The IIS forum, `C:\WWW\forum`, does not have it until you say to copy it.
+
+## [DONE] Topic and Forum Off-line
+
+Make it possible for the forum moderator to take topics off-line (completely hide them), and bring them back as needed.
+
+Make it possible for the administrator to do the same, as well as take the entire forum off-line, and bring it back.
+
+2026-11-30 (Claude): a topic is taken off-line already, under another name, since `3a0d18b`: "Delete the topic", under
+"Moderate this topic" on its page, for its board's moderators and every administrator. The topic and its posts are
+kept, hidden from everyone else, on its board, in search and by its address, and its board's counts leave it out; its
+moderators still see it, marked "This topic is deleted: only its board's moderators see it.", and bring it back by
+"Restore the topic", there or from the moderation log. So the moderators' part, and the administrators' "the same", are
+there; what is open is their name, and what the administrator's "entire forum" is.
+
+Q1: What taking a topic off-line is called:
+
+- (a) "Take off-line" and "Bring back on-line", a topic "Off-line", "This topic is off-line: only its board's moderators
+  see it.", as your task calls it; the texts, the log's words and the forum's document changed, nothing else.
+- (b) "Delete the topic" and "Restore the topic", as now; nothing changed.
+
+I recommend (a): "delete" says the topic is gone for good, which it is not, and which may be why it was not found.
+
+A1: (a)
+
+Q2: What the administrator takes off-line as "the entire forum":
+
+- (a) One board, as "forum" means a board in your other tasks, "forum moderator" a board's: an administrator takes a
+  board off-line from its page, hidden from everyone but the administrators and its moderators, its topics with it, as a
+  topic is, and brings it back there.
+- (b) The whole site, as phpBB's "Disable board" does: an administrator takes it off-line from Administration, with a
+  message of their own, every page then answering everyone else 503 with that message, signing in still open so that
+  the administrators keep using it; brought back there.
+- (c) Both: (a) and (b).
+
+I recommend (a): it is how "forum" reads in your tasks; the whole site's maintenance mode, (b), can be a task of its
+own when you want it.
+
+A2: (a)
+
+Done (Claude, 2026-11-30, `e1a58b6`), as your A1 (a) and A2 (a) have it. A topic: "Moderate this topic" offers "Take off-line" and "Bring back on-line", in place of "Delete the topic" and "Restore the topic", which did the same, its page saying "This topic is off-line: only its board's moderators see it.", the log "Took a topic off-line" and "Brought a topic back on-line". A board: an administrator's "Moderate this board" offers "Take off-line" and "Bring back on-line" too; while it is off-line, only the administrators and its moderators see it, or any of its topics, on the front page, by its address, in search, and it is tagged "Off-line" for them; each change is logged. The boards off-line are a setting, `offlineBoards`, beside `boardsWithoutViews`, so that no table changes and no database needs upgrading, the IIS forum's included; the permissions each request loads take everything on such a board from everyone else. A member's own "Delete your post" keeps its words. Files: `site/board.wasp`, `site/components/board-row.wasp`, `site/lib/permissions.wlg`, `moderation.wlg`, `moderating.wlg`, `administration.wlg`, `settings.wlg`, `forum.wlg`, `pages.wlg`, `site/texts/en.wlg`; `Documents/weblingo-forum.md`. Checks: `ForumTests`, 7 of 7, with a step of its own, a guest and Bob losing the board and its topics and getting them back, and its moderation step's words; and the forum's own tests, 72 of 72, a new one for an off-line board's permissions. Tried on Windows only. The IIS forum, `C:\WWW\forum`, does not have it until you say to copy it.
+
+## [DONE] macOS Support, Part 1: CI on macOS
+
+`Documents/macos-support.md`, section 3, part 1: CI's build-and-test job on `macos-latest` too, and what fails there
+fixed, each fix tried there. Added by Claude, 2026-11-30.
+
+2026-11-30 (Claude): the job's platforms have `macos-latest` on the branch `claude/macos-support` (`1df8a4d`), not on
+`main`, so that `main`'s CI stays green until macOS passes; `Documents/implementation.md` lists macOS among CI's
+platforms there. Nothing has been built or run on a Mac yet, and there is none here: CI is where it is tried. What I
+expect to fail, from the code: a program's descendants left running by `std:process`, which has no macOS way of
+stopping them, and tests written for Linux that mean any system but Windows.
+
+Q1: Whether I push the branch `claude/macos-support` to GitHub, so that CI runs it on macOS:
+
+- (a) Yes, and again as often as its fixes need: that branch alone, never `main` without your word, each run's result
+  written here; the branch then lands on `main` locally, for you to push.
+- (b) Yes, this once: I ask again before each later push.
+- (c) Not now: the part waits.
+
+I recommend (a): finding and fixing what fails on a Mac will take several runs, each a push, and `main` is untouched.
+
+A1: (a)
+
+Done (Claude, 2026-12-01, `22d9530` and `47e1781`, on `main`, not pushed). The branch `claude/macos-support` pushed at your A1 (a): CI's build and test on `macos-latest` passed on its first run, the whole suite built and run on Apple silicon (run 46567916715). What it did not test: `std:process` ran a program through .NET's `Process` there, leaving its descendants running, and the test of it returned early on macOS. Fixed (`47e1781`): Linux's way, a process group killed whole, serves macOS too, renamed `UnixProcessCapture`, macOS making its pipes without `pipe2` and duplicating a descriptor with its own constant; the test runs on macOS, its launcher waiting as `ps` tells it, macOS having no `/proc`; passed there (run 46568866887). The branch's commits were then put on `main` by cherry-pick, as Claude's; the branch on GitHub may be deleted once `main` is pushed.
+
+## [DONE] macOS Support, Part 2: The Package
+
+`Documents/macos-support.md`, section 3, part 2: `weblingo-<version>-osx-arm64.tar.gz` and `…-osx-x64.tar.gz`, with
+`install.sh`, `uninstall.sh` and a readme saying how to allow an unsigned download, tried on CI's macOS machine, and
+made by the release workflow with the others. Added by Claude, 2026-11-30.
+
+2026-11-30 (Claude): waits for part 1, whose pushes it will share.
+
+Done (Claude, 2026-12-01, `7785cbd`, on `main`, not pushed). `Installers/macOS/package.sh`, run on macOS, makes `weblingo-<version>-osx-arm64.tar.gz` and `…-osx-x64.tar.gz`, self-contained, signed ad hoc by .NET's SDK as Apple silicon needs, otherwise unsigned, as your A2 (a) of "macOS Support" has it, with Linux's `install.sh` and `uninstall.sh` and a readme of its own saying how to lift the quarantine macOS puts on a download. `tests/test.sh` installs the one for the Mac's processor as root and in the account's folders, runs `weblingo`, a script by its name and `wasp`, checks the programs' signatures and removes it; CI's new `macos-installer` job makes and tries the arm64 one, passing on its first run (46569158300). The release workflow makes both and tries one, its packages eighteen from 0.27. Not tried: the x64 archive, on an Intel Mac, and the release workflow itself, which runs only from a tag or by hand.
+
+## [DONE] macOS Support, Part 3: The Documents
+
+`Documents/macos-support.md`, section 3, part 3: the release notes, the root `README.md`, the getting-started guide
+and the WASP User Manual say what macOS has, and how a site is served there. Added by Claude, 2026-11-30.
+
+2026-11-30 (Claude): waits for parts 1 and 2.
+
+Done (Claude, 2026-12-01, `74e9e12`, on `main`, not pushed): the release notes' table of macOS's archives and how to allow one; the root `README.md`'s "Try it", the getting-started guide and the WASP User Manual's "What you need" name it; the manual's list of what is not there yet says no site has been served on a Mac yet, nor anything tried on an Intel Mac; `Documents/beta-release.md`'s platforms and packages; `Documents/implementation.md`'s platforms; and `Documents/macos-support.md`'s parts, each done.
+
+## [DONE] macOS Support
+
+Make WebLingo and WASP run on macOS, on Apple Silicon (arm64) and Intel (x64), as they run on Linux. Added by Claude, 2026-11-30, at the owner's request.
+
+2026-11-30 (Claude): what is there: every project targets plain `net10.0`, which .NET 10 runs on macOS, and `std:env` already gives `"macos"` as `Environment.os`; but nothing has ever been built, tested or run on a Mac, CI runs only Windows and Linux, and there is no package for macOS (`Installers/release-notes.md`). By design, `windows:com`, `weblingow` and IIS stay Windows's. What may differ on macOS: `std:process`, which has a Windows and a Linux way of starting and stopping a process's descendants, and macOS is neither; the console's members; file names, which APFS compares ignoring case by default, as Windows does and Linux does not; and the tests that start nginx, Apache or the databases, which run on Windows only. My plan, to change if you say so: first a CI job on macOS, to see what fails; then the fixes, each tested there; then a package, a `.tar.gz` with `install.sh` and `uninstall.sh`, as Linux's, for arm64 and x64.
+
+Q1: CI's platforms are Windows and Linux, a choice not to change without asking (`Documents/implementation.md`, section 12). Without macOS in CI, nothing would tell us when a change breaks WebLingo on a Mac, and every fix there would be untested. GitHub's macOS machines are arm64, free for a public repository, and slower and fewer than its Linux ones, so a push's checks would take longer. May CI run on macOS?
+
+- (a) Yes: `macos-latest` beside Windows and Linux, on every push and pull request, building and running the whole suite.
+- (b) Only for releases: macOS built and tested by the release workflow alone, a push's checks staying as they are.
+
+I recommend (a): a port nothing tests on each change breaks again unnoticed, and a release is too late to find out.
+
+A: (a)
+
+Q2: A program downloaded from the internet on a Mac is stopped by Gatekeeper, macOS's check, unless Apple has signed and notarized it, which needs an Apple Developer account (99 USD a year) and a Mac or CI's macOS machine to sign on; without it, a tester removes the download's quarantine by hand, `xattr -d com.apple.quarantine`, or allows it in System Settings, once. How is the macOS package given out?
+
+- (a) Unsigned for the beta: the `.tar.gz`, its readme saying how to allow it, signing left until a release for everyone or a later beta.
+- (b) Signed and notarized from the start, an Apple Developer account bought for it, its certificate kept in CI's secrets.
+
+I recommend (a): the beta's testers are developers, who allow an unsigned program in a minute, and signing can be added to the release workflow later without changing the package.
+
+A: (a)
+
+2026-11-30 (Claude): your A1 (a) and A2 (a) taken. Too large to land in one piece, so split, its parts in
+`Documents/macos-support.md` (`f08f4c6`), section 3, each a task below; this one waits for them.
+
+Done (Claude, 2026-12-01): its three parts done, each in `DONE.md`, all on `main` (`22d9530` to `74e9e12`), not pushed. WebLingo and WASP build and pass every test on macOS on Apple silicon, CI's, which runs them on every push now, and macOS's archives are made, installed, run and removed there, and made by the release workflow with the others. Not tried: an Intel Mac, a site served on a Mac, and a release made with macOS's archives, the next one, 0.27.
+
+## [DONE] A Test Fails on macOS on main
+
+`main`'s first CI run with macOS, at `ae7cb08` (run 46574040954, 1 December 2026), failed in `test (macos-latest)`, every
+other job passing, Linux's and Windows's tests and both installers among them. The same suite passed on macOS three
+times on `claude/macos-support`, which lacked the forum's last three commits (`fcbdcd9`, `e1a58b6`, `63abcc4`), which
+pass on Linux and Windows: a test that fails on macOS alone, or one that fails there now and then. Its log, which names
+it, is for the repository's admins alone. Added by Claude, 2026-12-01.
+
+2026-12-01 (Claude): CI now writes each failed test as an annotation of its run, which anyone can read (`3d6a9a1`, on
+`main`, not pushed), so that the next run names the test; the branch `claude/macos-support` is deleted, at your word.
+
+Q1: Whether I push `main`, so that CI's next run names the failing test:
+
+- (a) Now: `main` pushed at `3d6a9a1`; I read the run's annotations, fix the test or the code here, and ask again before
+  pushing the fix.
+- (b) Not now: `main`'s CI stays red on macOS until then.
+
+I recommend (a): the push carries only the annotations' change, and nothing else can tell which test it is.
+
+A1: (a)
+
+Done (Claude, 2026-12-01). Your A1 (a) taken: `main` pushed at `3d6a9a1`, whose workflow GitHub could not read, my YAML's fault, its run failing without a job (46574898328); fixed and pushed at your word, `7bdb6b3`. Its run, 46576072574, passed every job, `test (macos-latest)` among them, on the same tests that failed at `ae7cb08`: so that failure was a test that fails on macOS now and then, not one the forum's three commits broke, and which one is not known. From now on CI names any test that fails, in its run's annotations, which anyone reads through GitHub's API (`Documents/implementation.md`, section 11, "CI Runs Only on a Push"): if macOS fails again, the annotations say which test, and it becomes a task of its own.
+
+## [DONE] Troubleshoot Sending Emails
+
+![pasted-4](<TO-DO.images/pasted-4.png>)
+
+2026-11-30 (Claude): found. The IIS forum's `C:\WWW\forum\site\wasp.config` names no mail server, no `"mail"`, so
+every mail fails before reaching any server: `the configuration names no mail server` is std:mail's reason, tried here.
+The forum hid it: its `send` caught the error and told no one why, and its pages then said both that the link was sent
+and that it was not. Fixed in the repository (`63abcc4`): each mail not sent is now a warning in the site's log,
+`C:\WWW\forum\data\logs`, with std:mail's reason, tried on a copy under `wasp serve`; the sign-up page says only that the
+mail could not be sent; and signing in before confirming says the new link could not be sent, rather than that it was.
+The IIS forum has none of this until it is copied there. What is left is a mail server for it, which only you have.
+
+Q1: How the IIS forum gets its mail server:
+
+- (a) You give me here the server's host, its port, and the account it signs in with (never the password): I add the
+  `"mail"` section to its `wasp.config`, as the forum's README shows, its password read from a file outside the site,
+  `C:\WWW\forum\secrets\smtp.txt`, which you write yourself; I copy today's forum changes there with it; then you set
+  "Mail comes from" in the forum's Administration, Settings, to an address that server may send from, and sign up once to
+  try it, any failure now in its log.
+- (b) You add the `"mail"` section yourself, as the forum's README, "Mail, and members", shows, and set "Mail comes from";
+  then answer "done", and I copy today's forum changes there and read its log after your try.
+- (c) Not now: the forum keeps sending no mail, newcomers unable to confirm their addresses.
+
+I recommend (a): you give only what is not secret, the password never leaves your hands, and the rest is mine.
+
+A1: (a) but I need your help in setting up sending email via a gmail account.
+
+2026-12-01 (Claude): your A1 (a) taken. The forum's changes since the last copy are in the IIS forum, its files backed
+up first, and its pages answer: a mail not sent is now a warning in its log, with why. For Gmail: its server is
+`smtp.gmail.com`, port 587, STARTTLS, which `std:mail` speaks. Google refuses an account's own password there; a
+program signs in with an app password, sixteen letters of its own, which needs the account's 2-Step Verification on.
+What only you can do, once:
+
+1. In your Google Account, Security, turn 2-Step Verification on, if it is not.
+2. At https://myaccount.google.com/apppasswords, make one named "WASP Forum", and copy its sixteen letters.
+3. Make the folder `C:\WWW\forum\secrets`, outside the site, and in it `smtp.txt`, holding those letters alone,
+   without their spaces. Every account on this machine can read it, as it can `C:\WWW\forum`'s other files.
+4. In the forum's Administration, Settings, set "Mail comes from" to `WASP Forum <` your Gmail address `>`: Gmail
+   sends from the account's own address, or an alias set up in Gmail, and replaces any other.
+
+The forum's `wasp.config` then gets, the address in place of `…`:
+
+```json
+"mail": { "default": { "host": "smtp.gmail.com", "port": 587, "user": "…@gmail.com",
+                       "password": { "file": "../secrets/smtp.txt" } } }
+```
+
+A personal Gmail account sends about 500 mails a day. The links in them name `https://forum.wasp.localhost`, which
+opens on this machine alone: fine to try it, a public name in the settings' "address" later.
+
+Q2: The Gmail address the forum sends from:
+
+- (a) Give it in A2: I add the `"mail"` section with it, and once you have done steps 1 to 4 and answered "done", you
+  sign up on the forum with another address of yours to try it; if no mail comes, its log says why, which I read.
+- (b) You add the `"mail"` section yourself, as above, then answer "done", and I read the log after your try.
+
+I recommend (a): you give only the address, which is not secret, and the password never leaves your hands.
+
+A2:
+
+Done (Claude, 2026-12-01). Q2 was settled in our conversation instead: the forum signs in to `smtp.gmail.com`,
+port 587, with the organization's Google Workspace account and an app password, `C:\WWW\forum\secrets\smtp.txt`,
+which only the forum's app pool, SYSTEM and the administrators can read now; and it sends from the forum's own address
+at the organization's domain, an alias of that account, which Gmail sends as without rewriting it. A Google group held
+that address first, but Gmail's confirmation for sending as a group's address never arrived, so the group was deleted
+and the alias made. The domain's DNS now has SPF, DKIM (selector `google`, 2048 bits) and DMARC (`p=none`). A mail sent
+from the forum's Send mail page arrived with SPF, DKIM and DMARC all passing and its From kept, and the forum logged no
+failure. Still local: the links in its mails name `https://forum.wasp.localhost`, until its settings' "address" names
+a public one.
