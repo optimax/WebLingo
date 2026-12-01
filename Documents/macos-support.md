@@ -20,8 +20,10 @@ Every project targets plain `net10.0`, which .NET 10 runs on macOS, and `std:env
 `Environment.os`; but nothing had been built, tested or run on a Mac before this work. What may differ:
 
 - **Running a program.** `std:process` runs a program through the platform's `DotNetProcessRunner`, which has a
-  Windows way (`WindowsProcessCapture`, a job object) and a Linux way (`LinuxProcessCapture`, a process group) of
+  Windows way (`WindowsProcessCapture`, a job object) and a Unix way (`UnixProcessCapture`, a process group) of
   stopping a program's descendants with it, and on any other system .NET's `Process`, which stops the program alone.
+  The Unix way was Linux's alone, macOS falling to .NET's; it serves macOS too since 1 December 2026, macOS making a
+  pipe without `pipe2` and duplicating a descriptor with its own constant, its test run there.
 - **The console's members**, some of which .NET has on Windows alone (`PlatformError` elsewhere).
 - **File names.** APFS, macOS's file system, compares names ignoring case by default, as Windows does and Linux does
   not: the site's paths and the file capabilities already compare so on macOS (`WebLingoSchemes`,

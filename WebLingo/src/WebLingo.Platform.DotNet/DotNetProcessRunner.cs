@@ -16,9 +16,9 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
                 using var child = WindowsProcessCapture.Start(program, arguments);
                 return Capture(child.Output, child.Error, child.WaitForExitAsync, child.Stop, timeoutMs, maxOutputBytes);
             }
-            if (OperatingSystem.IsLinux())
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             {
-                using var child = LinuxProcessCapture.Start(program, arguments);
+                using var child = UnixProcessCapture.Start(program, arguments);
                 return Capture(child.Output, child.Error, child.WaitForExitAsync, child.Stop, timeoutMs, maxOutputBytes);
             }
             return RunManaged(program, arguments, timeoutMs, maxOutputBytes);

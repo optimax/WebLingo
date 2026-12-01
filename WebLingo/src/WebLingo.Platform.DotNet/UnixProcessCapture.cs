@@ -5,11 +5,17 @@ using Microsoft.Win32.SafeHandles;
 
 namespace WebLingo.Platform.DotNet;
 
-internal sealed class LinuxProcessCapture(int pid, Stream output, Stream error) : IDisposable
+/// <summary>
+/// A program run on Linux or macOS as a process group's leader, its output and errors read from pipes, so that
+/// stopping it stops its descendants too; the two systems differing in how a pipe is made and in one constant.
+/// </summary>
+internal sealed class UnixProcessCapture(int pid, Stream output, Stream error) : IDisposable
 {
     private const short SetProcessGroup = 2;
     private const int CloseOnExec = 0x80000;
-    private const int DuplicateCloseOnExec = 1030;
+    private const int SetDescriptorFlags = 2;
+    private const int CloseOnExecFlag = 1;
+    private static readonly int DuplicateCloseOnExec = OperatingSystem.IsMacOS() ? 67 : 1030;
     private const int ExecuteAccess = 1;
     private const int NoHang = 1;
     private const int Interrupted = 4;
@@ -21,7 +27,7 @@ internal sealed class LinuxProcessCapture(int pid, Stream output, Stream error) 
     public Stream Output { get; } = output;
     public Stream Error { get; } = error;
 
-    public static LinuxProcessCapture Start(string program, IReadOnlyList<string> arguments)
+    public static UnixProcessCapture Start(string program, IReadOnlyList<string> arguments)
     {
         var executable = ResolveExecutable(program);
         using var argv = new Utf8Vector(arguments.Prepend(program));
@@ -40,7 +46,7 @@ internal sealed class LinuxProcessCapture(int pid, Stream output, Stream error) 
             output = new FileStream(outputReader, FileAccess.Read);
             error = new FileStream(errorReader, FileAccess.Read);
             var pid = Spawn(executable, argv.Entries, environment.Entries, childOutput, childError);
-            return new LinuxProcessCapture(pid, output, error);
+            return new UnixProcessCapture(pid, output, error);
         }
         catch
         {
@@ -54,7 +60,8 @@ internal sealed class LinuxProcessCapture(int pid, Stream output, Stream error) 
 
     private static int Spawn(string executable, nint[] args, nint[] environment, SafeFileHandle output, SafeFileHandle error)
     {
-        // libc owns the layout. These aligned buffers cover the glibc and musl spawn types on supported Linux ABIs.
+        // libc owns the layout. These aligned buffers cover the glibc and musl spawn types on supported Linux ABIs, and
+        // macOS's, each a pointer its init allocates.
         var attributes = Marshal.AllocHGlobal(512);
         var actions = Marshal.AllocHGlobal(512);
         try
@@ -151,9 +158,19 @@ internal sealed class LinuxProcessCapture(int pid, Stream output, Stream error) 
     private static (SafeFileHandle Read, SafeFileHandle Write) OpenPipe()
     {
         var descriptors = new int[2];
-        if (pipe2(descriptors, CloseOnExec) != 0) throw new Win32Exception();
+        // macOS has no pipe2: its pipe's ends are made close-on-exec just after, as .NET's own pipes are there, so that a
+        // program another thread starts between the two may inherit them, and keep this capture reading until it ends.
+        var made = OperatingSystem.IsMacOS() ? pipe(descriptors) : pipe2(descriptors, CloseOnExec);
+        if (made != 0) throw new Win32Exception();
         var read = new SafeFileHandle(descriptors[0], ownsHandle: true);
         var write = new SafeFileHandle(descriptors[1], ownsHandle: true);
+        if (OperatingSystem.IsMacOS() && (fcntl(descriptors[0], SetDescriptorFlags, CloseOnExecFlag) != 0
+                                          || fcntl(descriptors[1], SetDescriptorFlags, CloseOnExecFlag) != 0))
+        {
+            read.Dispose();
+            write.Dispose();
+            throw new Win32Exception();
+        }
         try { return (AboveStandardStreams(ref read), AboveStandardStreams(ref write)); }
         catch
         {
@@ -206,6 +223,9 @@ internal sealed class LinuxProcessCapture(int pid, Stream output, Stream error) 
 
     [DllImport("libc", SetLastError = true)]
     private static extern int pipe2([Out] int[] descriptors, int flags);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int pipe([Out] int[] descriptors);
 
     [DllImport("libc", SetLastError = true)]
     private static extern int fcntl(int descriptor, int command, int argument);

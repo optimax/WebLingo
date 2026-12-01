@@ -95,12 +95,12 @@ public sealed class ConsoleTextTests : IDisposable
     [InlineData(true)]
     public void CaptureFailureStopsADescendantAfterTheLauncherExits(bool overflow)
     {
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
 
         var marker = Path.Combine(_folder, "descendant.pid");
         var (launcher, arguments) = OperatingSystem.IsWindows()
             ? MakeWindowsLauncher(marker, overflow)
-            : MakeLinuxLauncher(marker, overflow);
+            : OperatingSystem.IsLinux() ? MakeLinuxLauncher(marker, overflow) : MakeMacLauncher(marker, overflow);
         // The timeout covers the launcher's start and the descendant's: on Windows a PowerShell, then a cmd, which starts in
         // milliseconds. Two PowerShells, the launcher compiling C# with Add-Type, once took more than 20 s on GitHub's
         // windows-latest runner, and two without it on this machine under load ("Flaky Tests Found Under Load", 24 November
@@ -197,6 +197,24 @@ public sealed class ConsoleTextTests : IDisposable
                     if [ "$state" = Z ]; then break; fi
                     sleep .01
                 done 2>/dev/null
+                exec /bin/sh -c 'echo $$ > "$1"; if [ "$2" = yes ]; then printf "%8192s" overflow; fi; exec sleep 60' child "$1" "$2"
+            ) &
+            """;
+        return ("/bin/sh", ["-c", launcher, "launcher", marker, overflow ? "yes" : "no"]);
+    }
+
+    /// <summary>
+    /// The Linux launcher on macOS, which has no <c>/proc</c>: its descendant waits for the launcher to have ended as
+    /// <c>ps</c> tells it, a zombie, <c>Z</c>, or gone.
+    /// </summary>
+    private static (string Program, string[] Arguments) MakeMacLauncher(string marker, bool overflow)
+    {
+        const string launcher = """
+            launcher=$$
+            (
+                while state=$(ps -o stat= -p "$launcher" 2>/dev/null) && [ -n "$state" ] && [ "${state#Z}" = "$state" ]; do
+                    sleep .01
+                done
                 exec /bin/sh -c 'echo $$ > "$1"; if [ "$2" = yes ]; then printf "%8192s" overflow; fi; exec sleep 60' child "$1" "$2"
             ) &
             """;
