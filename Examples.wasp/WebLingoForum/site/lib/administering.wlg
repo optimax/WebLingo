@@ -1,7 +1,7 @@
 // What the administration's pages do, and show (Documents/weblingo-forum.md, section 2, "Administration"; section 6,
-// part 5): the forum's settings, its categories and boards, a board and each group's permissions on it, the groups, and
-// the members and their groups; for administrators alone. Each page's work runs once for each request, from its layout's
-// values, before anything is written.
+// part 5): the forum's settings, its categories and boards, a board and each group's permissions on it, the groups, the
+// members and their groups, and a mail to anyone; for administrators alone. Each page's work runs once for each request,
+// from its layout's values, before anything is written.
 
 import { DateTime } from "std:datetime";
 import { begin, open, viewOf, formOf, redirect, idOf, pageOf, pagesOf, refuse, signInFirst } from "./forum.wlg";
@@ -9,6 +9,10 @@ import boards from "./boards.wlg";
 import users from "./users.wlg";
 import admin from "./administration.wlg";
 import uploads from "./uploads.wlg";
+import messages from "./messages.wlg";
+import posts from "./posts.wlg";
+import moderation from "./moderation.wlg";
+import { sendWritten } from "./mail.wlg";
 import { languages } from "./texts.wlg";
 
 // The members on a page of the administration's list.
@@ -347,5 +351,58 @@ export async function memberPage(request, response) {
             }
             return page;
         }
+    });
+}
+
+// /admin/mail?to=Bob: a mail an administrator writes, from the forum's address, to the addresses and members' names its
+// "To" gives, each mailed on their own, so that none sees another's address, its replies to the administrator's own
+// address where they choose; each recipient mailed logged, a member by their name, with the mail's subject. Where some
+// recipients' mail cannot be sent, the others' is, and theirs are left in its "To", to be tried again.
+export async function mailPage(request, response) {
+    var site = await begin(request);
+    return await site.once("mail", async () => {
+        var page = view(site, site.t("admin.mail"));
+        page.values = { to: request.query?["to"] ?? "", subject: "", text: "", replyToMe: true };
+        page.unknown = null;
+        page.sent = request.method == "GET" ? idOf(request.query?["sent"]) : null;
+        if (notForThem(site, page, response, "/admin/mail")) {
+            return page;
+        }
+        page.from = site.settings["mailFrom"];
+        var form = await posted(page, request, response);
+        if (form == null) {
+            return page;
+        }
+        page.values = { to: field(form, "to"), subject: messages.subjectOf(form?["subject"]), text: posts.bodyOf(form?["text"]),
+                        replyToMe: form?["replyToMe"] != null };
+        using (var db = await open()) {
+            var named = await admin.recipientsOf(db, page.values["to"]);
+            if (named["unknown"].length > 0) {
+                page.unknown = ", ".join(named["unknown"]);
+                response.status = 400;
+            }
+            var given = named["found"].length + named["unknown"].length;
+            if (problems(page, response, admin.mailProblems(given, page.values["subject"], page.values["text"])) || page.unknown != null) {
+                return page;
+            }
+            var replyTo = page.values["replyToMe"] ? site.user["email"] : null;
+            var failed = [];
+            foreach (var recipient in named["found"]) {
+                if (await sendWritten(site, recipient["email"], page.values["subject"], page.values["text"], replyTo)) {
+                    await moderation.log(db, site.user["id"], "mail", { member: recipient["member"], details: page.values["subject"] },
+                                         DateTime.utcNow());
+                } else {
+                    failed.push(recipient["given"]);
+                }
+            }
+            var sent = named["found"].length - failed.length;
+            if (failed.length == 0) {
+                return done(page, response, $"/admin/mail?sent={sent}");
+            }
+            page.values["to"] = ", ".join(failed);
+            page.sent = sent == 0 ? null : sent;
+            page.problems.push("admin.mailFailed");
+        }
+        return page;
     });
 }

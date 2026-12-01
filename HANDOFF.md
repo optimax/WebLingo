@@ -685,7 +685,10 @@ categories and boards made, changed and removed, a board's groups' permissions s
 default; groups made, renamed and removed, the forum's own four kept; and members' groups, and their addresses confirmed.
 No change to the schema. Tested by `tests/administration-tests.wlg`, and by `ForumTests`' walk of administration
 (`AdministrationAsync`), on all four databases; the pages looked at in a browser. The logo the design names waits for
-part 8, which sends files back.
+part 8, which sends files back. And mail to anyone, `/admin/mail` (1 December 2026, the owner's request): recipients by
+address or member's name (`admin.recipientsOf`), each mailed on their own through `mail.wlg`'s `sendWritten`, and
+logged; tested by `tests/administration-tests.wlg`, by `ForumTests`' `AdministratorsMailAsync`, on all four databases,
+and by the example client's mail that cannot be sent.
 
 Its private messages (part 6): `site/lib/messages.wlg`, conversations of a member and up to ten others, the last message
 each member has read, and how many are new to them, which the header shows (`site.unread`, counted in `begin`); and

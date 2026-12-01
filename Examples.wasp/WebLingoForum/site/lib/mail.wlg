@@ -1,5 +1,6 @@
 // The forum's mail, sent through the server its wasp.config's "mail" names (Documents/weblingo-forum.md, section 3.10):
-// each mail's subject and text are texts of the forum's, its links to the forum's address.
+// each mail's subject and text are texts of the forum's, its links to the forum's address, but for a mail an
+// administrator writes, sent as they wrote it.
 
 import mail from "std:mail";
 import log from "std:log";
@@ -16,11 +17,27 @@ export function addressOf(site, request) {
 // administrator can tell, a server not configured among the reasons.
 export async function send(site, email, subject, text, values) {
     var filled = { ...values, forum: site.settings["name"] };
+    return await deliver(site, { to: email, subject: site.f(subject, filled), text: site.f(text, filled) }, subject);
+}
+
+// Sends a mail an administrator wrote to one address, its subject and text as they wrote them, its replies to replyTo
+// where it is not null; gives whether it was sent, a mail not sent written to the site's log as send's is.
+export async function sendWritten(site, email, subject, text, replyTo) {
+    var message = { to: email, subject: subject, text: text };
+    if (replyTo != null) {
+        message["replyTo"] = replyTo;
+    }
+    return await deliver(site, message, "an administrator wrote");
+}
+
+// Sends a message from the forum's address; gives whether it was sent, a mail not sent written to the site's log, a
+// warning, with why, the mail named by what.
+async function deliver(site, message, what) {
     try {
-        await mail.send({ from: site.settings["mailFrom"], to: email, subject: site.f(subject, filled), text: site.f(text, filled) });
+        await mail.send({ from: site.settings["mailFrom"], ...message });
         return true;
     } catch (e) {
-        log.warn($"The forum's mail {subject} could not be sent: {(e is Error ? e.message : e)}");
+        log.warn($"The forum's mail {what} could not be sent: {(e is Error ? e.message : e)}");
         return false;
     }
 }

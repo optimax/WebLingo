@@ -138,4 +138,19 @@ export class AdministrationTests {
             assertEqual((await users.byId(db, 1))["confirmed_at"], now.addHours(1));
         }
     }
+
+    async testAMailsRecipientsAreAddressesOrMembersNames() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            await forum(db);
+            var named = await admin.recipientsOf(db, " bob ; carol@example.com, BOB@example.com,, someone, Carol@EXAMPLE.com, x@y");
+            assertDeepEqual(named["found"], [{ given: "bob", email: "bob@example.com", member: 1 },
+                                             { given: "carol@example.com", email: "carol@example.com", member: null }]);
+            assertDeepEqual(named["unknown"], ["someone", "x@y"]);
+            assertDeepEqual(await admin.recipientsOf(db, null), { found: [], unknown: [] });
+        }
+        assertDeepEqual(admin.mailProblems(0, "", ""), ["admin.mailNoRecipients", "admin.mailNoSubject", "admin.mailNoText"]);
+        assertDeepEqual(admin.mailProblems(21, "s".repeat(201), "t".repeat(20001)),
+                        ["admin.mailTooMany", "admin.mailSubjectTooLong", "admin.mailTooLong"]);
+        assertDeepEqual(admin.mailProblems(20, "s".repeat(200), "t".repeat(20000)), []);
+    }
 }

@@ -27,7 +27,7 @@ WebLingoForum/
     mod/        moderation: reports.wasp, the reports, log.wasp, the log, ban.wasp, a member's ban, and topic.wlg and
                 post.wlg, a moderator's actions
     admin/      administration, /admin: settings.wasp, boards.wasp and board.wasp, a board and who may do what on it,
-                groups.wasp, and members.wasp and member.wasp, a member's groups
+                groups.wasp, members.wasp and member.wasp, a member's groups, and mail.wasp, a mail to anyone
     messages/   private messages, /messages: a member's conversations, new.wasp, a new one, and conversation.wasp
     search.wasp /search?q=tea     the posts with all the words, on a board and by an author where asked
     avatar.wlg  /avatar?id=1      a member's avatar; attachment.wlg, /attachment?id=1, a post's attachment, to those

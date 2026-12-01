@@ -1,11 +1,12 @@
 // The forum's administration (Documents/weblingo-forum.md, section 2, "Administration"): its settings, its categories and
-// boards, its groups and each board's permissions for them, and its members' groups; each a change the administration's
-// pages make, checked first where a form gives it.
+// boards, its groups and each board's permissions for them, its members' groups, and the mail an administrator writes;
+// each a change the administration's pages make, checked first where a form gives it.
 
 import { Json } from "std:json";
 import { DateTime } from "std:datetime";
 import { insert, page } from "./sql.wlg";
 import settings from "./settings.wlg";
+import users from "./users.wlg";
 import permissions from "./permissions.wlg";
 import { languages } from "./texts.wlg";
 
@@ -297,4 +298,42 @@ export async function members(db, skip, count) {
         ORDER BY name_key, id
         {page(db.provider)}
         """, { skip: skip, count: count });
+}
+
+// The most recipients a mail an administrator writes may have, the longest its subject, and the longest its text.
+export const mostRecipients = 20;
+export const longestMailSubject = 200;
+export const longestMailText = 20000;
+
+// The recipients a mail's "To" names, separated by commas or semicolons, each an address, or a member's name, whose
+// address is taken, each address once, whatever its case: found, each recipient as given, its address and its member's
+// id, or null, and unknown, what is neither an address nor a member's name, as given.
+export async function recipientsOf(db, text) {
+    var found = [];
+    var unknown = [];
+    var keys = [];
+    foreach (var part in (text ?? "").replace(";", ",").split(",")) {
+        var given = part.trim();
+        if (given == "") {
+            continue;
+        }
+        var member = await users.byNameOrEmail(db, given);
+        var email = member != null ? member["email"] : given.contains("@") && users.emailProblem(given) == null ? given : null;
+        if (email == null) {
+            unknown.push(given);
+        } else if (!keys.contains(users.keyOf(email))) {
+            keys.push(users.keyOf(email));
+            found.push({ given: given, email: email, member: member?["id"] });
+        }
+    }
+    return { found: found, unknown: unknown };
+}
+
+// What is wrong with a mail an administrator writes, given how many recipients it names, its subject and its text, each
+// a text's name.
+export function mailProblems(recipients, subject, text) {
+    return [recipients == 0 ? "admin.mailNoRecipients" : recipients > mostRecipients ? "admin.mailTooMany" : null,
+            subject == "" ? "admin.mailNoSubject" : subject.length > longestMailSubject ? "admin.mailSubjectTooLong" : null,
+            text == "" ? "admin.mailNoText" : text.length > longestMailText ? "admin.mailTooLong" : null]
+        .filter(problem => problem != null);
 }

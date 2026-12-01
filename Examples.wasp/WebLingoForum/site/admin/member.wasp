@@ -11,6 +11,7 @@
   <li><%= site.f("member.joined", { time: site.time(member["created_at"]) }) %></li>
   <li><%= site.f("user.posts", { count: member["post_count"] }) %></li>
   <li><a href="/members/member?id=<%= member["id"] %>"><%= site.t("admin.seeMember") %></a></li>
+  <li><a href="/admin/mail?to=<%= member["name"] %>"><%= site.t("admin.mailThem") %></a></li>
 </ul>
 <% if (member["confirmed_at"] == null) { %>
 <form method="post" class="form" action="<%= view.action %>">

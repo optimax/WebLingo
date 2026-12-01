@@ -169,6 +169,14 @@ public sealed class ForumTests
                 (_, body, _) = await newcomer.Post("/account/sign-in", ("name", "Dora"), ("password", "doras-password"));
                 Assert.Contains("Your address is not confirmed yet, and we could not send you a new link just now", body);
                 Assert.DoesNotContain("we sent you a new link", body);
+
+                // Anna's mail to Dora, which cannot be sent either: she is told so, and Dora is left in its "To".
+                (status, body, _) = await anna.Post("/admin/mail", ("to", "Dora"), ("subject", "Welcome"), ("text", "Hello, Dora."),
+                    ("replyToMe", "1"));
+                Assert.True(status == HttpStatusCode.OK, body);
+                Assert.Contains("The mail could not be sent to those left in To, the forum&#39;s log says why; the others have it.", body);
+                Assert.Contains("<input name=\"to\" value=\"Dora\"", body);
+                Assert.DoesNotContain("Sent to", body);
             }
             finally
             {
@@ -332,6 +340,7 @@ public sealed class ForumTests
                 await AnnouncementAsync(anna, bob);
                 await MembersOnlyBoardAsync(address, anna, bob);
                 await BoardOffLineAsync(address, anna, bob);
+                await AdministratorsMailAsync(address, smtp, anna, bob);
                 await SignUpAgainAsync(address, smtp, anna);
             }
             finally
@@ -922,6 +931,67 @@ public sealed class ForumTests
         Assert.Contains(welcome, (await guest.Get("/")).Item2);
         Assert.Equal(HttpStatusCode.OK, (await bob.Get("/topic?id=2")).Item1);
         Assert.Contains("<td>Brought a board back on-line</td>", (await anna.Get("/mod/log")).Item2);
+    }
+
+    /// <summary>
+    /// Mail an administrator writes, Anna: to Bob, by his name from his page in the administration, and to an address no
+    /// member has, each mailed on their own, from the forum's address, replies to Anna's own where she chooses, and logged;
+    /// a name no member has refused, and nothing sent; a mail without a recipient, a subject or a text refused. A guest
+    /// sent to sign in, and Bob refused.
+    /// </summary>
+    private static async Task AdministratorsMailAsync(string address, SmtpTestServer smtp, Browser anna, Browser bob)
+    {
+        using (var guest = new Browser(address))
+        {
+            Assert.Equal("/account/sign-in?back=/admin/mail", (await guest.Visit("/admin/mail")).Item3);
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, (await bob.Get("/admin/mail")).Item1);
+        Assert.Contains("<a href=\"/admin/mail\">Send mail</a>", (await anna.Get("/admin")).Item2);
+        Assert.Contains("<a href=\"/admin/mail?to=Bob\">Mail them</a>", (await anna.Get("/admin/member?id=2")).Item2);
+        var (status, body) = await anna.Get("/admin/mail?to=Bob");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("<input name=\"to\" value=\"Bob\"", body);
+        Assert.Contains("It comes from Tea Talk &lt;tea@example.com&gt;", body);
+        Assert.Contains("Replies come to my address, anna@example.com", body);
+
+        var mails = smtp.Messages.Count;
+        (status, body, _) = await anna.Post("/admin/mail", ("to", ""), ("subject", " "), ("text", ""));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("Name at least one recipient.", body);
+        Assert.Contains("A mail needs a subject.", body);
+        Assert.Contains("A mail needs some text.", body);
+        (status, body, _) = await anna.Post("/admin/mail", ("to", "Bob, nobody here"), ("subject", "Tea on Friday"), ("text", "Hello."));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("These are neither an address nor a member&#39;s name: nobody here.", body);
+        Assert.Contains("<input name=\"to\" value=\"Bob, nobody here\"", body);
+        Assert.Equal(mails, smtp.Messages.Count);
+
+        string Mail(int message) => smtp.Messages[message].Replace("=\r\n", "").Replace("=3D", "=");
+        (status, body, var at) = await anna.Post("/admin/mail", ("to", "Bob; friend@example.org"), ("subject", "Tea on Friday"),
+            ("text", "Hello,\r\nTea at five on Friday."), ("replyToMe", "1"));
+        Assert.Equal((HttpStatusCode.OK, "/admin/mail?sent=2"), (status, at));
+        Assert.Contains("Sent to 2 recipients.", body);
+        Assert.Equal(mails + 2, smtp.Messages.Count);
+        var toBob = Mail(mails);
+        Assert.True(toBob.Contains("To: bob@example.com", StringComparison.Ordinal), toBob);
+        Assert.Contains("Subject: Tea on Friday", toBob);
+        Assert.Contains("<tea@example.com>", toBob);
+        Assert.Contains("Reply-To: anna@example.com", toBob);
+        Assert.Contains("Tea at five on Friday.", toBob);
+        Assert.DoesNotContain("friend@example.org", toBob);
+        var toFriend = Mail(mails + 1);
+        Assert.Contains("To: friend@example.org", toFriend);
+        Assert.DoesNotContain("bob@example.com", toFriend);
+        (status, body, at) = await anna.Post("/admin/mail", ("to", "friend@example.org"), ("subject", "Again"), ("text", "No replies, please."));
+        Assert.Equal((HttpStatusCode.OK, "/admin/mail?sent=1"), (status, at));
+        Assert.Contains("Sent to 1 recipient.", body);
+        Assert.DoesNotContain("Reply-To:", Mail(mails + 2));
+
+        var log = (await anna.Get("/mod/log")).Item2;
+        Assert.Contains("<td>Sent mail</td>", log);
+        Assert.Contains(">Bob</a>", log);
+        Assert.Contains("Tea on Friday", log);
+        Assert.DoesNotContain("friend@example.org", log);
     }
 
     /// <summary>

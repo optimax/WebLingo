@@ -1,0 +1,24 @@
+<% param request; param response; import { mailPage } from "/lib/administering.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await mailPage(request, response)).title, crumbs: (await mailPage(request, response)).crumbs }; %>
+<% var view = await mailPage(request, response); var site = view.site; %>
+<h1><%= view.title %></h1>
+<% if (view.refused != null) { %>
+<p class="notice"><%= site.t(view.refused) %></p>
+<% } else if (site.user != null && !view.done) { var values = view.values; %>
+<% await renderComponent("/components/problems.wasp", { site: site, problems: view.problems,
+                                                         notice: view.sent == null ? null : site.f("admin.mailSent", { count: view.sent }) }); %>
+<% if (view.unknown != null) { %>
+<div class="problems" role="alert"><p><%= site.f("admin.mailUnknown", { names: view.unknown }) %></p></div>
+<% } %>
+<form method="post" class="form wide" action="/admin/mail">
+  <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
+  <p class="note"><%= site.f("admin.mailFromNote", { from: view.from }) %></p>
+  <label><%= site.t("admin.mailTo") %> <input name="to" value="<%= values["to"] %>" required maxlength="2000">
+    <span class="note"><%= site.t("admin.mailToHint") %></span></label>
+  <label><%= site.t("admin.mailSubject") %> <input name="subject" value="<%= values["subject"] %>" required maxlength="200"></label>
+  <label><%= site.t("admin.mailText") %> <textarea name="text" rows="12" required maxlength="20000"><%= values["text"] %></textarea>
+    <span class="note"><%= site.t("admin.mailTextHint") %></span></label>
+  <label class="check"><input type="checkbox" name="replyToMe" value="1"<% if (values["replyToMe"]) { %> checked<% } %>> <%= site.f("admin.mailReplyToMe", { email: site.user["email"] }) %></label>
+  <button><%= site.t("admin.mailSend") %></button>
+</form>
+<% } %>
