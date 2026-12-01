@@ -2,10 +2,6 @@
 
 > **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
 
-## Record Mail Sent
-
-Create a table in the DB and use it to record every e-mail being sent from the application.
-
 # TO-DO WASP Forum
 
 ## [IDLE] BETA Release for Testers

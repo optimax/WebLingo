@@ -6900,3 +6900,18 @@ and the alias made. The domain's DNS now has SPF, DKIM (selector `google`, 2048 
 from the forum's Send mail page arrived with SPF, DKIM and DMARC all passing and its From kept, and the forum logged no
 failure. Still local: the links in its mails name `https://forum.wasp.localhost`, until its settings' "address" names
 a public one.
+
+## [DONE] Record Mail Sent
+
+Create a table in the DB and use it to record every e-mail being sent from the application.
+
+Done (Claude, 2026-12-01), `bf3333d`, on `main`, not pushed. Guessed: "the application" is WebLingo Forum, the one
+that sends mail and has a database. Every mail it sends, its own and an administrator's, is recorded, sent or not, in a
+table `mail_sent`, the schema's version 9: the address, the member, what the mail was (a confirmation, a reset, a reply's
+notice, a sign-up again, or written by an administrator), its subject, the administrator who wrote it, whether it went,
+and why not (`Documents/weblingo-forum.md`, section 3.10). Guessed too: its text is never kept, since a confirmation's or
+a reset's link holds a token; a mail that cannot be recorded is still sent, a warning in the site's log; and the
+administration lists them, "Mail sent", `/admin/sent`, the latest first, 50 to a page. Tested by
+`tests/mail-tests.wlg`, and by `ForumTests` on SQLite, SQL Server, MySQL and PostgreSQL, all passing; the solution's
+Release build has no warnings. Not tried: Linux, which CI tries on a push. A forum's database made before needs
+`setup.wlg` run again to gain the table, the IIS forum's among them, which has none of this until it is copied there.
