@@ -71,10 +71,29 @@ jobs:
             ${{ runner.temp }}/packages/*.tar.gz
             ${{ runner.temp }}/packages/*.deb
           if-no-files-found: error
+  # Installers/macOS/package.sh: the archives for arm64 and x64; the one for arm64, GitHub's macOS machines' processor,
+  # installed, run and removed, as the build's macos-installer job does.
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - run: >-
+          bash Installers/macOS/package.sh --destination "$RUNNER_TEMP/packages"
+          --build-stamp "${{ needs.version.outputs.stamp }}"
+      - run: bash Installers/macOS/tests/test.sh "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-macos
+          path: ${{ runner.temp }}/packages/*.tar.gz
+          if-no-files-found: error
   # Every package, its SHA-256 in SHA256SUMS, and the notes, Installers/release-notes.md, its @VERSION@ the version;
   # from a tag, the draft release.
   release:
-    needs: [version, windows, linux]
+    needs: [version, windows, linux, macos]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -88,7 +107,7 @@ jobs:
       - run: |
           cd packages
           count=$(ls | wc -l)
-          [ "$count" -eq 16 ] || { echo "16 packages expected, $count made:" >&2; ls >&2; exit 1; }
+          [ "$count" -eq 18 ] || { echo "18 packages expected, $count made:" >&2; ls >&2; exit 1; }
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       - run: sed "s/@VERSION@/$VERSION/g" Installers/release-notes.md > notes.md
