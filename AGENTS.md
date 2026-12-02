@@ -267,6 +267,10 @@ Sometimes these changes may conflict with what you are trying to do. Never blind
 
 Whenever a third-party package that ships with a product is added, upgraded or removed (its own dependencies included), update the project's third-party notices or dependency inventory in the same change: the component, its version, which product uses it, and its license as it is at that version. `implementation.md` says where they are kept; where the project has none yet, ask before creating one.
 
+## Rule 11 — Keep Tooltips Narrow
+
+No tooltip in any program is wider than about 350 device-independent pixels. A long one wraps, and a blank line in its text starts a new paragraph. Use the project's tooltip helper, if it has one, rather than a plain string that the UI framework draws on one line however long it is.
+
 ------
 
 # 10. Deliverable Rules
