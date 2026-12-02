@@ -405,13 +405,7 @@ When working on an assigned task, work in a git branch specific to that task, wi
 
 When you commit your changes, collect all the files you worked on and commit them to the **local repository only**. **You are allowed to push ==only== if the user explicitly instructs you to.**
 
-When committing your changes to local, identify yourself as Claude@<machineName> with email claude+<machineName>@anthropic.com (or the appropriate agent name, if you are not Claude). <machineName> is the local machine name. Give the identity to the commit itself (`git -c user.name=… -c user.email=… commit`) rather than changing the repository's git configuration.
-
-Do not put the signature
-
-​    Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
-
-(or anything similar) in the commit comments themselves.
+When committing your changes to local, commit them with `AndreW <andrew@optimax.com>` as the committer and `Claude Opus 5.5 Extra <claude-opus-5-5-extra@anthropic.com>` as the author (or your own model's name and ID in the same form, if you are not Claude Opus 5.5 Extra). Give both to the commit itself rather than changing the git configuration: `git -c user.name="AndreW" -c user.email="andrew@optimax.com" commit --author="Claude Opus 5.5 Extra <claude-opus-5-5-extra@anthropic.com>"`. A commit of only the user's changes (such as `TO-DO.md` and `DONE.md`) has the user as its author too: leave out `--author`. Do not put a `Co-Authored-By:` line, or any other attribution, in the commit message, even if your tool adds one by default. A commit message names no machine in full: write a machine's name without its digits (`PC1234` is `PC`).
 
 ------
 
