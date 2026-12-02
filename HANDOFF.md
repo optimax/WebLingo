@@ -4,7 +4,7 @@ Named imports in the Variables view resolve through the same module exports that
 The in-memory debug metadata is in `WebLingo/src/WebLingo.Bytecode/WebLingoFunctionDebugInfo.cs`, produced by
 `WebLingo/src/WebLingo.Compiler/WebLingoLowerer.cs` and read by `WebLingo/src/WebLingo.VM/WebLingoVirtualMachine.cs`.
 `WebLingo/tests/WebLingo.Conformance.Tests/DebugAdapterTests.cs` covers imported classes, functions, mutable exports,
-null exports, and a standard module's built-in function. `Documents/implementation.md` records how inspection works.
+null exports, and a standard module's built-in function. `implementation.md` records how inspection works.
 
 The Windows Release solution built with zero warnings and zero errors. All three debugger protocol tests passed.
 The installed debugger stopped on line 10 of `Examples.wlg/16-modules.wlg` and reported `Tea` as `class Tea`
@@ -35,14 +35,14 @@ and `CONTRIBUTING.md`; GitHub's private vulnerability reporting, which `SECURITY
 owner on 28 November 2026, as GitHub's API says (`/repos/optimax/WebLingo/private-vulnerability-reporting`). Part 4's release candidate is made locally by `package.ps1` into `Installers`, for the owner to install as a
 tester would, then tried under IIS; `build.bat`'s installation was removed by hand first, its uninstaller refusing an
 installation of another version, which found the uninstaller's administrator check never true, now fixed
-(`Documents/implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Installed so, WASP's
+(`implementation.md`, section 11, "`IsInRole` Given a String Looks for an Account"). Installed so, WASP's
 `iis-install.wlg`, run as its readme says by the installed `weblingo`, waited for that `weblingo` itself to stop running
 from the installation, and gave up, copying nothing; `Scripts/windows.wlg`'s `runningFrom` now leaves out the process
 running the script (`a953dd3`). The owner's runs also wrote a stray `ComObject {}` and ended with WL3006, `null`
 given `hasNext`, at the first `foreach` over a COM collection after `iis-install.wlg`'s `Module.import("./iis.wlg")`:
 a module joined while the program runs kept its native members' built-ins by its own count, fixed in the VM's join
 (`cafba79`); and then the classes such a module tells its native modules were freed, ComObject's `iterate` failing
-with "The object was collected while in use", fixed by the heap keeping them as roots (`Documents/implementation.md`,
+with "The object was collected while in use", fixed by the heap keeping them as roots (`implementation.md`,
 section 11, "A Module Joined While the Program Runs Moves Every Index It Holds"). `iis-install.wlg`'s IIS path, its
 administrator-only calls replaced, was run here on a heap that collects every 16 units, which found the second fault
 and passes with its fix. WASP's zips now have `Install WASP.bat`, which installs it by a double-click (`0d59f38`).
@@ -130,7 +130,7 @@ Users installing a release double-click `Install WebLingo.bat` in the extracted 
 The launcher applies the two optional integrations in the original account. The installed `VSCode/WebLingo.vsix`
 can also be used after installing VS Code later. See `Installers/Windows/readme.md`, `Editors/README.md`,
 `Scripts/README.md` and the root `README.md`. The approved design is in `Documents/weblingo-architecture.md`
-under “Local source debugging” and packaging is described in `Documents/implementation.md`.
+under “Local source debugging” and packaging is described in `implementation.md`.
 
 On x64 Windows the isolated launcher checks covered cancellation, invalid input, both defaults, each integration
 individually, skipping both, missing VS Code, rerunning setup and failures in the machine and editor steps.
@@ -152,7 +152,7 @@ and registry writes were confined to a disposable test key. Direct UAC consent u
 
 The repository-root `build.bat` publishes WebLingo and WASP together and updates the local installation.
 The publish runs with the caller's permissions. The installer requests administrator access when needed.
-The build and editor instructions are in `Documents/implementation.md` and `Editors/README.md`.
+The build and editor instructions are in `implementation.md` and `Editors/README.md`.
 
 `WebLingo/publish.ps1` and `Installers/Windows/package.ps1` select their runtime files through
 `WebLingo/Runtime.pubxml`. Both omit debugging symbols and satellite resource assemblies.
@@ -233,7 +233,7 @@ ASP.NET Core's server by name, its `--host serve` the default.
 M0.25: `WebLingo/Runtime.pubxml` compiles a publish ReadyToRun wherever it names a runtime, as `publish.ps1`
 (`--use-current-runtime`), `Installers/Windows/package.ps1` and `Installers/Linux/package.sh` do; the native modules in
 `std/` and `windows/`, files the publish copies, marked for it (`PostprocessAssembly`); the VM left to the JIT
-(`PublishReadyToRunExclude`, `Documents/implementation.md`, "ReadyToRun Leaves the VM to the JIT"); crossgen2 restored by
+(`PublishReadyToRunExclude`, `implementation.md`, "ReadyToRun Leaves the VM to the JIT"); crossgen2 restored by
 the publish from nuget.org. Its numbers in the specification's section 5.6, cause 7. Open: `bytes` slower in a
 long-running process; Linux's packages, made only by CI, not yet made with it. Setup's Visual Studio extension
 (`dea1ee8`): `package.ps1` builds it where Visual Studio is installed, `Scripts/setup.wlg` offers it, `uninstall.ps1`
@@ -290,7 +290,7 @@ pool wakes a yield by its timer for 0 ms, as a due timer, a new request getting 
 its own queue before the shared one. A version that queued it at once and let one new request of the shared queue in
 first (`671b1c6`) was reverted when `StandaloneHttpTests.AClientThatGoesEndsItsRequest` failed beside it; that test failed
 on `e0d8718`, before the quantum, too, a fault of the standalone server's, fixed since: a request woken before it was
-cancelled (`Documents/implementation.md`, "A Token's Callbacks Run Last First"), so the reverted pool is no worse for it, and cheaper a yield, about 70 us each now. `QuantumTests` (`WebLingo.Hosting.Tests`).
+cancelled (`implementation.md`, "A Token's Callbacks Run Last First"), so the reverted pool is no worse for it, and cheaper a yield, about 70 us each now. `QuantumTests` (`WebLingo.Hosting.Tests`).
 
 ## Values copied between heaps
 
@@ -369,7 +369,7 @@ cookie's, and `await request.checkCsrf(token = null)`, written in WebLingo (`Web
 
 `Installers/Linux/package.sh`, run on Linux, makes a self-contained archive with `install.sh` and a Debian package for
 x64 and arm64, each holding `weblingo`, `wasp` and the standard modules in `/opt/weblingo`; its `readme.md` is a user's
-steps, and `Documents/implementation.md`, section 8, how it is built. A script's first line `#!/usr/bin/env weblingo` is
+steps, and `implementation.md`, section 8, how it is built. A script's first line `#!/usr/bin/env weblingo` is
 skipped by the lexer, so that an executable `.wlg` runs by its name. CI's job `linux-installer` makes the x64 packages
 and installs, runs and removes them with `Installers/Linux/tests/test.sh` on every push, and this machine's WSL 2 runs
 the same since 27 November 2026, below. The
@@ -378,7 +378,7 @@ every push from `2e27309` to `b79f11e`, taking nginx's 502 for the site being se
 `eef7703` waits for a success instead, and CI's run #95 (`c275684`) passed, its three jobs. The build and its tests passed on `ubuntu-latest` and
 `windows-latest` on each of those pushes. On this machine's WSL 2, Ubuntu 26.04 (27 November 2026, at `31792ce`):
 `package.sh` made the x64 archive and Debian package, and `test.sh` and `serve.sh` passed, `example1` served behind nginx
-and Apache httpd through `mod_proxy_fcgi` and `mod_fcgid` (`Documents/implementation.md`, section 8, says how to run them
+and Apache httpd through `mod_proxy_fcgi` and `mod_fcgid` (`implementation.md`, section 8, says how to run them
 there).
 
 ## The console module
@@ -405,7 +405,7 @@ use `ConformanceHost`, which loads the real `std:console` from the `std` folder 
 process's environment that `cmd.exe` expands, and `runningFrom` finds the script's own process through a PowerShell
 `std:process` starts; `runningFrom` is `async` now, its four callers awaiting it. `WScript.Shell`'s `Exec`, which they
 used, gave each command a console of its own where the script had none, under `weblingow`, and Windows ended about one
-in five with 0xC000013A (`Documents/implementation.md`, section 11, "A Console Program Started Without a Console Gets
+in five with 0xC000013A (`implementation.md`, section 11, "A Console Program Started Without a Console Gets
 One of Its Own"). Tried here, 30 November 2026: every script checks (`weblingo check`); `run` on quoted paths,
 `%names%`, pipes, `&`, `^`, exit codes and a missing program, under `weblingow` and `weblingo` alike; 60 of 60 under
 `weblingow`; `iis-install.wlg` and `install-weblingo.wlg` unelevated, each stopping at its administrator's check. Not
@@ -498,7 +498,7 @@ own cost, landed: a call reads what it checks from the VM's own `Callable`, fiel
 spent its budget of inlining and every property's getter is a call; a frame keeps the function, code and cells it holds
 already; a return clears its registers in a loop. `calls` 22 percent faster, `closures` 10, `objects` 4, none slower
 (section 5.6, "The call's own cost"). `DOTNET_JitDisasm=Run` on the benchmark prints `Run`'s machine code, which is how
-it was found (`Documents/implementation.md`, "A VM's Dispatch Method Is Sensitive to Its Locals"). Part 2, fixed places
+it was found (`implementation.md`, "A VM's Dispatch Method Is Sensitive to Its Locals"). Part 2, fixed places
 for a class's fields, landed: the lowerer gives each class the fields its constructor and methods assign to `this`
 (`WebLingoIrLayout`; `WebLingoClassInfo.Fields`, WLBC 0.2), an instance a place for each, and `this.x` in the class's
 own methods is `GetField`/`SetField`, which fall back to `GetMember`/`SetMember` wherever the place does not hold the
@@ -514,7 +514,7 @@ measured, and dropped by the owner (24 November 2026): about 1.7 times as fast w
 benchmark's workloads 1 to 3 percent slower. Its design stays in the specification, Proposed; nothing of it is on `main`.
 
 Since `071ad6b` the heap reads the VM's frames when it collects (`WebLingoHeap.Frames`, `IWebLingoRootSource`), and
-since `9c2cc3b` it keeps what is being stored or made while it collects; `Documents/implementation.md`, "A Value Just
+since `9c2cc3b` it keeps what is being stored or made while it collects; `implementation.md`, "A Value Just
 Made Is No Root", says how to find such places with a heap that collects every 16 units, a local trial never
 committed. Under it, every conformance case passes but one that counts collections.
 
@@ -620,7 +620,7 @@ WebLingo is under the MIT License, `LICENSE`, its copyright The WebLingo Authors
 reported through GitHub's private vulnerability reporting, which the owner turned on on 28 November 2026; and
 `THIRD_PARTY_NOTICES.md` lists the packages the programs ship, with their licenses' texts and Microsoft's notices for
 .NET, which `ThirdPartyNoticesTests` (`WebLingo.Architecture.Tests`) checks against the programs' `.deps.json` files: a
-package added, upgraded or removed updates it (`Documents/implementation.md`, section 10). Both files ship in every
+package added, upgraded or removed updates it (`implementation.md`, section 10). Both files ship in every
 installer's package (`Installers/Windows/package.ps1`, `Installers/Linux/package.sh`).
 
 ## Strings read by their index
@@ -639,7 +639,7 @@ workload `indexing` measures it (the specification, section 5.6, "A string read 
 `std:db`'s MySQL and PostgreSQL are tried by `MySqlTests` and `PostgreSqlTests` (`WebLingo.Conformance.Tests`), and
 sessions in each by `WaspServeTests`, on servers the tests run from the repository's `Databases` downloads, which git
 ignores (`WebLingo/tests/WebLingo.Conformance.Tests/DatabaseServer.cs`, shared by `WebLingo.Templates.Tests`;
-`Documents/implementation.md`, "Trying MySQL and PostgreSQL"), skipped where they are not there. What they found, fixed in
+`implementation.md`, "Trying MySQL and PostgreSQL"), skipped where they are not there. What they found, fixed in
 `DotNetDatabases`: a date went to MySQL as its time in UTC and came back as one on the server's clocks; and Npgsql's
 messages broke their lines as the platform does, a provider's message's line breaks now LF everywhere.
 

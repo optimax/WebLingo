@@ -11,7 +11,7 @@ the owner's answers as they come.
 A release for beta testers, so that WebLingo and WASP are tried in real use by people other than the owner, before a
 1.0 and before the native runtime the specification's public release waits for (section 12.1): the owner's direction,
 28 November 2026, answering the specification's question of whether preview releases come earlier (section 12.5).
-Nothing is frozen for it (the specification, the register, "Versions"; section 12 of `Documents/implementation.md`):
+Nothing is frozen for it (the specification, the register, "Versions"; section 12 of `implementation.md`):
 the language, the standard modules, `wasp.config` and WLBC may change from one beta to the next, and a site or a
 script may need changing with them, a compiled `.wlb` compiled again. WASP writes no bytecode, so that a site has
 nothing to recompile.

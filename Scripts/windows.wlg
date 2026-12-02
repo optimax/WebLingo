@@ -37,7 +37,7 @@ export class Ran {
 // Runs a command line through cmd.exe, which waits for it, and gives its exit code and what it wrote. cmd.exe is started
 // by std:process, with no window, never by WScript.Shell's Exec, whose cmd.exe Windows gives a console of its own where
 // this script has none, under weblingow, which ended about one in five with 0xC000013A, STATUS_CONTROL_C_EXIT, before
-// it ran (Documents/implementation.md, section 11, "A Console Program Started Without a Console Gets One of Its Own").
+// it ran (implementation.md, section 11, "A Console Program Started Without a Console Gets One of Its Own").
 // The command reaches cmd.exe in a variable of this process's environment, which cmd.exe expands in its command line,
 // then reads as written, its quotes and redirections included, as std:process would quote each argument as a program's,
 // not as cmd.exe reads them; its own %names% expanded first, as cmd.exe expands them, since it expands its line once.

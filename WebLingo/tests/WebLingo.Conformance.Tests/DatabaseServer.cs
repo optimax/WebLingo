@@ -12,7 +12,7 @@ namespace WebLingo.Conformance.Tests;
 /// <summary>
 /// A database server the tests run themselves, MySQL's or PostgreSQL's, from its download, the one zip file of the
 /// repository's <c>Databases/mysql</c> or <c>Databases/postgresql</c> folder, which git ignores
-/// (<c>Documents/implementation.md</c>, "Trying MySQL and PostgreSQL"): the server's own files unpacked into a folder of
+/// (<c>implementation.md</c>, "Trying MySQL and PostgreSQL"): the server's own files unpacked into a folder of
 /// the test process's, a database cluster made there, and the server started on a port of the system's choosing, listening
 /// on 127.0.0.1 only, once for the process, when a test first asks for it. The server ends with the process, however it
 /// ends, being in a job object of the process's that ends its processes when it closes; its folder, which a test host ended
@@ -52,7 +52,7 @@ public sealed class DatabaseServer
 
     /// <summary>Why its tests are skipped, or <c>null</c> where its download is there.</summary>
     public string? Skip => !OperatingSystem.IsWindows() ? $"{_name}'s download is Windows's."
-        : Download().Length == 0 ? $"No download of {_name} in the repository's Databases/{_kind} folder (Documents/implementation.md)."
+        : Download().Length == 0 ? $"No download of {_name} in the repository's Databases/{_kind} folder (implementation.md)."
         : null;
 
     /// <summary>

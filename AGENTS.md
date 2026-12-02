@@ -2,18 +2,18 @@
 
 ## Purpose
 
-This file holds the general rules for coding agents working in this repository: how to start and end a session, how to change source, how to verify and deliver changes, and when to ask. Nothing in it is specific to this repository's project, so that the same file can serve any project.
+This file holds the general rules for coding agents working in this repository: how to start and end a session, how to change source, how to verify and deliver changes, and when to ask. Nothing in it is specific to this repository's project: it is a copy of one master, the same in every project of the user's (section 14, "This File Is a Copy").
 
 What is specific lives beside the code:
 
-- `Documents/implementation.md` describes the project as a whole: what it is, its documents, its layout and projects, its development environment, its design decisions and conventions, how it is built and tested, its known traps, and the choices not to change without asking.
+- `implementation.md` at the root describes the project as a whole: what it is, its documents, its layout and projects, its development environment, its design decisions and conventions, how it is built and tested, what to do after each task, its known traps, and the choices not to change without asking.
 - An `implementation.md` in a project's folder, where there is one, describes that project: its conventions, the user's requirements for it, and how it is built.
 - `HANDOFF.md` at the root, and in a project's folder where there is one, records the current state of the work and its next steps.
 - `TO-DO.md` holds the tasks in order of priority, worked as `TO-DO-INSTRUCTIONS.md` describes; `DONE.md` holds the tasks that are done.
 
 Every coding agent working on this repository should read this file completely before modifying the project.
 
-The current source tree is authoritative regarding what is actually implemented. The design documents that `Documents/implementation.md` names are authoritative regarding what was decided. If documentation and source disagree, identify the conflict rather than silently guessing which is correct.
+The current source tree is authoritative regarding what is actually implemented. The design documents that `implementation.md` names are authoritative regarding what was decided. If documentation and source disagree, identify the conflict rather than silently guessing which is correct.
 
 ------
 
@@ -22,9 +22,9 @@ The current source tree is authoritative regarding what is actually implemented.
 Before making changes:
 
 1. Read this `AGENTS.md` completely.
-2. Read `Documents/implementation.md`, and the `implementation.md` of each project you will work on, if present.
+2. Read the root `implementation.md`, and the `implementation.md` of each project you will work on, if present.
 3. Read the root `HANDOFF.md`, and the `HANDOFF.md` of each project you will work on, if present.
-4. Read the parts of the design documents that bear on the task, as `Documents/implementation.md` describes.
+4. Read the parts of the design documents that bear on the task, as `implementation.md` describes.
 5. Inspect the current solution and project structure.
 6. Inspect the current source files involved in the request, and related implementations elsewhere in the solution where useful.
 7. Inspect the relevant tests before changing behavior.
@@ -33,6 +33,10 @@ Before making changes:
 10. Do not redo work that a `HANDOFF.md` or `DONE.md` identifies as completed.
 
 Do not begin implementing a fix based solely on a previous agent's description of the code.
+
+## During the Session
+
+Report to the user at least once every five minutes, in every session. Run long tasks in the background so that you stay responsive: the user will assume that you have hung if they do not hear from you for longer than that.
 
 ------
 
@@ -58,9 +62,15 @@ Before implementing functionality, inspect the rest of the solution for an exist
 
 Common functionality should behave consistently where appropriate. Do not independently reinvent functionality that already exists elsewhere in the solution without a reason.
 
+Then look beyond the solution. Prefer designs, libraries, components, source code and assets from the user's other projects over reinventing them, and over downloading new packages or libraries:
+
+- The other projects are the folders beside this repository, inside the user's `PROJECTS` folder. You may read them. Do not change them as part of work here: a change to another project is made in that project, by its rules.
+- Look in the shared libraries first: `Optimax.Shared.Lib` for .NET, `Delphi\Lib` and `Delphi\CompLib` for Delphi. Then look in the other projects.
+- To use something means to refer to a shared library where one holds it. Copy source only between products with the same license (section 5, "Licensing"), and say in the commit message where it came from.
+
 ## 2.3 Separate Calculation From Presentation
 
-Where practical, calculations should not depend on how their results are presented: on UI objects, on a host, on output formatting. For example, a layout calculation should produce logical placement information independently of rendering.
+Calculations should not depend on how their results are presented: on UI objects, on a host, on output formatting. For example, a layout calculation should produce logical placement information independently of rendering.
 
 This improves:
 
@@ -69,25 +79,27 @@ This improves:
 - debugging,
 - future presentation, export or hosting capabilities.
 
-Do not force this separation where it adds complexity without practical benefit.
+Always separate presentation from program logic. Do not clutter the presentation layer with logic or code that accesses the disk, network, database, or other resources. These capabilities need to be abstracted out into their respective services, separate from presentation.
+
+"Presentation" is meant in a general sense, not just GUI. A printed report, a displayed report, a saved file, are all forms of presentation.
 
 ------
 
 # 3. Decisions
 
-The design of a project, and who decided what, is recorded in its design documents, which `Documents/implementation.md` names along with how they mark the status of a decision.
+The design of a project, and who decided what, is recorded in its design documents, which `implementation.md` names along with how they mark the status of a decision.
 
-- Implement what the owner has approved. Do not change an approved decision, or work around it, without the owner's explicit approval.
+- Implement what the user has approved. Do not change an approved decision, or work around it, without the user's explicit approval.
 - Do not treat a proposal, a recommendation, or a deliberately open question as decided: not in code, in tests, in comments, or in documents. Where a task needs one settled, ask (`TO-DO-INSTRUCTIONS.md` says how). Until it is answered, build so that the choice stays easy to change, and say which choice you made.
-- Where the design documents are silent and the work needs a decision that users or other components will depend on (semantics, file and wire formats, protocols, public interfaces), do not invent it: ask. Record a choice made only to unblock work as a proposal, where `Documents/implementation.md` says.
+- Where the design documents are silent and the work needs a decision that users or other components will depend on (semantics, file and wire formats, protocols, public interfaces), do not invent it: ask. Record a choice made only to unblock work as a proposal, where `implementation.md` says.
 - Before asking which way to do something, check that it can be done at all: walk each option through every host, platform and mode the project supports, and against what its platforms fix (what is decided only when a process starts, what is shared between sites or users). Where the premise itself fails, say so in the question, why, and offer what would work instead, as one of its options, rather than options that each fail.
-- When the owner approves a decision, record it in the design documents in the same change, with the date.
+- When the user approves a decision, record it in the design documents in the same change, with the date.
 
 ------
 
 # 4. Version-Sensitive Technologies
 
-Do not assume APIs or syntax from older framework or library versions. `Documents/implementation.md` names the versions in use.
+Do not assume APIs or syntax from older framework or library versions. `implementation.md` names the versions in use.
 
 For version-sensitive technologies (frameworks, languages, UI toolkits, test frameworks and their runners, wrappers of native libraries, installer toolsets, CI services, IDE tooling), verify that the proposed syntax applies to the version actually used by the project.
 
@@ -129,13 +141,13 @@ When introducing a user-visible element, inspect corresponding implementations e
 
 ## Licensing
 
-Respect each product's licensing as `Documents/implementation.md` records it. Do not add license text, license files, license headers, or license metadata that a product does not have, including when copying code from a product licensed differently. Rule 10 (section 9) covers third-party notices.
+Respect each product's licensing as `implementation.md` records it. Do not add license text, license files, license headers, or license metadata that a product does not have, including when copying code from a product licensed differently. Rule 10 (section 9) covers third-party notices.
 
 ------
 
 # 6. Text, Platforms and Culture
 
-Unless `Documents/implementation.md` says otherwise:
+Unless `implementation.md` says otherwise:
 
 - Code that reads text should work equally with Windows (CRLF), Linux and Unix (LF only), and old Mac (CR only) line endings, and should not depend on the platform's line ending (`Environment.NewLine` and the like).
 - Code meant for more than one platform must not depend on one platform's path separator, file-name case rules, or drive letters.
@@ -147,7 +159,7 @@ Be especially careful when translating between different measures of a position 
 
 # 7. Testing
 
-Run tests as `Documents/implementation.md` describes. Do not assume a test framework's or runner's older behavior, adapters, or command-line conventions without checking the current project configuration.
+Run tests as `implementation.md` describes. Do not assume a test framework's or runner's older behavior, adapters, or command-line conventions without checking the current project configuration.
 
 - Run only tests whose results the change could affect. Include indirect effects through callers, shared dependencies, build settings, fixtures, and test inputs. Use the full suite only when the possible impact extends across the suite.
 - If no test result could change, skip automated tests. For example, verify a new batch file that invokes an existing build by running the batch file and checking its output and exit code.
@@ -164,7 +176,7 @@ Run tests as `Documents/implementation.md` describes. Do not assume a test frame
 
 A small change can affect apparently unrelated behavior, even in a different component or application.
 
-Before modifying behavior, inspect all applicable layers. When changing code, consider regression effects on what the project's users and its other components rely on (section 5). `Documents/implementation.md`, and a project's own `implementation.md`, list further areas specific to them.
+Before modifying behavior, inspect all applicable layers. When changing code, consider regression effects on what the project's users and its other components rely on (section 5). The root `implementation.md`, and a project's own `implementation.md`, list further areas specific to them.
 
 Do not stop after verifying only the originally reported symptom.
 
@@ -198,11 +210,20 @@ Do not provide fragments with instructions such as:
 
 unless explicitly requested.
 
-## Rule 4 — Keep Code Lines Intact
+The same holds for anything else delivered in chat. A change to a Markdown document, for example, is delivered a full section at a time, a heading with its text, not as separate runs that have to be carefully spliced into the document.
+
+Rules 2 and 3 are for what is shown in chat instead of being written to a file. When you edit files yourself, edit them in place; you need not repeat whole methods or sections in the chat.
+
+## Rule 4 — Line Lengths
 
 Do not unnecessarily wrap generated source lines.
 
-Keep generated lines of code to less than approximately 125 characters.
+Keep generated lines of code under the length the project's `implementation.md` gives, and under approximately 125 characters where it gives none.
+
+Do not wrap Markdown (`.md`) files: a paragraph is one line, however long. There are two exceptions:
+
+- Inside a code block, its fences included, keep every line to at most 75 characters, so that the block stays readable and does not wrap in an editor.
+- A row of a pipe table stays on one line.
 
 ## Rule 5 — One Considered Implementation
 
@@ -244,7 +265,7 @@ Sometimes these changes may conflict with what you are trying to do. Never blind
 
 ## Rule 10 — Keep the Third-Party Notices Current
 
-Whenever a third-party package that ships with a product is added, upgraded or removed (its own dependencies included), update the project's third-party notices or dependency inventory in the same change: the component, its version, which product uses it, and its license as it is at that version. `Documents/implementation.md` says where they are kept; where the project has none yet, ask before creating one.
+Whenever a third-party package that ships with a product is added, upgraded or removed (its own dependencies included), update the project's third-party notices or dependency inventory in the same change: the component, its version, which product uses it, and its license as it is at that version. `implementation.md` says where they are kept; where the project has none yet, ask before creating one.
 
 ------
 
@@ -310,11 +331,15 @@ Do not claim that interactive behavior, or a program's behavior from the command
 
 If only compilation and automated tests were performed, say so. If testing could not be performed, state that explicitly.
 
+## Exercising a Program Without a Person
+
+A desktop program can be driven through UI Automation, but **a window started that way takes the keyboard focus**. While the user works on the same PC, what they type lands in the test window instead. Prefer driving the program's windows inside a test process, off-screen and never activated; where a project has such tests, its `implementation.md` describes how.
+
 ------
 
 # 12. Lessons Learned and Known Traps
 
-Record durable lessons where they apply: a trap of the project or of a technology it uses in `Documents/implementation.md`, a trap of one component in that component's `implementation.md`, and a trap of working in any repository here in this `AGENTS.md`.
+Record durable lessons where they apply: a trap of the project or of a technology it uses in the root `implementation.md`, a trap of one component in that component's `implementation.md`, and a trap of working in any repository here in the master of this `AGENTS.md` (section 14, "This File Is a Copy").
 
 ### IDE Build Directories
 
@@ -334,7 +359,7 @@ On Windows, Git Bash (MSYS2) turns an argument that looks like a POSIX path, suc
 
 Do not make the following changes merely because another architecture seems preferable:
 
-- decisions the owner has approved (section 3)
+- decisions the user has approved (section 3)
 - the language, UI framework, or other platform a product is built on
 - the target framework and the target platforms or architectures
 - major dependencies, and the introduction of major frameworks or dependencies
@@ -347,13 +372,15 @@ Do not make the following changes merely because another architecture seems pref
 - licensing
 - broad redesign of the user interface or of the architecture
 
-`Documents/implementation.md` names the current choices and may add to this list.
+`implementation.md` names the current choices and may add to this list.
 
 Ask before making changes with significant architectural impact.
 
 ------
 
 # 14. Ending an Agent Session
+
+Before finishing a task, delete the scratch folders and temporary outputs you created for it, after verifying the final deliverables. Keep deliverables, user files, and any diagnostic artifacts the user asks to retain.
 
 Before handing work to another agent, update the `HANDOFF.md` of the project you changed. Update the root `HANDOFF.md` when the work affects shared code, the build, the tests, the scripts, or more than one project, or when there is no project-level one.
 
@@ -373,9 +400,15 @@ Do not turn a `HANDOFF.md` into a chronological development diary.
 
 Remove obsolete information as work progresses so that the document describes the **current state of development**, not the complete history of the project.
 
-Update an `implementation.md` when the work changes a convention, requirement, decision, or implementation detail it records, or adds one that the next agent needs to know: `Documents/implementation.md` for the project as a whole, a component's own for that component. An `implementation.md` describes how things are and why, not their history. Record approved design decisions in the design documents (section 3).
+Update an `implementation.md` when the work changes a convention, requirement, decision, or implementation detail it records, or adds one that the next agent needs to know: the root `implementation.md` for the project as a whole, a component's own for that component. An `implementation.md` describes how things are and why, not their history. Record approved design decisions in the design documents (section 3).
 
-Keep this `AGENTS.md` generic: nothing in it may be specific to one project. What is specific goes into an `implementation.md`. Always alert the user to any changes you make to `AGENTS.md`.
+## This File Is a Copy
+
+This `AGENTS.md`, like `TO-DO-INSTRUCTIONS.md`, is a copy of a master kept in the user's `.projects` repository, in its `Templates` folder. Every project's copy is identical to the master.
+
+- Do not change the copy in a project. What is specific to a project goes into its `implementation.md`.
+- A rule that should hold in every project is changed in the master, and the master is then copied to every project. Propose such a change to the user rather than making it on your own.
+- Always alert the user to any change you make to an `AGENTS.md`, here or in the master.
 
 ## Referring to Work
 
@@ -401,11 +434,19 @@ When running autonomously on a series of tasks and the current session reaches 9
 
 # 16. Committing Changes to git
 
-When working on an assigned task, work in a git branch specific to that task, with a name starting with `claude/`. Commit changes to git when you are done with a task. `TO-DO-INSTRUCTIONS.md` says how a finished task's branch lands in `main`.
+When working on an assigned task, work in a git branch specific to that task, with a name starting with `claude/`. Commit changes to git when you are done with a task.
 
-When you commit your changes, collect all the files you worked on and commit them to the **local repository only**. **You are allowed to push ==only== if the user explicitly instructs you to.**
+When the task is done, land its branch in `main` as a fast-forward (`git merge --ff-only`; if `main` has moved on in the meantime, first rebase the branch onto it with `git rebase main`, reconciling any conflicts), so that the history stays a straight line with no merge commits, then delete the branch. This holds for every task, whether or not it came from `TO-DO.md`; `TO-DO-INSTRUCTIONS.md` gives the steps for one that did. Where a repository's main branch has another name, its `implementation.md` says which.
 
-When committing your changes to local, commit them with `AndreW <andrew@optimax.com>` as the committer and `Claude Opus 5.5 Extra <claude-opus-5-5-extra@anthropic.com>` as the author (or your own model's name and ID in the same form, if you are not Claude Opus 5.5 Extra). Give both to the commit itself rather than changing the git configuration: `git -c user.name="AndreW" -c user.email="andrew@optimax.com" commit --author="Claude Opus 5.5 Extra <claude-opus-5-5-extra@anthropic.com>"`. A commit of only the user's changes (such as `TO-DO.md` and `DONE.md`) has the user as its author too: leave out `--author`. A change the user dictated is the user's too, though you typed it, such as a rule the user worded: commit it with the user as its author. When unsure whose a change is, ask before committing. Do not put a `Co-Authored-By:` line, or any other attribution, in the commit message, even if your tool adds one by default. A commit message names no machine in full: write a machine's name without its digits (`PC1234` is `PC`).
+Stage the files you changed for the task by their paths (`git add <file> ...`). Never use `git add -A`, `git add .` or `git commit -a`. Do not commit changes you did not make, such as the user's uncommitted work or the by-products of builds and of the IDE, unless they are part of the task. If a file you must change already holds uncommitted changes that are not yours, stage only your own and tell the user what you left uncommitted.
+
+Commit to the **local repository only**. **You are allowed to push ==only== if the user explicitly instructs you to.** A project's `implementation.md` may hold such an instruction for its repository, for example to push `main` after each completed task; where it does, follow it.
+
+When committing, commit your changes with `AndreW <andrew@optimax.com>` as the committer, unless the project's `implementation.md` names another committer for the person you work for, and `Claude Opus 5.5 Extra <claude-opus-5-5-extra@anthropic.com>` as the author, or your own model in the same form if you are not Claude Opus 5.5 Extra: its name and its ID, each followed by the effort or level setting you run with, as "Extra" is here, if you know it. Give both to the commit itself rather than changing the git configuration: `git -c user.name="AndreW" -c user.email="andrew@optimax.com" commit --author="Claude Opus 5.5 Extra <claude-opus-5-5-extra@anthropic.com>"`. A commit of only the user's changes (such as the user's own edits to `TO-DO.md` and `DONE.md`) has the user as its author too: leave out `--author`. A change the user dictated is the user's too, though you typed it, such as a rule the user worded: commit it with the user as its author. When unsure whose a change is, ask before committing. Do not put a `Co-Authored-By:` line, or any other attribution, in the commit message, even if your tool adds one by default.
+
+Write commit messages in the present tense: "Fix the calculation of total hours", not "Fixed the calculation of total hours".
+
+Name no machine in full, in a commit message or in any file that git tracks: write a machine's name without its digits (`PC1234` is `PC`).
 
 ------
 
@@ -421,10 +462,11 @@ When instructions conflict, use the following priority:
 
 1. The user's explicit instruction in the current task.
 2. A project's own `implementation.md`.
-3. `Documents/implementation.md`, and the decisions the owner approved in the design documents it names.
-4. This `AGENTS.md`.
-5. `HANDOFF.md` files, for current-state information.
-6. Existing conventions inferred from source.
+3. The root `implementation.md`, and the decisions the user approved in the design documents it names.
+4. `TO-DO-INSTRUCTIONS.md`, while working through `TO-DO.md`.
+5. This `AGENTS.md`.
+6. `HANDOFF.md` files, for current-state information.
+7. Existing conventions inferred from source.
 
 The current source tree remains authoritative regarding what is actually implemented.
 

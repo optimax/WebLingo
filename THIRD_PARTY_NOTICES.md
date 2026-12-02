@@ -8,7 +8,7 @@ runtimes, which their licenses ask every copy to carry. Every package of the ins
 `LICENSE`.
 
 A package added, upgraded or removed, its own dependencies included, updates this file in the same change
-(`Documents/implementation.md`, section 10); `ThirdPartyNoticesTests` (`WebLingo.Architecture.Tests`) checks that the
+(`implementation.md`, section 10); `ThirdPartyNoticesTests` (`WebLingo.Architecture.Tests`) checks that the
 packages the programs are built with are those listed here, each at its version.
 
 ## Packages

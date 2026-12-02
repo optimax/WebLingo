@@ -13,7 +13,7 @@ namespace WebLingo.Templates.Tests;
 /// <c>wasp fastcgi</c> behind the web servers the WASP User Manual's section 18 configures, as it configures them: nginx,
 /// and Apache httpd through <c>mod_proxy_fcgi</c>, each to <c>wasp fastcgi</c> on a port, and Apache httpd through
 /// <c>mod_fcgid</c>, starting <c>wasp</c> itself, on its standard input. Each server is unpacked from its download, in the
-/// repository's <c>WebServers</c> folder, which git ignores (<c>Documents/implementation.md</c>, "Trying FastCGI with nginx
+/// repository's <c>WebServers</c> folder, which git ignores (<c>implementation.md</c>, "Trying FastCGI with nginx
 /// and Apache"), into a folder of its own, run on 127.0.0.1 only, and stopped; a test whose download is not there is
 /// skipped, and so is each on a platform other than Windows, the downloads being Windows's.
 /// </summary>
@@ -391,7 +391,7 @@ public sealed class WebServerFactAttribute : FactAttribute
         if (!OperatingSystem.IsWindows()) Skip = "The web servers' downloads are Windows's.";
         else if (servers.FirstOrDefault(server => Download(server).Length == 0) is { } missing)
         {
-            Skip = $"No download of {missing} in the repository's WebServers/{missing} folder (Documents/implementation.md).";
+            Skip = $"No download of {missing} in the repository's WebServers/{missing} folder (implementation.md).";
         }
     }
 

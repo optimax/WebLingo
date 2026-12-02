@@ -6,7 +6,7 @@
 #   what it installs, and readme.md, a human's steps, this folder's;
 #   weblingo_<version>_<amd64 or arm64>.deb, the same files in /opt/weblingo, /usr/bin/weblingo and /usr/bin/wasp linked
 #   to them, which sudo apt install ./weblingo_<version>_amd64.deb installs, and sudo apt remove weblingo removes.
-# What each installs is wasp's publish, which holds weblingo's too (Documents/implementation.md, section 3): weblingo,
+# What each installs is wasp's publish, which holds weblingo's too (implementation.md, section 3): weblingo,
 # the scripts' runner, wasp, WASP's, and the standard modules, without what only Windows runs, weblingow and windows:com.
 # Run it on Linux, with the .NET 10 SDK, GNU tar and, for the .deb, dpkg-deb, from any folder:
 #   Installers/Linux/package.sh [--architecture x64|arm64] [--destination <folder>] [--build-stamp <number>]

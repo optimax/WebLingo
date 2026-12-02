@@ -46,7 +46,7 @@ public sealed class PageFuzzTests
         const int Rounds = 10_000;
         string? failure = null;
         var compiled = 0;
-        // On a thread with the compiler's stack, as the hosts compile (Documents/implementation.md, "The Compiler Needs a
+        // On a thread with the compiler's stack, as the hosts compile (implementation.md, "The Compiler Needs a
         // Stack of Its Own").
         var thread = new Thread(() =>
         {

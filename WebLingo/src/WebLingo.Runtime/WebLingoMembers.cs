@@ -1166,7 +1166,7 @@ public static partial class WebLingoMembers
     /// raises every other error as the other does (section 3.6).
     /// </summary>
     // Not inlined: a VM's dispatch method calls it, and grows slower when a small method is inlined into it
-    // (Documents/implementation.md, section 11).
+    // (implementation.md, section 11).
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool TryGetIndex(WebLingoValue target, WebLingoValue index, WebLingoHeap heap, bool optional, out WebLingoValue result,
         out WebLingoRuntimeError? error)
@@ -1268,7 +1268,7 @@ public static partial class WebLingoMembers
 
     /// <summary><c>target[index] = value</c>.</summary>
     // Not inlined: a VM's dispatch method calls it, and grows slower when a small method is inlined into it
-    // (Documents/implementation.md, section 11).
+    // (implementation.md, section 11).
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool TrySetIndex(WebLingoValue target, WebLingoValue index, WebLingoValue value, WebLingoHeap heap, out WebLingoRuntimeError? error) =>
         TrySetIndex(target, index, value, heap, out error, out _);
@@ -1278,7 +1278,7 @@ public static partial class WebLingoMembers
     /// <see cref="Setter"/>, and the setter, which the VM calls with the index and the value (section 3.9).
     /// </summary>
     // Not inlined: a VM's dispatch method calls it, and grows slower when a small method is inlined into it
-    // (Documents/implementation.md, section 11).
+    // (implementation.md, section 11).
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool TrySetIndex(WebLingoValue target, WebLingoValue index, WebLingoValue value, WebLingoHeap heap, out WebLingoRuntimeError? error,
         out WebLingoValue setter)
@@ -1404,7 +1404,7 @@ public static partial class WebLingoMembers
     /// has neither, with <paramref name="strict"/>.
     /// </summary>
     // Not inlined: a VM's dispatch method calls it, and grows slower when a small method is inlined into it
-    // (Documents/implementation.md, section 11).
+    // (implementation.md, section 11).
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool TryVisit(WebLingoValue collection, bool strict, WebLingoHeap heap, out bool own, out WebLingoRuntimeError? error)
     {

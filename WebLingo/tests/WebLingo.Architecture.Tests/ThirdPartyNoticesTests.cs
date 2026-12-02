@@ -5,7 +5,7 @@ namespace WebLingo.Architecture.Tests;
 
 /// <summary>
 /// The repository's <c>THIRD_PARTY_NOTICES.md</c> lists the packages WebLingo's programs ship, each at its version
-/// (<c>Documents/implementation.md</c>, section 10): the packages <c>weblingo</c>, <c>weblingow</c> and <c>wasp</c> are
+/// (<c>implementation.md</c>, section 10): the packages <c>weblingo</c>, <c>weblingow</c> and <c>wasp</c> are
 /// built with, as their <c>.deps.json</c> files name them, are exactly those its table "Packages" lists, so that a package
 /// added, upgraded or removed, a dependency's own among them, fails here until the notices say so.
 /// </summary>

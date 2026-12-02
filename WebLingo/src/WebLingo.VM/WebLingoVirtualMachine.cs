@@ -350,7 +350,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
 
         /// <summary>
         /// Whether <c>Run</c> resumes a task the scheduler holds, which its loop's first look at its budget sees: a field,
-        /// not a local, so that the loop keeps no register for what it reads once (Documents/implementation.md, "A VM's
+        /// not a local, so that the loop keeps no register for what it reads once (implementation.md, "A VM's
         /// Dispatch Method Is Sensitive to Its Locals").
         /// </summary>
         private bool _resuming;
@@ -418,7 +418,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             var executed = _executed;
             // Its quantum, a suspending execution's, the budget it runs to where that comes first (section 9, "M0.24 parts",
             // part 2), read by a helper not inlined, so that Run reads no property more, which would spend .NET's budget of
-            // inlining into it (Documents/implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
+            // inlining into it (implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
             budget = WithQuantum(budget, executed);
             var dueAt = executed; // The count of instructions at which the budget and the cancellation signal are looked at.
             _resuming = resuming;
@@ -722,7 +722,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                         {
                             // An instance's member by a helper .NET does not inline, at the place its cache found it last
                             // (specification, section 9, "M0.21 parts", part 3), so that this case spends little of .NET's
-                            // budget of inlining (Documents/implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
+                            // budget of inlining (implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
                             var name = names[ins.C];
                             if (registers[ins.B].Kind == WebLingoValueKind.Instance
                                     ? !TryGetInstanceMember(frame.Function, code, pc, registers, out var member, out error)
@@ -1110,8 +1110,8 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                             // has assigned it; else read as GetMember reads it (specification, section 9, "M0.21 parts", part 2).
                             // Each calls helpers .NET does not inline, which read the instruction from the code themselves, and
                             // reads no property, so that it spends none of .NET's budget of inlining into this method, and keeps
-                            // ins live across no call, which would keep it in memory on every instruction (Documents/
-                            // implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
+                            // ins live across no call, which would keep it in memory on every instruction (implementation.md,
+                            // "A VM's Dispatch Method Is Sensitive to Its Locals").
                             if (TryGetField(registers, code, pc))
                             {
                                 pc++;
@@ -2195,7 +2195,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// Arithmetic that is not two int64s' without overflow, or two binary64s': a class's operator, as a call; anything
         /// else, and every error, by <see cref="WebLingoOperators"/>. A helper that .NET does not inline, so that each of the
         /// dispatch method's operations inlines only <see cref="Arithmetic"/>'s fast paths (specification, section 5.6,
-        /// "After the remedies"; <c>Documents/implementation.md</c>, "A VM's Dispatch Method Is Sensitive to Its Locals").
+        /// "After the remedies"; <c>implementation.md</c>, "A VM's Dispatch Method Is Sensitive to Its Locals").
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private bool ArithmeticOtherwise(WebLingoOpCode opCode, WebLingoValue[] registers, in WebLingoInstruction ins,
@@ -3404,7 +3404,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// Where a runtime error raised at <paramref name="pc"/> in the frame at <paramref name="depth"/> is reported: there,
         /// or, in a native class's member, which only calls its built-in, at that member's call (section 3.9). One that
         /// cannot be caught is reported where it was raised, so that this failure path stays as it was: a change to it
-        /// slowed the stack VM's calls (Documents/implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
+        /// slowed the stack VM's calls (implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
         /// </summary>
         private long RaisedAt(Frame[] frames, int depth, int pc)
         {

@@ -117,10 +117,10 @@ secrets.json
 *.backup
 *.Backup
 
-# Web servers downloaded to try the FastCGI host with (Documents/implementation.md, "Trying FastCGI with nginx and Apache")
+# Web servers downloaded to try the FastCGI host with (implementation.md, "Trying FastCGI with nginx and Apache")
 WebServers/
 
-# Database servers downloaded to try std:db's providers and sessions with (Documents/implementation.md, "Trying MySQL and
+# Database servers downloaded to try std:db's providers and sessions with (implementation.md, "Trying MySQL and
 # PostgreSQL")
 Databases/
 

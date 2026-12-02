@@ -77,7 +77,7 @@ public sealed class DependencyTests
     [Fact]
     public void TheRulesCoverEveryPortableAssembly()
     {
-        Assert.Equal(28, PortableCore.Count); // Section 3 of Documents/implementation.md lists the portable assemblies.
+        Assert.Equal(28, PortableCore.Count); // Section 3 of implementation.md lists the portable assemblies.
     }
 
     [Theory]

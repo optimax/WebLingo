@@ -94,7 +94,7 @@ now stays green is not yet shown, and other tests may depend on timing as these 
 
 ### 3.8 No license
 
-No license has been chosen (`Documents/implementation.md`, section 10; the specification, section 12): the owner may
+No license has been chosen (`implementation.md`, section 10; the specification, section 12): the owner may
 use WebLingo, but nobody else may. The specification ties the public release to a WebLingo that runs without .NET
 (section 12.1).
 
