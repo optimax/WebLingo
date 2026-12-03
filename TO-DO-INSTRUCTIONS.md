@@ -72,6 +72,8 @@ A task is done when its work has landed in `main` and passed what `implementatio
 
 After completing each task, do what the project's `implementation.md` says under "After Each Task": its checks, its build, and its publish step. Where it has no such section, build the solution in Release mode and select tests according to `AGENTS.md`, section 7. Say in the task's notes which checks could not be run, and on which platforms the work was not tried (`AGENTS.md`, section 11).
 
+After a change to documents alone, `AGENTS.md`, section 7, says how little of this is left.
+
 ## Done Tasks
 
 Once a task is marked as [DONE], move it to the end of [`DONE.md`](DONE.md), removing it from `TO-DO.md`.
