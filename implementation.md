@@ -293,6 +293,7 @@ and restart affected application pools. Without IIS it passes the same published
 
 `WebLingo/publish.ps1` and `Installers/Windows/package.ps1` share `WebLingo/Runtime.pubxml`, which excludes debug
 symbols and satellite resource assemblies from the published files, and `Installers/Linux/package.sh` shares it too.
+`WebLingo.Cli.csproj` sets the installed name of each native module on its project reference. The copy uses the assembly path MSBuild returns for that reference, so it follows the build's output directory, including runtime-specific and custom artifact paths.
 The profile compiles a publish ReadyToRun wherever it names a runtime, `-r win-x64` or `--use-current-runtime`, as each
 of the three does: every assembly, the native modules in `std/` and `windows/` among them, which the publish copies as
 files and the profile marks for compiling (`PostprocessAssembly`), but the VM's, which it leaves to the JIT ("ReadyToRun
