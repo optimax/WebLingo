@@ -8,9 +8,9 @@ namespace WebLingo.Data.Native;
 /// <summary>
 /// Native database provider (<see cref="IWebLingoDatabases"/>) backed by native SQLite (<c>e_sqlite3.dll</c> /
 /// <c>sqlite3.dll</c> via <see cref="NativeSqlite"/>) and pure Native C# wire-protocol drivers
-/// (<see cref="NativePostgreSql"/> and <see cref="NativeMySql"/>), implementing WebLingo's database contracts,
-/// connection pool gates, file capability enforcement, declared-type mapping, transactions, streaming row cursors,
-/// and provider diagnostics.
+/// (<see cref="NativePostgreSql"/>, <see cref="NativeMySql"/>, and <see cref="NativeSqlServer"/>), implementing
+/// WebLingo's database contracts, connection pool gates, file capability enforcement, declared-type mapping,
+/// transactions, streaming row cursors, and provider diagnostics.
 /// </summary>
 public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> configured, string folder, IWebLingoSecrets? secrets = null)
     : IWebLingoDatabases
@@ -91,11 +91,16 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
             "sqlite" => OpenSqlite(rest, relativeTo, relativeTo is null ? Files : null, gate),
             "mysql" => NativeMySql.Open(rest, relativeTo is null && Files is not null, gate),
             "postgresql" => OpenPostgreSql(rest, relativeTo is null && Files is not null, gate),
-            "sqlserver" =>
-                throw new WebLingoDatabaseException(WebLingoDatabaseErrorKind.Failed,
-                    $"the database provider '{provider}' is not yet available in WebLingo.Native (sqlite, mysql, and postgresql are supported)"),
+            "sqlserver" => OpenSqlServer(rest, gate),
             _ => throw Invalid($"'{provider}' is not a database's provider WebLingo has, which are \"{string.Join("\", \"", Providers)}\"")
         };
+    }
+
+    private static IWebLingoDatabaseConnection OpenSqlServer(string rest, NativeConnectionGate? gate)
+    {
+        var config = NativeSqlServer.ParseConnectionString(rest);
+        gate?.Learn(config.Pooling ? config.MaxPoolSize : int.MaxValue);
+        return NativeSqlServer.Open(config, gate is null ? null : gate.Leave);
     }
 
     private static IWebLingoDatabaseConnection OpenPostgreSql(string rest, bool siteSupplied, NativeConnectionGate? gate)
