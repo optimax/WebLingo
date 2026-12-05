@@ -23,6 +23,9 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
     /// <summary>What it takes of a client before it refuses it: its site's, <c>wasp.config</c>'s <c>"limits"</c>' (part 3).</summary>
     public WebLingoHttpLimits Limits { get; init; } = application.HttpLimits;
 
+    /// <summary>When set, enables IIS <c>AspNetCoreModuleV2</c> out-of-process hosting checks and shutdown handling.</summary>
+    public WebLingoIisAncmOptions? IisAncm { get; init; }
+
     /// <summary>A socket listening on <paramref name="address"/>'s <paramref name="port"/>, 0 for one the system chooses.</summary>
     public static Socket Listen(IPAddress address, int port)
     {
@@ -84,6 +87,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
         private readonly object _watchGate = new();
         private readonly IPAddress? _peer = (socket.RemoteEndPoint as IPEndPoint)?.Address;
         private CancellationTokenSource? _watched;
+        private Action? _shutdownAction;
 
         public async Task ServeAsync()
         {
@@ -105,6 +109,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 await _stream.DisposeAsync();
                 _writing.Dispose();
                 _writing.Free();
+                _shutdownAction?.Invoke();
             }
         }
 
@@ -358,21 +363,125 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             }
         }
 
+        /// <summary>An empty response with <c>Content-Length: 0</c>, used for ANCM token refusals and shutdown acknowledgements.</summary>
+        private async Task RespondEmptyAsync(int status, bool close)
+        {
+            var head = $"HTTP/1.1 {status.ToString(CultureInfo.InvariantCulture)} {WebLingoReasonPhrases.Of(status)}\r\nDate: {Date()}\r\n"
+                       + "Content-Length: 0\r\n"
+                       + (close ? "Connection: close\r\n" : "")
+                       + "\r\n";
+            try
+            {
+                await WriteAsync(Encoding.ASCII.GetBytes(head));
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+            {
+                // The client has gone already.
+            }
+        }
+
+        private static bool HasValidAncmToken(WebLingoHttpHead head, string expectedToken)
+        {
+            var matched = false;
+            foreach (var (name, value) in head.Headers)
+            {
+                if (!name.Equals("MS-ASPNETCORE-TOKEN", StringComparison.OrdinalIgnoreCase)) continue;
+                if (matched || !string.Equals(value, expectedToken, StringComparison.Ordinal)) return false;
+                matched = true;
+            }
+            return matched;
+        }
+
+        private static bool IsAncmShutdown(WebLingoHttpHead head, string strippedPath, string shutdownPath)
+        {
+            if (!head.Method.Equals("POST", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!head.Path.Equals(shutdownPath, StringComparison.OrdinalIgnoreCase)
+                && !strippedPath.Equals(shutdownPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            foreach (var (name, value) in head.Headers)
+            {
+                if (name.Equals("MS-ASPNETCORE-EVENT", StringComparison.OrdinalIgnoreCase)
+                    && value.Trim().Equals("shutdown", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string FallbackForwardedProto(IReadOnlyList<(string Name, string Value)> headers, string scheme)
+        {
+            string? proto = null;
+            foreach (var (name, value) in headers)
+            {
+                if (name.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("X-Forwarded-For", StringComparison.OrdinalIgnoreCase))
+                {
+                    return scheme;
+                }
+                if (name.Equals("X-Forwarded-Proto", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var part in value.Split(','))
+                    {
+                        var trimmed = part.Trim();
+                        if (trimmed.Length > 0) proto = trimmed;
+                    }
+                }
+            }
+            return proto?.ToLowerInvariant() is "http" or "https" ? proto.ToLowerInvariant() : scheme;
+        }
+
+        private static void FreeHead(WebLingoHttpHead head)
+        {
+            var headerList = head.Headers as List<(string Name, string Value)>;
+            head.Free();
+            if (headerList is not null) headerList.Free();
+        }
+
         /// <summary>
         /// A request run, and its response sent; whether its connection may carry the next: both ends keep it, its body was read
         /// whole, and its response ended as it should.
         /// </summary>
         private async Task<bool> HandleAsync(WebLingoHttpHead head)
         {
+            var requestPath = head.Path;
+            var ancm = server.IisAncm;
+            if (ancm is not null)
+            {
+                if (!string.IsNullOrEmpty(ancm.Token) && !HasValidAncmToken(head, ancm.Token))
+                {
+                    await RespondEmptyAsync(400, close: true);
+                    FreeHead(head);
+                    return false;
+                }
+                var pathBase = WebLingoIisAncmOptions.NormalizePathBase(ancm.PathBase);
+                requestPath = WebLingoIisAncmOptions.StripPathBase(head.Path, pathBase);
+                var shutdownPath = WebLingoIisAncmOptions.NormalizePathBase(ancm.ShutdownPath)
+                    ?? WebLingoIisAncmOptions.DefaultShutdownPath;
+                if (IsAncmShutdown(head, requestPath, shutdownPath))
+                {
+                    await RespondEmptyAsync(202, close: true);
+                    FreeHead(head);
+                    _shutdownAction = ancm.OnShutdown;
+                    return false;
+                }
+            }
+
             var application = server._application;
             var gone = new CancellationTokenSource();
             var sink = new Sink(this, head);
             var body = head.HasBody ? new Body(this, head, application.MaxBodySize, sink, gone, server.Limits) : null;
             if (body is null) Watch(gone);
-            // Its client its connection's, or, from a proxy the site trusts, the proxy's word, with its scheme (part 4).
-            var (client, scheme) = WebLingoProxies.Of(application).Resolve(_peer, "http",
+            // Its client its connection's, or, from a proxy the site trusts (or ANCM on loopback), the proxy's word, with its scheme (part 4).
+            var (client, scheme) = server.EffectiveProxies().Resolve(_peer, "http",
                 name => head.Headers.Where(header => header.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(header => header.Value));
-            var request = new WebLingoBufferedRequest(head.Method, head.Path, head.Query, scheme, head.Host, head.Headers, (IWebLingoBodyReader?)body ?? Empty.Body)
+            if (ancm is { TrustForwardedHeaders: true } && _peer is not null && IPAddress.IsLoopback(_peer))
+            {
+                scheme = FallbackForwardedProto(head.Headers, scheme);
+            }
+            var request = new WebLingoBufferedRequest(head.Method, requestPath, head.Query, scheme, head.Host, head.Headers, (IWebLingoBodyReader?)body ?? Empty.Body)
             {
                 ClientAddress = client
             };
@@ -444,15 +553,35 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 cancellation.Free();
                 if (body is not null) body.Free();
                 sink.Free();
-                var headerList = head.Headers as List<(string Name, string Value)>;
-                head.Free();
-                if (headerList is not null) headerList.Free();
+                FreeHead(head);
             }
         }
     }
 
     private readonly WebLingoApplication _application = application;
     private readonly WebLingoWorkerPool _workers = workers;
+    private WebLingoProxies? _ancmProxies;
+
+    /// <summary>The proxies trusted for this server: the site's own, plus loopback when ANCM forwarding headers are trusted.</summary>
+    private WebLingoProxies EffectiveProxies()
+    {
+        var configured = WebLingoProxies.Of(_application);
+        if (IisAncm is not { TrustForwardedHeaders: true }) return configured;
+        if (_ancmProxies is not null) return _ancmProxies;
+        if (configured.Trusts(IPAddress.Loopback) && configured.Trusts(IPAddress.IPv6Loopback))
+        {
+            _ancmProxies = configured;
+            return configured;
+        }
+        var entries = new List<string>(_application.Proxies.Count + 2);
+        foreach (var entry in _application.Proxies) entries.Add(entry);
+        entries.Add("127.0.0.1");
+        entries.Add("::1");
+        var resolved = WebLingoProxies.TryParse(entries, out var withLoopback, out _) ? withLoopback : configured;
+        entries.Free();
+        _ancmProxies = resolved;
+        return resolved;
+    }
 
     /// <summary>Now as a <c>Date</c> header gives it, RFC 9110's IMF-fixdate.</summary>
     private static string Date() => DateTime.UtcNow.ToString("r", CultureInfo.InvariantCulture);

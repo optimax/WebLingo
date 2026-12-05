@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 #if !NATIVE_CSHARP
@@ -30,15 +31,19 @@ public static class WebLingoWaspStandalone
     /// <summary>
     /// The server for the application at <paramref name="root"/> on <paramref name="host"/>, one of <see cref="Hosts"/>, on
     /// <paramref name="port"/> of the local machine, 0 for one the system chooses; null, with why, if the application cannot be
-    /// loaded, or the standalone server is asked for under IIS, which runs ASP.NET Core's.
+    /// loaded. Under IIS's <c>AspNetCoreModuleV2</c> (<c>hostingModel="outofprocess"</c>), <c>standalone</c> listens on
+    /// <c>127.0.0.1:&lt;ASPNETCORE_PORT&gt;</c>, defaults to <see cref="WebLingoMode.Production"/>, resolves the site folder via
+    /// <see cref="WebLingoWaspServer.SiteFolder"/>, enforces <c>MS-ASPNETCORE-TOKEN</c>, strips <c>ASPNETCORE_APPL_PATH</c>,
+    /// trusts loopback forwarding headers, and invokes <paramref name="onShutdown"/> on ANCM graceful shutdown.
     /// </summary>
     public static IWebLingoWaspServer? Create(string host, string? root, int port, IReadOnlyDictionary<string, string> givenSchemes,
-        out string? error, out WebLingoMode mode, TextWriter? log = null, IWebLingoDebuggerThreads? debugger = null)
+        out string? error, out WebLingoMode mode, TextWriter? log = null, IWebLingoDebuggerThreads? debugger = null,
+        Action? onShutdown = null)
     {
 #if NATIVE_CSHARP
-        mode = WebLingoMode.Development;
         if (host != "standalone")
         {
+            mode = WebLingoMode.Development;
             error = $"'{host}' is not supported natively: use --host standalone (or wasp fastcgi).";
             return null;
         }
@@ -48,16 +53,38 @@ public static class WebLingoWaspStandalone
             var server = WebLingoWaspServer.Create(root, port, givenSchemes, out error, out mode, log, debugger);
             return server is null ? null : new AspNetCoreServer(server);
         }
-        mode = WebLingoMode.Development;
-        if (WebLingoWaspServer.UnderIis)
-        {
-            error = "Under IIS, wasp serve runs on ASP.NET Core's server: --host standalone serves a site on its own.";
-            return null;
-        }
 #endif
-        var full = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), root ?? "."));
-        var application = WebLingoWaspServer.Load(full, givenSchemes, WebLingoMode.Development, log, out var workers, out mode, out error, debugger);
-        return application is null ? null : new StandaloneServer(application, full, port, workers);
+        var underIis = WebLingoWaspServer.UnderIis && debugger is null;
+        var defaultMode = underIis ? WebLingoMode.Production : WebLingoMode.Development;
+        mode = defaultMode;
+        WebLingoIisAncmOptions? ancm = null;
+        if (underIis)
+        {
+            var rawPort = Environment.GetEnvironmentVariable("ASPNETCORE_PORT");
+            if (string.IsNullOrWhiteSpace(rawPort)
+                || !int.TryParse(rawPort, NumberStyles.None, CultureInfo.InvariantCulture, out var iisPort)
+                || iisPort is <= 0 or >= 65536)
+            {
+                error = $"Under IIS, ASPNETCORE_PORT must be a valid TCP port (1-65535); got '{rawPort ?? ""}'.";
+                return null;
+            }
+            port = iisPort;
+            var shutdownPath = Environment.GetEnvironmentVariable("ASPNETCORE_SHUTDOWN_PATH");
+            ancm = new WebLingoIisAncmOptions
+            {
+                Token = Environment.GetEnvironmentVariable("ASPNETCORE_TOKEN"),
+                PathBase = Environment.GetEnvironmentVariable("ASPNETCORE_APPL_PATH"),
+                ShutdownPath = string.IsNullOrWhiteSpace(shutdownPath) ? WebLingoIisAncmOptions.DefaultShutdownPath : shutdownPath,
+                TrustForwardedHeaders = true,
+                OnShutdown = onShutdown
+            };
+        }
+        var site = underIis
+            ? WebLingoWaspServer.SiteFolder(Environment.GetEnvironmentVariable("ASPNETCORE_IIS_PHYSICAL_PATH"), Directory.GetCurrentDirectory())
+            : Directory.GetCurrentDirectory();
+        var full = Path.GetFullPath(Path.Combine(site, root ?? "."));
+        var application = WebLingoWaspServer.Load(full, givenSchemes, defaultMode, log, out var workers, out mode, out error, debugger);
+        return application is null ? null : new StandaloneServer(application, full, port, workers, ancm);
     }
 
 #if !NATIVE_CSHARP
@@ -76,9 +103,11 @@ public static class WebLingoWaspStandalone
 
     /// <summary>
     /// WebLingo's own server: listening on the local machine's IPv4 address, and its IPv6 one, as <c>localhost</c> is either,
-    /// on the port given, or on 127.0.0.1 alone where the system chooses the port; its workers and its reloads its own.
+    /// on the port given, or on 127.0.0.1 alone where the system chooses the port or when running behind IIS ANCM; its workers
+    /// and its reloads its own.
     /// </summary>
-    private sealed class StandaloneServer(WebLingoApplication application, string root, int port, int workers) : IWebLingoWaspServer
+    private sealed class StandaloneServer(WebLingoApplication application, string root, int port, int workers, WebLingoIisAncmOptions? ancm)
+        : IWebLingoWaspServer
     {
         private readonly CancellationTokenSource _stop = new();
         private readonly List<Socket> _listeners = [];
@@ -92,12 +121,12 @@ public static class WebLingoWaspStandalone
         {
             _pool = new WebLingoWorkerPool(workers);
             _reloader = WebLingoWaspServer.Reloader(application, root);
-            var server = new WebLingoHttpServer(application, _pool);
+            var server = new WebLingoHttpServer(application, _pool) { IisAncm = ancm };
             var first = WebLingoHttpServer.Listen(IPAddress.Loopback, port);
             _listeners.Add(first);
             var chosen = ((IPEndPoint)first.LocalEndPoint!).Port;
             Address = $"http://127.0.0.1:{chosen}";
-            if (port != 0 && Socket.OSSupportsIPv6)
+            if (ancm is null && port != 0 && Socket.OSSupportsIPv6)
             {
                 try
                 {

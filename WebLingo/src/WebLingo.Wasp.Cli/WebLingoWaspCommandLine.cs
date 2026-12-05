@@ -133,12 +133,27 @@ public static class WebLingoWaspCommandLine
 #endif
     }
 
-    /// <summary><c>wasp serve</c>: the site served by WebLingo's own HTTP server until Ctrl+C, or the process's end.</summary>
+    /// <summary><c>wasp serve</c>: the site served by WebLingo's own HTTP server until Ctrl+C, ANCM shutdown, or the process's end.</summary>
     private static int ServeStandalone(string? root, int port, Dictionary<string, string> schemes, TextWriter output, TextWriter error)
     {
-        var server = WebLingoWaspStandalone.Create("standalone", root, port, schemes, out var why, out var environment, output);
+        var underIis = WebLingoWaspServer.UnderIis;
+        var stopping = new ManualResetEventSlim();
+        Action signalStop = () =>
+        {
+            try
+            {
+                stopping.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already stopping or stopped.
+            }
+        };
+        var server = WebLingoWaspStandalone.Create("standalone", root, port, schemes, out var why, out var environment, output,
+            onShutdown: signalStop);
         if (server is null)
         {
+            stopping.Dispose();
             error.WriteLine(why);
             return WebLingoCommandLine.FileUnreadable;
         }
@@ -148,29 +163,36 @@ public static class WebLingoWaspCommandLine
         }
         catch (System.Net.Sockets.SocketException failure)
         {
-            error.WriteLine($"WASP cannot serve on port {port}: {failure.Message}");
+            stopping.Dispose();
+            var listenPort = underIis
+                ? Environment.GetEnvironmentVariable("ASPNETCORE_PORT") ?? ""
+                : port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            error.WriteLine($"WASP cannot serve on port {listenPort}: {failure.Message}");
             return WebLingoCommandLine.FileUnreadable;
         }
-        var stopping = new ManualResetEventSlim();
         ConsoleCancelEventHandler cancel = (_, pressed) =>
         {
             pressed.Cancel = true;
-            stopping.Set();
+            signalStop();
         };
+        EventHandler processExit = (_, _) => signalStop();
         try
         {
             Console.CancelKeyPress += cancel;
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => stopping.Set();
-            output.WriteLine($"WASP serving http://localhost:{port}/ ({environment}); Ctrl+C stops it.");
+            AppDomain.CurrentDomain.ProcessExit += processExit;
+            output.WriteLine(underIis
+                ? $"WASP serving under IIS ({environment})."
+                : $"WASP serving http://localhost:{port}/ ({environment}); Ctrl+C stops it.");
             output.Flush();
             stopping.Wait();
         }
         finally
         {
             Console.CancelKeyPress -= cancel;
+            AppDomain.CurrentDomain.ProcessExit -= processExit;
+            server.DisposeAsync().AsTask().GetAwaiter().GetResult();
             stopping.Dispose();
         }
-        server.DisposeAsync().AsTask().GetAwaiter().GetResult();
         return WebLingoCommandLine.Success;
     }
 
