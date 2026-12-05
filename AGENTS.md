@@ -170,6 +170,7 @@ Run tests as `implementation.md` describes. Do not assume a test framework's or 
 - A test of bad input checks the error it reports, not only that it failed.
 - Tests must not depend on the machine they run on: its paths, its line endings, its culture, its screen size, or its speed. Where the project runs on more than one platform, tests must pass on each.
 - Do not introduce fragile UI automation merely to claim test coverage.
+- A test shows no window and no dialog on the user's desktop: one that opens any runs on a desktop of its own (section 11, "Exercising a Program Without a Person").
 
 ------
 
@@ -338,7 +339,13 @@ If only compilation and automated tests were performed, say so. If testing could
 
 ## Exercising a Program Without a Person
 
-A desktop program can be driven through UI Automation, but **a window started that way takes the keyboard focus**. While the user works on the same PC, what they type lands in the test window instead. Prefer driving the program's windows inside a test process, off-screen and never activated; where a project has such tests, its `implementation.md` describes how.
+**Never show a test's window or dialog on the user's desktop.** Your processes run in the user's own session, so a window opened by a test, or by a program you start to try it out, is on the user's screen and disrupts their work, however briefly it shows. Started the ordinary way it also takes the keyboard focus, and what the user types lands in it. Placing a window off-screen, or showing it without activating it, is not enough: Windows keeps a message box on a monitor though the window it belongs to is far off-screen.
+
+Run every test that opens a window or a dialog, and every program you start to try it out, on a desktop of its own, where nothing is seen and nothing takes the focus. On Windows, create one (`CreateDesktop`) and start the process on it (`CreateProcess` with `STARTUPINFO.lpDesktop`); what that process starts is on it too. Simulated keystrokes and clicks (`SendInput`) do not reach such a desktop: drive the windows with messages, from a thread attached to it (`SetThreadDesktop`), or run the program that drives them on it as well. Before writing a tool for this, look for one in the project and in the user's other projects (section 2.2): `Delphi\Markdown` has `MarkPad\Tools\OnDesk`, which runs any program so. Where a project's tests need more, its `implementation.md` describes how.
+
+Where a test or a program cannot be run that way, do not run it, and say that it was not exercised.
+
+The panes of your own app, such as its browser pane, are not meant.
 
 ------
 
