@@ -3,4 +3,7 @@
     <ProjectReference Include="..\WebLingo.Core\WebLingo.Core.csproj" />
     <ProjectReference Include="..\WebLingo.Platform.Abstractions\WebLingo.Platform.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="WebLingo.Native.Tests" />
+  </ItemGroup>
 </Project>

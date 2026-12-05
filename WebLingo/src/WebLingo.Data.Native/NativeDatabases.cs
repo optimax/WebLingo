@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using WebLingo.Platform.Abstractions;
@@ -5,10 +6,10 @@ using WebLingo.Platform.Abstractions;
 namespace WebLingo.Data.Native;
 
 /// <summary>
-/// Native database provider (<see cref="IWebLingoDatabases"/>) backed directly by native SQLite (<c>e_sqlite3.dll</c> /
-/// <c>sqlite3.dll</c> via <see cref="NativeSqlite"/>), implementing the exact WebLingo SQLite contract (connection
-/// string parsing, file capability enforcement, declared-type mapping for <c>DECIMAL</c>/<c>BOOL</c>/<c>DATE</c>,
-/// transactions, streaming row cursors, and <c>SQLite Error N: '...'.</c> diagnostics).
+/// Native database provider (<see cref="IWebLingoDatabases"/>) backed by native SQLite (<c>e_sqlite3.dll</c> /
+/// <c>sqlite3.dll</c> via <see cref="NativeSqlite"/>) and the pure Native C# MySQL wire-protocol driver
+/// (<see cref="NativeMySql"/>), implementing WebLingo's database contracts, connection pool gates, file capability
+/// enforcement, declared-type mapping, transactions, streaming row cursors, and provider diagnostics.
 /// </summary>
 public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> configured, string folder, IWebLingoSecrets? secrets = null)
     : IWebLingoDatabases
@@ -31,13 +32,48 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
     /// <summary>The site's file capabilities, which a SQLite database named by a script is checked against.</summary>
     public IWebLingoFileCapabilities? Files { get; init; }
 
-    public IWebLingoConnectionGate? Gate(string nameOrConnection) => null;
+    private readonly ConcurrentDictionary<string, NativeConnectionGate> _gates = new(StringComparer.Ordinal);
 
-    public IWebLingoDatabaseConnection Open(string nameOrConnection) => OpenedIn(nameOrConnection);
+    public IWebLingoConnectionGate? Gate(string nameOrConnection) => GateOf(nameOrConnection);
 
-    public IWebLingoDatabaseConnection Open(string nameOrConnection, IWebLingoConnectionGate gate) => OpenedIn(nameOrConnection);
+    private NativeConnectionGate? GateOf(string nameOrConnection)
+    {
+        var known = nameOrConnection.Contains(':') ? nameOrConnection
+            : configured.TryGetValue(nameOrConnection, out var found) && found.Source == WebLingoSecretSource.Given ? found.Text : null;
+        if (known is not null && known.StartsWith("sqlite:", StringComparison.Ordinal)) return null;
+        return _gates.GetOrAdd(nameOrConnection, _ => new NativeConnectionGate());
+    }
 
-    private IWebLingoDatabaseConnection OpenedIn(string nameOrConnection)
+    public IWebLingoDatabaseConnection Open(string nameOrConnection)
+    {
+        var gate = GateOf(nameOrConnection);
+        gate?.Enter();
+        return Opened(nameOrConnection, gate);
+    }
+
+    public IWebLingoDatabaseConnection Open(string nameOrConnection, IWebLingoConnectionGate gate)
+    {
+        if (gate is not NativeConnectionGate own || !ReferenceEquals(GateOf(nameOrConnection), own))
+        {
+            throw new ArgumentException("The gate is not the one this database's Gate gave.", nameof(gate));
+        }
+        return Opened(nameOrConnection, own);
+    }
+
+    private IWebLingoDatabaseConnection Opened(string nameOrConnection, NativeConnectionGate? gate)
+    {
+        try
+        {
+            return OpenedIn(nameOrConnection, gate);
+        }
+        catch
+        {
+            gate?.Leave();
+            throw;
+        }
+    }
+
+    private IWebLingoDatabaseConnection OpenedIn(string nameOrConnection, NativeConnectionGate? gate)
     {
         string connection;
         string? relativeTo = null;
@@ -51,10 +87,11 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
 
         return provider switch
         {
-            "sqlite" => OpenSqlite(rest, relativeTo, relativeTo is null ? Files : null),
-            "sqlserver" or "mysql" or "postgresql" =>
+            "sqlite" => OpenSqlite(rest, relativeTo, relativeTo is null ? Files : null, gate),
+            "mysql" => NativeMySql.Open(rest, relativeTo is null && Files is not null, gate),
+            "sqlserver" or "postgresql" =>
                 throw new WebLingoDatabaseException(WebLingoDatabaseErrorKind.Failed,
-                    $"the database provider '{provider}' is not yet available in WebLingo.Native (sqlite is supported)"),
+                    $"the database provider '{provider}' is not yet available in WebLingo.Native (sqlite and mysql are supported)"),
             _ => throw Invalid($"'{provider}' is not a database's provider WebLingo has, which are \"{string.Join("\", \"", Providers)}\"")
         };
     }
@@ -72,7 +109,7 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
         }
     }
 
-    private static SqliteNativeConnection OpenSqlite(string rest, string? relativeTo, IWebLingoFileCapabilities? files)
+    private static SqliteNativeConnection OpenSqlite(string rest, string? relativeTo, IWebLingoFileCapabilities? files, NativeConnectionGate? gate)
     {
         var parsed = ParseSqliteConnectionString(rest);
         if (parsed.DataSource.Length == 0) throw Invalid("a SQLite database is a file's path, or :memory:");
@@ -135,7 +172,8 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
         }
 
         NativeSqlite.BusyTimeout(db, parsed.DefaultTimeoutSeconds * 1000);
-        var conn = new SqliteNativeConnection(db, parsed.DefaultTimeoutSeconds);
+        gate?.Learn(int.MaxValue);
+        var conn = new SqliteNativeConnection(db, parsed.DefaultTimeoutSeconds, gate);
         try
         {
             if (parsed.ForeignKeys) conn.ExecuteInternal("PRAGMA foreign_keys = ON;");
@@ -228,9 +266,10 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
 
     private static WebLingoDatabaseException Invalid(string message) => new(WebLingoDatabaseErrorKind.Invalid, message);
 
-    private sealed unsafe class SqliteNativeConnection(nint db, int defaultTimeoutSeconds) : IWebLingoStreamingDatabaseConnection
+    private sealed unsafe class SqliteNativeConnection(nint db, int defaultTimeoutSeconds, NativeConnectionGate? gate) : IWebLingoStreamingDatabaseConnection
     {
         private readonly object _gate = new();
+        private readonly NativeConnectionGate? _connGate = gate;
         private nint _db = db;
         private bool _inTransaction;
         private SqliteCursor? _cursor;
@@ -453,10 +492,12 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
 
         public void Dispose()
         {
+            bool released = false;
             lock (_gate)
             {
                 if (_closed) return;
                 _closed = true;
+                released = true;
                 try { _cursor?.Dispose(); } catch { }
                 if (_inTransaction)
                 {
@@ -469,6 +510,7 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
                     _db = 0;
                 }
             }
+            if (released) _connGate?.Leave();
         }
 
         private void ApplyTimeout(int? timeoutSeconds)
@@ -613,5 +655,69 @@ public sealed class NativeDatabases(IReadOnlyDictionary<string, WebLingoSecret> 
                 }
             }
         }
+    }
+}
+
+/// <summary>
+/// Tracks open connections against a database pool's configured maximum size so callers waiting for a pooled
+/// connection can yield without occupying a thread (matching <c>DotNetDatabases.ConnectionGate</c>).
+/// </summary>
+internal sealed class NativeConnectionGate : IWebLingoConnectionGate
+{
+    private readonly object _sync = new();
+    private readonly List<Action> _freed = [];
+    private int _most = int.MaxValue;
+    private int _held;
+
+    public int Room
+    {
+        get
+        {
+            lock (_sync) return _most == int.MaxValue ? int.MaxValue : Math.Max(0, _most - _held);
+        }
+    }
+
+    public bool TryEnter()
+    {
+        lock (_sync)
+        {
+            if (_held >= _most) return false;
+            _held++;
+            return true;
+        }
+    }
+
+    public void Enter()
+    {
+        lock (_sync) _held++;
+    }
+
+    public void Leave()
+    {
+        lock (_sync) _held--;
+        Tell();
+    }
+
+    public void Learn(int most)
+    {
+        bool grew;
+        lock (_sync)
+        {
+            grew = most > _most;
+            _most = most;
+        }
+        if (grew) Tell();
+    }
+
+    public void WhenFreed(Action freed)
+    {
+        lock (_sync) _freed.Add(freed);
+    }
+
+    private void Tell()
+    {
+        Action[] told;
+        lock (_sync) told = _freed.ToArray();
+        for (int i = 0; i < told.Length; i++) told[i]();
     }
 }
