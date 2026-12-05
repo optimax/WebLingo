@@ -88,7 +88,7 @@ foreach ($doc in $requiredDocs) {
     }
 }
 
-$zipName = "WebLingo.Native-$Version-win-x64.zip"
+$zipName = "WebLingo-$Version-win-x64-native.zip"
 $zipPath = Join-Path $OutputDir $zipName
 $tempBase = Join-Path ([IO.Path]::GetTempPath()) ("weblingo-native-pkg-" + [Guid]::NewGuid().ToString("N"))
 $stageDir = Join-Path $tempBase "stage"

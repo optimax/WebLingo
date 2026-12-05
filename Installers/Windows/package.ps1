@@ -21,7 +21,7 @@
 # Directory.Build.props makes it, 2026.11.29.1605, so that a WASP zip's files of WebLingo's are the WebLingo zip's own;
 # each publish taking its own minute, WASP's published a minute after WebLingo's had every assembly built again,
 # differing, and copied into WASP's zip as its own (the task "One Build Number for a Run of the Packages").
-param([string] $Destination = (Join-Path $PSScriptRoot '..'), [string] $BuildStamp)
+param([string] $Destination = (Join-Path $PSScriptRoot '..'), [string] $BuildStamp, [switch] $IncludeNative, [string] $NcsPath = '')
 $ErrorActionPreference = 'Stop'
 if (!$BuildStamp) {
     $now = Get-Date
@@ -202,6 +202,12 @@ try {
             Copy-Item -LiteralPath (Join-Path $repository 'THIRD_PARTY_NOTICES.md') -Destination $waspRoot
             New-Zip $waspRoot (Join-Path $Destination "$waspName.zip")
         }
+    }
+    if ($IncludeNative) {
+        $nativeArgs = @{ Destination = $Destination }
+        if (![string]::IsNullOrWhiteSpace($NcsPath)) { $nativeArgs['NcsPath'] = $NcsPath }
+        & (Join-Path $PSScriptRoot 'package-native.ps1') @nativeArgs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 }
 finally {

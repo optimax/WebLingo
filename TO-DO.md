@@ -2,32 +2,6 @@
 
 > **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
 
-## [IDLE] Unify Managed and Native WebLingo with Full Functional Parity
-
-Owner's goal (2026-12-05): deliver both managed (.NET 10) and native (self-hosted `ncs`) WebLingo+WASP from the exact same source in this repository, with full parity across CLI, WASP, HTTP, FastCGI, IIS out-of-process hosting, standard library modules, `windows:com`, and all four database providers (`sqlite`, `postgresql`, `mysql`, `sqlserver`). Architecture, parity matrix, and phased plan: `Documents/unifying-managed-and-native.md`. Parts 1 to 7 below implement it in order; Part 8 (native Linux and macOS) is deferred below `# END-OF-TO-DO` until `ncs` supports those targets.
-
-2026-12-05: Parts 1 and 2 done; waits for Parts 3 to 7 below.
-
-## Unify Managed and Native, Part 3: Native PostgreSQL Wire-Protocol Driver (`postgresql:`)
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 3: implement pure Native C# PostgreSQL wire protocol v3.0 driver (`NativePostgreSql.cs` in `WebLingo.Data.Native`) over `TcpClient`/`SslStream` supporting TLS (`SSLRequest`), cleartext/MD5/SCRAM-SHA-256 auth, extended query protocol with `@name` to `$1` parameter rewriting, all WebLingo types, `RETURNING`, transactions and isolation levels, error formatting matching `PostgreSqlTests`, connection pooling, and `IWebLingoConnectionGate`. Verify both CLR and native `weblingo.exe`/`wasp.exe` against in-process wire-protocol server tests (and real PostgreSQL when present).
-
-## Unify Managed and Native, Part 4: Native MySQL Wire-Protocol Driver (`mysql:`)
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 4: implement pure Native C# MySQL protocol driver (`NativeMySql.cs` in `WebLingo.Data.Native`) over `TcpClient`/`SslStream` supporting `HandshakeV10`, TLS (`SSLRequest`), `mysql_native_password` and `caching_sha2_password` auth, `COM_QUERY` and prepared statements (`COM_STMT_PREPARE`/`COM_STMT_EXECUTE`/`COM_STMT_CLOSE`) with `@name` to `?` parameter rewriting, all WebLingo types, `LAST_INSERT_ID()`, transactions and isolation levels, error formatting matching `MySqlTests`, connection pooling, and `IWebLingoConnectionGate`. Verify both CLR and native `weblingo.exe`/`wasp.exe` against in-process wire-protocol server tests (and real MySQL when present).
-
-## Unify Managed and Native, Part 5: Native SQL Server Wire-Protocol Driver (`sqlserver:`)
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 5: implement pure Native C# TDS 7.4 driver (`NativeSqlServer.cs` in `WebLingo.Data.Native`) over `TcpClient`/`SslStream` supporting `PRELOGIN` + TDS-framed TLS, `LOGIN7` with SQL auth and Windows SSPI Integrated Security via `secur32.dll`, `SQL_BATCH` and `sp_executesql` RPC with typed `@name` parameters, `COLMETADATA`/`ROW`/`NBCROW` decoding for all WebLingo types, `OUTPUT INSERTED.*`, transactions and isolation levels, error formatting matching `SqlServerTests`, connection pooling, and `IWebLingoConnectionGate`. Verify both CLR and native `weblingo.exe`/`wasp.exe` against in-process TDS wire-protocol server tests (and real SQL Server when present).
-
-## Unify Managed and Native, Part 6: Native IIS Out-of-Process Hosting (`wasp serve` under ANCM)
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 6: extend `WebLingoHttpServer`, `WebLingoWaspStandalone`, and `WebLingoWaspCommandLine` to run directly under IIS's `AspNetCoreModuleV2` (`hostingModel="outofprocess"`): listen on `127.0.0.1:<ASPNETCORE_PORT>`, enforce `MS-ASPNETCORE-TOKEN`, strip `ASPNETCORE_APPL_PATH`, handle `/LM/W3SVC/...` physical paths, trust ANCM forwarding headers, handle ANCM graceful shutdown, and print `WASP serving under IIS ({environment}).`. Verify with automated ANCM simulation tests on both CLR and native `wasp.exe`.
-
-## Unify Managed and Native, Part 7: Unified Windows Packaging, Full Parity Verification, and Handoff
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 7: integrate native Windows x64 packaging into `Installers/Windows` (alongside managed zips) and `WebLingo/package-native.ps1`, run the complete CLR + self-hosted native parity test matrix (`dotnet test WebLingo.slnx`, `Examples.wlg`, `Examples.wasp`, `WebLingoForum`, HTTP, FastCGI, IIS ANCM, DAP debugger, all 4 `std:db` providers, `windows:com`, outside-repo package smoke verification), and update `implementation.md`, `HANDOFF.md`, `TO-DO.md`, and `DONE.md`.
-
 # TO-DO WASP Forum
 
 ## [IDLE] BETA Release for Testers

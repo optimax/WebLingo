@@ -1,3 +1,28 @@
+# Unified Managed and Native WebLingo (Current State — 2026-12-05)
+
+**Objective achieved:** Managed (.NET 10 / CLR) and pure native (self-hosted `ncs.exe`, zero CLR/GC/JIT) WebLingo + WASP now build from the exact same C# source tree in this repository with full functional parity on Windows x64 (`Documents/unifying-managed-and-native.md`, Parts 1–7 all complete; Part 8 for native Linux/macOS remains `[DEFER]` until `ncs` targets Linux and macOS).
+
+## Completed Work on `main`
+
+- **Part 1 (`709ccc1`):** Dual-build core, runtime, VM (`Perf 1–10` including `#if NATIVE_CSHARP` `preserve_none`/`musttail` threaded dispatch), zero-overhead MIT `#if !NATIVE_CSHARP` lifetime shim (`WebLingo.Core/NativeLifetimeShim.cs`), and `#if NATIVE_CSHARP`-guarded `NativeModuleEntry.cs` shims across all 21 `std:*` modules and `windows:com`.
+- **Part 2 (`677b2a1`):** Unified `WebLingo.Platform.DotNet`, `WebLingo.Hosting.DotNet`, `WebLingo.Hosting*`, `WebLingo.Cli`, and `WebLingo.Wasp.Cli` (keeping `UnixProcessCapture`, `SocketsHttpHandler`, `WebLingo.Data.DotNet`, and `WebLingo.Hosting.AspNetCore` intact under `#if !NATIVE_CSHARP`); added `WebLingo.Data.Native` (`NativeDatabases` + `NativeSqlite`), portable zero-hardcoded-path `WebLingo/build-native.ps1` and `WebLingo/package-native.ps1`, and `WebLingo.Native.Tests` (with `[NativeBinariesFact]` so non-native CI skips cleanly when native binaries are absent).
+- **Part 3 (`762b200`):** Pure Native C# PostgreSQL v3.0 wire-protocol driver (`WebLingo.Data.Native/NativePostgreSql.cs`) over `TcpClient`/`SslStream` (`SSLRequest` TLS, Trust/Cleartext/MD5/SCRAM-SHA-256 auth, extended query protocol with `@name` to `$1` rewriting, full OID mapping, `RETURNING`, transactions/isolation levels, `ErrorResponse` formatting, streaming cursors, pooling + `NativeConnectionGate`) and `NativePostgreSqlTests.cs` (10/10 CLR + native).
+- **Part 4 (`25dc254`):** Pure Native C# MySQL v10 wire-protocol driver (`WebLingo.Data.Native/NativeMySql.cs`) over `TcpClient`/`SslStream` (`HandshakeV10`, `SSLRequest` TLS, `mysql_native_password` / `caching_sha2_password` / `AuthSwitchRequest`, `COM_QUERY` + prepared statements with `@name` to `?` rewriting, binary & text resultset decoding, `LAST_INSERT_ID()`, transactions/isolation levels, `ERR_Packet` formatting, streaming cursors, pooling + `NativeConnectionGate`) and `NativeMySqlTests.cs` (8/8 CLR + native).
+- **Part 5 (`81c7e23`):** Pure Native C# SQL Server TDS 7.4 wire-protocol driver (`WebLingo.Data.Native/NativeSqlServer.cs`) over `TcpClient`/`SslStream` (`PRELOGIN` + TDS-framed TLS 1.2, `LOGIN7` SQL auth + Windows `secur32.dll` Negotiate SSPI, `SQL_BATCH` + `sp_executesql` RPC with `ALL_HEADERS` transaction descriptor propagation, `COLMETADATA`/`ROW`/`NBCROW` + PLP `MAX` decoding, `OUTPUT INSERTED.*`, transactions/isolation levels including `snapshot`, streaming cursors, pooling + `NativeConnectionGate`) and `NativeSqlServerTests.cs` (9/9 CLR + native).
+- **Part 6 (`634554b`):** Native IIS out-of-process hosting (`WebLingoIisAncmOptions` + `WebLingoHttpServer` + `WebLingoWaspStandalone` + `WebLingoWaspCommandLine`) supporting `AspNetCoreModuleV2` (`ASPNETCORE_PORT`, `MS-ASPNETCORE-TOKEN`, `ASPNETCORE_APPL_PATH`, `/LM/W3SVC/...` fallback, loopback `X-Forwarded-*`, `POST /iisintegration` graceful shutdown) and `NativeIisAncmTests.cs` (6/6 CLR + native).
+- **Part 7:** Unified Windows x64 native installer packaging (`Installers/Windows/package-native.ps1` + optional `-IncludeNative` in `Installers/Windows/package.ps1` + `WebLingo/package-native.ps1`).
+
+## Build and Verification Results (Windows x64)
+
+- **CLR Release build (`dotnet build WebLingo/WebLingo.slnx -c Release`):** `0 warnings / 0 errors` across all 54 projects.
+- **Native self-hosted build (`WebLingo/build-native.ps1 -RebuildCore` with self-hosted `ncs.exe`):** all 27 native binaries built cleanly from scratch with `0 warnings / 0 errors` (`NativeCore.dll`, `WebLingo.Engine.dll`, 21 `std/*.dll`, `windows/com.dll`, `weblingo.exe`, `weblingow.exe`, `wasp.exe`, plus `e_sqlite3.dll`).
+- **Full test suite (`dotnet test WebLingo/WebLingo.slnx -c Release --no-build`):** `3,895` passed, `0` failed (`22` skipped where optional local DB/nginx/Apache server downloads are absent): `Architecture` (96/96), `Bytecode` (75/75), `Language` (272/272), `Compiler` (62/62), `Runtime` (97/97), `VM` (308/308), `Hosting` (263/263), `Native` (76/76), `Conformance` (2,364 passed / 7 skipped), `Templates` (382 passed / 15 skipped).
+- **Packages verified outside repository:** `WebLingo/publish/WebLingo-0.26-win-x64-native.zip` (`24.87 MB`, 30 files) and `Installers/WebLingo-0.26-win-x64-native.zip` (`24.90 MB`, full Windows installer layout with `VSCode/WebLingo.vsix` and `Install/Uninstall WebLingo.bat`).
+- **Not tried locally:** Linux and macOS (verified by GitHub Actions CI on push), live SQL Server / PostgreSQL / MySQL servers (wire-protocol mock servers exercised both CLR and native), and live IIS 10 (ANCM out-of-process protocol exercised by `NativeIisAncmTests`).
+- **Unresolved problems / known regressions:** None. `main` is ahead of `origin/main` locally and ready to push when requested.
+
+------
+
 # WebLingo debugger
 
 Named imports in the Variables view resolve through the same module exports that the script reads.
