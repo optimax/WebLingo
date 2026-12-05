@@ -79,7 +79,7 @@ public static class WebLingoIntrinsicBuiltins
                 error = CallbackError("sort", compare, heap);
                 return null;
             }
-            return new WebLingoSort(heap.GetArray(items), compare);
+            return new WebLingoSort(heap, items, compare);
         }
     }
 }

@@ -6,11 +6,7 @@
 
 Owner's goal (2026-12-05): deliver both managed (.NET 10) and native (self-hosted `ncs`) WebLingo+WASP from the exact same source in this repository, with full parity across CLI, WASP, HTTP, FastCGI, IIS out-of-process hosting, standard library modules, `windows:com`, and all four database providers (`sqlite`, `postgresql`, `mysql`, `sqlserver`). Architecture, parity matrix, and phased plan: `Documents/unifying-managed-and-native.md`. Parts 1 to 7 below implement it in order; Part 8 (native Linux and macOS) is deferred below `# END-OF-TO-DO` until `ncs` supports those targets.
 
-2026-12-05: waits for Parts 1 to 7 below.
-
-## Unify Managed and Native, Part 1: Dual-Build Core, Runtime, VM, and Standard Library Modules
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 1: add MIT `#if !NATIVE_CSHARP` lifetime shim (`WebLingo.Core/NativeLifetimeShim.cs`), enable `<AllowUnsafeBlocks>true</AllowUnsafeBlocks>` in `Directory.Build.props`, port explicit lifetime ownership and `Perf 1–10` VM/heap optimizations (`WebLingoHeap.cs`, `WebLingoVirtualMachine.cs`, `WebLingoVirtualMachine.Threaded.cs`), and add `#if NATIVE_CSHARP`-guarded `WebLingoNativeModuleEntry.cs` and 22 `NativeModuleEntry.cs` shims across `WebLingo.StdLib*` and `WebLingo.Windows.Com`. Verify Release build (`0 warnings / 0 errors`), `WebLingo.Architecture.Tests` (`PortabilityTests`, `DependencyTests`, `ThirdPartyNoticesTests`), and core/runtime/VM tests.
+2026-12-05: Part 1 done; waits for Parts 2 to 7 below.
 
 ## Unify Managed and Native, Part 2: Unified Platform, Hosting, CLI, WASP, Native Build Script, and Native Test Suite
 

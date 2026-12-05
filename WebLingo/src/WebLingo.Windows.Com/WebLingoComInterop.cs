@@ -47,17 +47,37 @@ internal static unsafe class WebLingoComInterop
     [DllImport("ole32.dll")]
     public static extern int CoCreateInstance(Guid* classId, nint outer, uint context, Guid* interfaceId, nint* result);
 
-    [DllImport("ole32.dll", CharSet = CharSet.Unicode)]
-    public static extern int CLSIDFromProgID(string progId, Guid* classId);
+    [DllImport("ole32.dll", EntryPoint = "CLSIDFromProgID")]
+    private static extern int CLSIDFromProgIDNative(char* progId, Guid* classId);
 
-    [DllImport("ole32.dll", CharSet = CharSet.Unicode)]
-    public static extern int CLSIDFromString(string text, Guid* classId);
+    [DllImport("ole32.dll", EntryPoint = "CLSIDFromString")]
+    private static extern int CLSIDFromStringNative(char* text, Guid* classId);
 
-    [DllImport("ole32.dll", CharSet = CharSet.Unicode)]
-    public static extern int CoGetObject(string name, nint bindOptions, Guid* interfaceId, nint* result);
+    [DllImport("ole32.dll", EntryPoint = "CoGetObject")]
+    private static extern int CoGetObjectNative(char* name, nint bindOptions, Guid* interfaceId, nint* result);
 
-    [DllImport("oleaut32.dll", CharSet = CharSet.Unicode)]
-    public static extern nint SysAllocStringLen(string text, uint length);
+    [DllImport("oleaut32.dll", EntryPoint = "SysAllocStringLen")]
+    private static extern nint SysAllocStringLenNative(char* text, uint length);
+
+    public static int CLSIDFromProgID(string progId, Guid* classId)
+    {
+        fixed (char* p = progId) return CLSIDFromProgIDNative(p, classId);
+    }
+
+    public static int CLSIDFromString(string text, Guid* classId)
+    {
+        fixed (char* p = text) return CLSIDFromStringNative(p, classId);
+    }
+
+    public static int CoGetObject(string name, nint bindOptions, Guid* interfaceId, nint* result)
+    {
+        fixed (char* p = name) return CoGetObjectNative(p, bindOptions, interfaceId, result);
+    }
+
+    public static nint SysAllocStringLen(string text, uint length)
+    {
+        fixed (char* p = text) return SysAllocStringLenNative(p, length);
+    }
 
     [DllImport("oleaut32.dll")]
     public static extern uint SysStringLen(nint bstr);

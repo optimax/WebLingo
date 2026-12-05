@@ -23,10 +23,12 @@ namespace WebLingo.VM;
 /// runtime's; and a call reuses the frame, and the registers, that the last call at its depth left.
 /// </para>
 /// </summary>
-public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
+public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
 {
     /// <summary>How many instructions run between two looks at the cancellation signal.</summary>
     public const int CancellationInterval = WebLingoExecutionContext.CancellationInterval;
+
+    private static readonly WebLingoBytecodeVerifier s_defaultVerifier = new();
 
     private readonly IWebLingoBytecodeVerifier _verifier;
 
@@ -41,7 +43,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
 
     public IWebLingoRegisterDebugger? Debugger { get; init; }
 
-    public WebLingoVirtualMachine() : this(new WebLingoBytecodeVerifier()) { }
+    public WebLingoVirtualMachine() : this(s_defaultVerifier) { }
 
     public WebLingoVirtualMachine(IWebLingoBytecodeVerifier verifier) => _verifier = verifier;
 
@@ -98,24 +100,33 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         heap.TimeZone = context.TimeZone;
         heap.SchedulerHost = context.SchedulerHost;
         var constants = new WebLingoValue[module.Constants.Count];
-        var names = new WebLingoMemberName[module.Constants.Count]; // Each string constant as a member's name.
+        var nameMembers = new WebLingoMember[module.Constants.Count];
+        var nameTexts = new string[module.Constants.Count];
+        var nameIds = new int[module.Constants.Count];
         heap.AddRoots(constants);
         for (var i = 0; i < constants.Length; i++)
         {
             var constant = module.Constants[i];
             if (constant.Kind == WebLingoConstantKind.String)
             {
-                names[i] = new WebLingoMemberName(WebLingoMembers.Find(constant.Text!), constant.Text!);
+                nameMembers[i] = WebLingoMembers.Find(constant.Text!);
+                nameTexts[i] = constant.Text!;
+                nameIds[i] = heap.InternNameId(constant.Text!);
                 if (!heap.TryAllocateString(constant.Text!, out constants[i], out var error))
                 {
+                    heap.ReleaseAll();
+                    heap.Free();
                     return Failure(error!.Code, error.Message, new WebLingoSourceSpan(0, 0));
                 }
+                heap.ScalarCount(constants[i]);
                 continue;
             }
             if (constant.Kind == WebLingoConstantKind.Decimal)
             {
                 if (!heap.TryAllocateDecimal(WebLingoValue.ParseDecimal(constant.Text!), out constants[i], out var decimalError))
                 {
+                    heap.ReleaseAll();
+                    heap.Free();
                     return Failure(decimalError!.Code, decimalError.Message, new WebLingoSourceSpan(0, 0));
                 }
                 continue;
@@ -125,11 +136,27 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 : WebLingoValue.FromBinary64Bits(constant.Bits);
         }
 
-        // Each function's code as an array, which the loop indexes directly.
-        var codes = new WebLingoInstruction[module.Functions.Count][];
-        for (var i = 0; i < codes.Length; i++) codes[i] = ToArray(module.Functions[i].Code);
+        // All module code packed into one contiguous array so calls switch by integer offset (zero array RC).
+        var fuse = Debugger is null;
+        var totalInstructions = module.EntryPoint.Code.Count;
+        for (var i = 0; i < module.Functions.Count; i++) totalInstructions += module.Functions[i].Code.Count;
+        var allCode = new WebLingoInstruction[totalInstructions];
+        var entryLength = CopyCode(module.EntryPoint.Code, allCode, 0);
+        if (fuse) FuseCode(allCode, 0, entryLength, module.EntryPoint.Handlers, constants, nameMembers);
+        var funcOffsets = new int[module.Functions.Count];
+        var funcLengths = new int[module.Functions.Count];
+        var cursor = entryLength;
+        for (var i = 0; i < module.Functions.Count; i++)
+        {
+            funcOffsets[i] = cursor;
+            var fn = module.Functions[i];
+            var len = CopyCode(fn.Code, allCode, cursor);
+            if (fuse) FuseCode(allCode, cursor, len, fn.Handlers, constants, nameMembers);
+            funcLengths[i] = len;
+            cursor += len;
+        }
 
-        var execution = new Execution(module, ToArray(module.EntryPoint.Code), codes, constants, names, builtins, context, heap)
+        var execution = new Execution(module, allCode, entryLength, funcOffsets, funcLengths, constants, nameMembers, nameTexts, nameIds, builtins, context, heap)
         {
             Loader = Loader,
             Components = Components,
@@ -166,23 +193,319 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         }
         finally
         {
-            if (result is { Waiting: true }) _waiting = (execution, heap);
-            else heap.ReleaseHostObjects(); // What native classes' instances still hold (section 3.9).
+            if (result is { Waiting: true })
+            {
+                _waiting = (execution, heap);
+            }
+            else
+            {
+                var framesToFree = execution.DetachFromHeap();
+                heap.ReleaseAll();
+                heap.Free();
+                execution.FreeInternal(framesToFree);
+                execution.Free();
+            }
         }
     }
 
-    /// <summary>A copy of the code, without LINQ, which the portable core does not use.</summary>
-    private static WebLingoInstruction[] ToArray(IReadOnlyList<WebLingoInstruction> code)
+    // Internal load-time superinstruction opcodes (contiguous after WebLingoOpCode.SetField; never serialized to .wlb).
+    private const WebLingoOpCode OpForStepLessConst = WebLingoOpCode.SetField + 1;
+    private const WebLingoOpCode OpForStepLessArrayLen = WebLingoOpCode.SetField + 2;
+    private const WebLingoOpCode OpEqualConstJumpIfFalse = WebLingoOpCode.SetField + 3;
+    private const WebLingoOpCode OpLessConstJumpIfFalse = WebLingoOpCode.SetField + 4;
+    private const WebLingoOpCode OpLessConstJumpIfTrue = WebLingoOpCode.SetField + 5;
+    private const WebLingoOpCode OpRemConstEqZeroJumpIfFalse = WebLingoOpCode.SetField + 6;
+
+    /// <summary>Precomputed unsigned magic multiplier for exact non-negative 64-bit constant remainder without hardware division.</summary>
+    private struct FastDiv
     {
-        var array = new WebLingoInstruction[code.Count];
-        for (var i = 0; i < array.Length; i++) array[i] = code[i];
-        return array;
+        public ulong Magic;
+        public long Divisor;
+        public byte Shift;
+    }
+
+    private static FastDiv[] BuildFastDivs(WebLingoValue[] constants)
+    {
+        var divs = new FastDiv[constants.Length];
+        for (var i = 0; i < constants.Length; i++)
+        {
+            if (constants[i].Kind == WebLingoValueKind.Int64)
+            {
+                var d = constants[i].AsInt64;
+                if (d > 0) divs[i] = ComputeFastDiv(d);
+            }
+        }
+        return divs;
+    }
+
+    private static FastDiv ComputeFastDiv(long d)
+    {
+        var ud = (ulong)d;
+        if ((ud & (ud - 1)) == 0) return new FastDiv { Divisor = d, Magic = 0, Shift = 0 };
+        byte shift = 0;
+        var t = ud;
+        while (t > 1) { t >>= 1; shift++; }
+        // Exact ceil(2^(64 + shift) / ud) via 64-step unsigned restoring long division.
+        // For all 0 <= a < 2^63 and non-power-of-2 3 <= ud < 2^63, floor(a * magic / 2^(64 + shift)) == floor(a / ud).
+        var rem = 1UL << shift;
+        ulong quot = 0;
+        for (var bit = 63; bit >= 0; bit--)
+        {
+            var carry = rem >> 63;
+            rem <<= 1;
+            if (carry != 0 || rem >= ud)
+            {
+                rem -= ud;
+                quot |= 1UL << bit;
+            }
+        }
+        return new FastDiv { Divisor = d, Magic = quot + 1, Shift = shift };
+    }
+
+    /// <summary>Copies a function's instructions into the flat module code buffer, returning the count copied.</summary>
+    private static int CopyCode(IReadOnlyList<WebLingoInstruction> source, WebLingoInstruction[] destination, int offset)
+    {
+        var count = source.Count;
+        for (var i = 0; i < count; i++) destination[offset + i] = source[i];
+        return count;
     }
 
     /// <summary>
-    /// A function running, at one depth of the VM's stack: its code, its registers, the closure it runs as (a root,
-    /// which keeps its captured cells alive), and where its caller goes on. A frame, and its registers, are reused by
-    /// the next call at the same depth; its registers may be more than the function's, and are null when unused.
+    /// Load-time superinstruction fusion over one function's code slice in <paramref name="code"/>. Leaves all
+    /// following instructions intact so jump entries and runtime fallbacks execute exact original bytecode.
+    /// </summary>
+    private static void FuseCode(WebLingoInstruction[] code, int offset, int length,
+        IReadOnlyList<WebLingoHandler> handlers, WebLingoValue[] constants, WebLingoMember[] nameMembers)
+    {
+        if (length < 2) return;
+        var hasCandidate = false;
+        for (var i = 0; i < length; i++)
+        {
+            var op = code[offset + i].OpCode;
+            if (op is WebLingoOpCode.AddConstant or WebLingoOpCode.RemainderConstant
+                or WebLingoOpCode.EqualConstant or WebLingoOpCode.LessConstant)
+            {
+                hasCandidate = true;
+                break;
+            }
+        }
+        if (!hasCandidate) return;
+
+        var jumpTargets = new bool[length];
+        var handlerBounds = handlers.Count > 0 ? new bool[length] : null;
+        for (var i = 0; i < length; i++)
+        {
+            var ins = code[offset + i];
+            int target = ins.OpCode switch
+            {
+                WebLingoOpCode.Jump or WebLingoOpCode.ForEachNext or WebLingoOpCode.ForEachStart or WebLingoOpCode.ForEachVisits => ins.A,
+                WebLingoOpCode.JumpIfFalse or WebLingoOpCode.JumpIfTrue or WebLingoOpCode.JumpIfGiven => ins.B,
+                _ => -1
+            };
+            if ((uint)target < (uint)length) jumpTargets[target] = true;
+        }
+        if (handlerBounds is not null)
+        {
+            for (var i = 0; i < handlers.Count; i++)
+            {
+                var h = handlers[i];
+                if ((uint)h.Start < (uint)length) { jumpTargets[h.Start] = true; handlerBounds[h.Start] = true; }
+                if ((uint)h.End < (uint)length) { jumpTargets[h.End] = true; handlerBounds[h.End] = true; }
+                if ((uint)h.Target < (uint)length) { jumpTargets[h.Target] = true; handlerBounds[h.Target] = true; }
+            }
+        }
+
+        for (var pc = 0; pc < length; pc++)
+        {
+            var ins0 = code[offset + pc];
+            if (ins0.OpCode == WebLingoOpCode.AddConstant && ins0.A == ins0.B
+                && (uint)ins0.C < (uint)constants.Length && constants[ins0.C].Kind == WebLingoValueKind.Int64)
+            {
+                // Pattern 1: AddConstant rIdx, rIdx, step + LessConstant rTmp, rIdx, lim + JumpIfTrue rTmp, target
+                if (pc + 2 < length
+                    && (handlerBounds is null || (!handlerBounds[pc + 1] && !handlerBounds[pc + 2]))
+                    && !jumpTargets[pc + 2])
+                {
+                    var ins1 = code[offset + pc + 1];
+                    var ins2 = code[offset + pc + 2];
+                    if (ins1.OpCode == WebLingoOpCode.LessConstant && ins1.B == ins0.A && ins1.A != ins0.A
+                        && (uint)ins1.C < (uint)constants.Length && constants[ins1.C].Kind == WebLingoValueKind.Int64
+                        && ins2.OpCode == WebLingoOpCode.JumpIfTrue && ins2.A == ins1.A
+                        && IsRegisterDeadAt(code, offset, length, handlers, ins2.B, ins1.A)
+                        && IsRegisterDeadAt(code, offset, length, handlers, pc + 3, ins1.A))
+                    {
+                        code[offset + pc] = new WebLingoInstruction(OpForStepLessConst, ins0.A, ins0.C, ins1.C, ins2.B);
+                        pc += 2;
+                        continue;
+                    }
+                }
+                // Pattern 2: AddConstant rIdx, rIdx, step + GetMember rTmp, rArr, "length" + Less rTmp, rIdx, rTmp + JumpIfTrue rTmp, target
+                if (pc + 3 < length
+                    && (handlerBounds is null || (!handlerBounds[pc + 1] && !handlerBounds[pc + 2] && !handlerBounds[pc + 3]))
+                    && !jumpTargets[pc + 2] && !jumpTargets[pc + 3])
+                {
+                    var ins1 = code[offset + pc + 1];
+                    var ins2 = code[offset + pc + 2];
+                    var ins3 = code[offset + pc + 3];
+                    if (ins1.OpCode == WebLingoOpCode.GetMember && ins1.D == 0
+                        && (uint)ins1.C < (uint)nameMembers.Length && nameMembers[ins1.C] == WebLingoMember.Length
+                        && ins1.A != ins0.A && ins1.A != ins1.B
+                        && ins2.OpCode == WebLingoOpCode.Less && ins2.A == ins1.A && ins2.B == ins0.A && ins2.C == ins1.A
+                        && ins3.OpCode == WebLingoOpCode.JumpIfTrue && ins3.A == ins1.A
+                        && IsRegisterDeadAt(code, offset, length, handlers, ins3.B, ins1.A)
+                        && IsRegisterDeadAt(code, offset, length, handlers, pc + 4, ins1.A))
+                    {
+                        code[offset + pc] = new WebLingoInstruction(OpForStepLessArrayLen, ins0.A, ins1.B, ins0.C, ins3.B);
+                        pc += 3;
+                        continue;
+                    }
+                }
+            }
+            else if (ins0.OpCode == WebLingoOpCode.RemainderConstant
+                && (uint)ins0.C < (uint)constants.Length && constants[ins0.C].Kind == WebLingoValueKind.Int64
+                && constants[ins0.C].AsInt64 > 0
+                && pc + 2 < length && !jumpTargets[pc + 1] && !jumpTargets[pc + 2])
+            {
+                // Pattern 3: RemainderConstant rTmp, rLeft, constDiv + EqualConstant rTmp, rTmp, 0 + JumpIfFalse rTmp, target
+                var ins1 = code[offset + pc + 1];
+                var ins2 = code[offset + pc + 2];
+                if (ins1.OpCode == WebLingoOpCode.EqualConstant && ins1.A == ins0.A && ins1.B == ins0.A
+                    && (uint)ins1.C < (uint)constants.Length && constants[ins1.C].Kind == WebLingoValueKind.Int64
+                    && constants[ins1.C].AsInt64 == 0
+                    && ins2.OpCode == WebLingoOpCode.JumpIfFalse && ins2.A == ins0.A
+                    && IsRegisterDeadAt(code, offset, length, handlers, ins2.B, ins0.A)
+                    && IsRegisterDeadAt(code, offset, length, handlers, pc + 3, ins0.A))
+                {
+                    code[offset + pc] = new WebLingoInstruction(OpRemConstEqZeroJumpIfFalse, ins0.A, ins0.B, ins0.C, ins2.B);
+                    pc += 2;
+                    continue;
+                }
+            }
+            else if (ins0.OpCode == WebLingoOpCode.EqualConstant
+                && (uint)ins0.C < (uint)constants.Length && constants[ins0.C].Kind == WebLingoValueKind.Int64
+                && pc + 1 < length && !jumpTargets[pc + 1])
+            {
+                var ins1 = code[offset + pc + 1];
+                if (ins1.OpCode == WebLingoOpCode.JumpIfFalse && ins1.A == ins0.A
+                    && IsRegisterDeadAt(code, offset, length, handlers, ins1.B, ins0.A)
+                    && IsRegisterDeadAt(code, offset, length, handlers, pc + 2, ins0.A))
+                {
+                    code[offset + pc] = new WebLingoInstruction(OpEqualConstJumpIfFalse, ins0.A, ins0.B, ins0.C, ins1.B);
+                    pc += 1;
+                    continue;
+                }
+            }
+            else if (ins0.OpCode == WebLingoOpCode.LessConstant
+                && (uint)ins0.C < (uint)constants.Length && constants[ins0.C].Kind == WebLingoValueKind.Int64
+                && pc + 1 < length && !jumpTargets[pc + 1])
+            {
+                var ins1 = code[offset + pc + 1];
+                if (ins1.OpCode == WebLingoOpCode.JumpIfFalse && ins1.A == ins0.A
+                    && IsRegisterDeadAt(code, offset, length, handlers, ins1.B, ins0.A)
+                    && IsRegisterDeadAt(code, offset, length, handlers, pc + 2, ins0.A))
+                {
+                    code[offset + pc] = new WebLingoInstruction(OpLessConstJumpIfFalse, ins0.A, ins0.B, ins0.C, ins1.B);
+                    pc += 1;
+                    continue;
+                }
+                if (ins1.OpCode == WebLingoOpCode.JumpIfTrue && ins1.A == ins0.A
+                    && IsRegisterDeadAt(code, offset, length, handlers, ins1.B, ins0.A)
+                    && IsRegisterDeadAt(code, offset, length, handlers, pc + 2, ins0.A))
+                {
+                    code[offset + pc] = new WebLingoInstruction(OpLessConstJumpIfTrue, ins0.A, ins0.B, ins0.C, ins1.B);
+                    pc += 1;
+                    continue;
+                }
+            }
+        }
+    }
+
+    /// <summary>Conservatively proves that <paramref name="reg"/> is overwritten (or function returns) before any read.</summary>
+    private static bool IsRegisterDeadAt(WebLingoInstruction[] code, int offset, int length,
+        IReadOnlyList<WebLingoHandler> handlers, int startPc, int reg)
+    {
+        var cur = startPc;
+        for (var step = 0; step < 8; step++)
+        {
+            if ((uint)cur >= (uint)length) return false;
+            if (handlers.Count > 0)
+            {
+                for (var h = 0; h < handlers.Count; h++)
+                {
+                    if (cur >= handlers[h].Start && cur < handlers[h].End) return false;
+                }
+            }
+            var ins = code[offset + cur];
+            switch (ins.OpCode)
+            {
+                case WebLingoOpCode.Return:
+                    return true;
+                case WebLingoOpCode.ReturnValue:
+                    return ins.A != reg;
+                case WebLingoOpCode.Jump:
+                    cur = ins.A;
+                    continue;
+                case WebLingoOpCode.LoadConstant:
+                case WebLingoOpCode.LoadNull:
+                case WebLingoOpCode.LoadBoolean:
+                case WebLingoOpCode.LoadBuiltin:
+                case WebLingoOpCode.LoadCapture:
+                case WebLingoOpCode.NewCell:
+                    if (ins.A == reg) return true;
+                    cur++;
+                    continue;
+                case WebLingoOpCode.Move:
+                case WebLingoOpCode.Negate:
+                case WebLingoOpCode.Plus:
+                case WebLingoOpCode.Not:
+                case WebLingoOpCode.LoadCell:
+                case WebLingoOpCode.GetMember:
+                case WebLingoOpCode.GetField:
+                case WebLingoOpCode.ToText:
+                case WebLingoOpCode.ToJson:
+                case WebLingoOpCode.AddConstant:
+                case WebLingoOpCode.SubtractConstant:
+                case WebLingoOpCode.MultiplyConstant:
+                case WebLingoOpCode.RemainderConstant:
+                case WebLingoOpCode.EqualConstant:
+                case WebLingoOpCode.NotEqualConstant:
+                case WebLingoOpCode.LessConstant:
+                case WebLingoOpCode.LessOrEqualConstant:
+                case WebLingoOpCode.GreaterConstant:
+                case WebLingoOpCode.GreaterOrEqualConstant:
+                    if (ins.B == reg) return false;
+                    if (ins.A == reg) return true;
+                    cur++;
+                    continue;
+                case WebLingoOpCode.Add:
+                case WebLingoOpCode.Subtract:
+                case WebLingoOpCode.Multiply:
+                case WebLingoOpCode.Divide:
+                case WebLingoOpCode.Remainder:
+                case WebLingoOpCode.IntegerDivide:
+                case WebLingoOpCode.Equal:
+                case WebLingoOpCode.NotEqual:
+                case WebLingoOpCode.Less:
+                case WebLingoOpCode.LessOrEqual:
+                case WebLingoOpCode.Greater:
+                case WebLingoOpCode.GreaterOrEqual:
+                case WebLingoOpCode.GetIndex:
+                case WebLingoOpCode.IsInstance:
+                    if (ins.B == reg || ins.C == reg) return false;
+                    if (ins.A == reg) return true;
+                    cur++;
+                    continue;
+                default:
+                    return false;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A function running, at one depth of the VM's stack: its code slice in the flat module code buffer, its register
+    /// window in the flat register stack, its four root slots (closure, disposed instance, held exception, async task),
+    /// and where its caller goes on. No per-frame arrays are allocated on normal calls.
     /// </summary>
     private sealed class Frame
     {
@@ -200,15 +523,18 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// </summary>
         public bool WayOut;
         public WebLingoFunction Function = null!;
-        public WebLingoInstruction[] Code = [];
-        public WebLingoValue[] Registers = [];
-        /// <summary>The closure it runs as, and, for a disposal, the instance disposed: the frame's roots.</summary>
+        public int CodeBase;
+        public int CodeLength;
+        public int RegBase;
+        public int RegLength;
         /// <summary>
-        /// The frame's roots: the closure it runs as; for a disposal, the instance disposed; an exception a disposal keeps
-        /// while its next methods run (section 3.7); and an <c>async</c> function's task (section 3.8).
+        /// The frame's roots: Closure0 is the closure it runs as; Closure1 is the instance disposed; Closure2 is an
+        /// exception a disposal keeps while its next methods run (section 3.7); Closure3 is an <c>async</c> function's task (section 3.8).
         /// </summary>
-        public readonly WebLingoValue[] Closure = new WebLingoValue[4];
-        public WebLingoValue[] Cells = [];
+        public WebLingoValue Closure0;
+        public WebLingoValue Closure1;
+        public WebLingoValue Closure2;
+        public WebLingoValue Closure3;
         /// <summary>The next instruction, while the frame waits for a call it made to return.</summary>
         public int Pc;
         public long DebugActivation;
@@ -242,26 +568,217 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// </summary>
         public WebLingoValue Task;
         public bool FirstRun;
-        /// <summary>The roots a waiting frame's task holds: its registers and its closure, made once (section 3.8).</summary>
+        /// <summary>Saved registers and roots while an async frame is suspended off the VM stack (section 3.8).</summary>
+        public WebLingoValue[]? SuspendedRegisters;
+        public WebLingoValue[]? SuspendedClosure;
         public WebLingoValue[][]? WaitingRoots;
         public int AwaitDestination; // -1 drops what it gives, as a using's await of its disposal does.
+        public bool Collected;
     }
 
     /// <summary>
-    /// A function as a call reads it: its code, and what its call checks, as fields. The dispatch method reads them without
-    /// a call, where a property's getter, which .NET inlines into it until its budget of inlining is spent, is a call of its
-    /// own once it is, as it is by its label <c>call:</c>, where every call goes (specification, section 5.6).
+    /// A function as a call reads it: its code offset/length in the flat module code buffer, and what its call checks,
+    /// as fields. Zero array fields so calls incur no NativeCore reference counting.
     /// </summary>
-    private sealed class Callable(WebLingoFunction function, WebLingoInstruction[] code)
+    private sealed class Callable(WebLingoFunction function, int codeOffset, int codeLength)
     {
         public readonly WebLingoFunction Function = function;
-        public readonly WebLingoInstruction[] Code = code;
+        public readonly int CodeOffset = codeOffset;
+        public readonly int CodeLength = codeLength;
         public readonly int ParameterCount = function.ParameterCount;
         public readonly int OptionalCount = function.OptionalCount;
         public readonly int RegisterCount = function.RegisterCount;
         public readonly int NativeBuiltin = function.NativeBuiltin;
         public readonly bool HasThis = function.HasThis;
         public readonly bool IsAsync = function.IsAsync;
+        public readonly int FastCallArity = !function.HasThis && !function.IsAsync && function.NativeBuiltin < 0 ? function.ParameterCount : -1;
+        public readonly int FastMethodArity = function.HasThis && !function.IsAsync && function.NativeBuiltin < 0 ? function.ParameterCount - 1 : -1;
+        public readonly bool NeedsZeroLocals = ComputeNeedsZeroLocals(function);
+
+        private static bool ComputeNeedsZeroLocals(WebLingoFunction fn)
+        {
+            var cached = fn.MemberSites.NeedsZeroLocalsState;
+            if (cached != 0) return cached == 2;
+            var result = AnalyzeNeedsZeroLocals(fn);
+            fn.MemberSites.NeedsZeroLocalsState = result ? 2 : 1;
+            return result;
+        }
+
+        private static bool AnalyzeNeedsZeroLocals(WebLingoFunction fn)
+        {
+            var regCount = fn.RegisterCount;
+            var paramCount = fn.ParameterCount;
+            if (regCount <= paramCount) return false;
+            if (regCount > 64 || fn.Handlers.Count > 0) return true;
+            var code = fn.Code;
+            var len = code.Count;
+            if (len == 0) return false;
+            var inMask = new ulong[len];
+            for (var i = 1; i < len; i++) inMask[i] = ~0UL;
+            inMask[0] = paramCount == 64 ? ~0UL : (1UL << paramCount) - 1;
+            var reachable = new bool[len];
+            reachable[0] = true;
+            var changed = true;
+            while (changed)
+            {
+                changed = false;
+                for (var i = 0; i < len; i++)
+                {
+                    if (!reachable[i]) continue;
+                    var ins = code[i];
+                    var avail = inMask[i];
+                    ulong read = 0;
+                    ulong write = 0;
+                    var next1 = i + 1;
+                    var next2 = -1;
+                    switch (ins.OpCode)
+                    {
+                        case WebLingoOpCode.LoadConstant:
+                        case WebLingoOpCode.LoadNull:
+                        case WebLingoOpCode.LoadBoolean:
+                        case WebLingoOpCode.LoadCapture:
+                        case WebLingoOpCode.LoadBuiltin:
+                        case WebLingoOpCode.NewCell:
+                        case WebLingoOpCode.TakeRest:
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.Move:
+                        case WebLingoOpCode.Negate:
+                        case WebLingoOpCode.Plus:
+                        case WebLingoOpCode.Not:
+                        case WebLingoOpCode.LoadCell:
+                        case WebLingoOpCode.GetMember:
+                        case WebLingoOpCode.GetField:
+                        case WebLingoOpCode.ToText:
+                        case WebLingoOpCode.AddConstant:
+                        case WebLingoOpCode.SubtractConstant:
+                        case WebLingoOpCode.MultiplyConstant:
+                        case WebLingoOpCode.RemainderConstant:
+                        case WebLingoOpCode.EqualConstant:
+                        case WebLingoOpCode.NotEqualConstant:
+                        case WebLingoOpCode.LessConstant:
+                        case WebLingoOpCode.LessOrEqualConstant:
+                        case WebLingoOpCode.GreaterConstant:
+                        case WebLingoOpCode.GreaterOrEqualConstant:
+                            read = 1UL << ins.B;
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.Add:
+                        case WebLingoOpCode.Subtract:
+                        case WebLingoOpCode.Multiply:
+                        case WebLingoOpCode.Divide:
+                        case WebLingoOpCode.Remainder:
+                        case WebLingoOpCode.IntegerDivide:
+                        case WebLingoOpCode.Equal:
+                        case WebLingoOpCode.NotEqual:
+                        case WebLingoOpCode.Less:
+                        case WebLingoOpCode.LessOrEqual:
+                        case WebLingoOpCode.Greater:
+                        case WebLingoOpCode.GreaterOrEqual:
+                        case WebLingoOpCode.GetIndex:
+                        case WebLingoOpCode.IsInstance:
+                        case WebLingoOpCode.ToJson:
+                            read = (1UL << ins.B) | (1UL << ins.C);
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.StoreCell:
+                            read = (1UL << ins.A) | (1UL << ins.B);
+                            break;
+                        case WebLingoOpCode.StoreCapture:
+                            read = 1UL << ins.B;
+                            break;
+                        case WebLingoOpCode.CheckBoolean:
+                            read = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.SetField:
+                        case WebLingoOpCode.SetMember:
+                            read = (1UL << ins.A) | (1UL << ins.C);
+                            break;
+                        case WebLingoOpCode.SetIndex:
+                            read = (1UL << ins.A) | (1UL << ins.B) | (1UL << ins.C);
+                            break;
+                        case WebLingoOpCode.Jump:
+                            next1 = ins.A;
+                            break;
+                        case WebLingoOpCode.JumpIfFalse:
+                        case WebLingoOpCode.JumpIfTrue:
+                            read = 1UL << ins.A;
+                            next2 = ins.B;
+                            break;
+                        case WebLingoOpCode.Return:
+                            next1 = -1;
+                            break;
+                        case WebLingoOpCode.ReturnValue:
+                            read = 1UL << ins.A;
+                            next1 = -1;
+                            break;
+                        case WebLingoOpCode.Call:
+                        case WebLingoOpCode.New:
+                            read = 1UL << ins.B;
+                            for (var k = 0; k < ins.D; k++) read |= 1UL << (ins.C + k);
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.CallMethod:
+                            for (var k = 0; k <= ins.D; k++) read |= 1UL << (ins.C + k);
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.CallBuiltin:
+                            for (var k = 0; k < ins.D; k++) read |= 1UL << (ins.C + k);
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.NewArray:
+                        case WebLingoOpCode.NewSet:
+                            for (var k = 0; k < ins.C; k++) read |= 1UL << (ins.B + k);
+                            write = 1UL << ins.A;
+                            break;
+                        case WebLingoOpCode.NewMap:
+                            for (var k = 0; k < ins.C * 2; k++) read |= 1UL << (ins.B + k);
+                            write = 1UL << ins.A;
+                            break;
+                        default:
+                            return true;
+                    }
+                    if ((read & ~avail) != 0) return true;
+                    var outMask = avail | write;
+                    if (next1 >= 0 && next1 < len)
+                    {
+                        var merged = reachable[next1] ? (inMask[next1] & outMask) : outMask;
+                        if (!reachable[next1] || merged != inMask[next1])
+                        {
+                            reachable[next1] = true;
+                            inMask[next1] = merged;
+                            changed = true;
+                        }
+                    }
+                    if (next2 >= 0 && next2 < len)
+                    {
+                        var merged = reachable[next2] ? (inMask[next2] & outMask) : outMask;
+                        if (!reachable[next2] || merged != inMask[next2])
+                        {
+                            reachable[next2] = true;
+                            inMask[next2] = merged;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Compact unmanaged call-frame entry for synchronous VM calls without heap-object chasing.</summary>
+    private struct CallFrame
+    {
+        public int CodeBase;
+        public int CodeLength;
+        public int RegBase;
+        public int RegLength;
+        public int Pc;
+        public int ResultRegister;
+        public int FunctionIndex; // >= 0: _callables[FunctionIndex].Function; < 0: entry/cold frame in _frames[d]
+        public byte Flags;        // 0 = normal sync frame; 1 = Constructed (New); 2 = Cold (entry/waiter/dispose/task/debugger)
+        public WebLingoValue Closure0;
+        public WebLingoValue Constructed;
     }
 
     /// <summary>What a frame's caller waits for it to give: a text being built, or a built-in's work.</summary>
@@ -275,9 +792,19 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
     /// A built-in's work that calls the program's functions (<see cref="WebLingoCalls"/>), its values roots from its
     /// beginning to its end, its result going to the register <see cref="Destination"/> of the frame that called it.
     /// </summary>
+    /// <summary>Flat non-RC inline cache entry for field and method call sites indexed by <c>codeBase + pc</c>.</summary>
+    private struct MemberSite
+    {
+        public int DefinitionId;
+        public int Slot;
+        public int Depth;
+        public byte Kind; // 0 = empty, 1 = field, 2 = method
+    }
+
     private sealed class CallsWaiting(WebLingoCalls work, int destination) : Waiter
     {
         public WebLingoCalls Work { get; } = work;
+        public WebLingoSort? FastSort;
         public int Destination { get; } = destination;
         public override void Unroot(WebLingoHeap heap) => heap.RemoveLastRoots(Work.Values);
     }
@@ -301,22 +828,33 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         public bool Rooted { get; set; }
     }
 
-    private sealed class Execution(WebLingoCompiledModule module, WebLingoInstruction[] entryCode, WebLingoInstruction[][] codes,
-        WebLingoValue[] constants, WebLingoMemberName[] names, IWebLingoBuiltinFunction[] builtins, WebLingoExecutionContext context, WebLingoHeap heap)
-        : IWebLingoRootSource, IWebLingoDebugScope
+    private sealed partial class Execution(WebLingoCompiledModule module, WebLingoInstruction[] allCode, int entryCodeLength,
+        int[] functionOffsets, int[] functionLengths, WebLingoValue[] constants, WebLingoMember[] nameMembers,
+        string[] nameTexts, int[] nameIds, IWebLingoBuiltinFunction[] builtins, WebLingoExecutionContext context, WebLingoHeap heap)
+        : IWebLingoValueRootSource, IWebLingoDebugScope
     {
+        private WebLingoInstruction[] _allCode = allCode;
+        private MemberSite[] _memberSites = new MemberSite[allCode.Length];
+        private FastDiv[] _fastDivs = BuildFastDivs(constants);
+#if NATIVE_CSHARP
+        private WebLingoHeap _tHeap = null!;
+#endif
+        private WebLingoValue[] _regStack = new WebLingoValue[Math.Max(1024, module.EntryPoint.RegisterCount)];
+        private CallFrame[] _callStack = [];
+        private int _regHighWater;
+
         /// <summary>
         /// The module's functions, by their indices, as a call reads them (<see cref="Callable"/>); grown with the module
         /// when a module is joined to it.
         /// </summary>
-        private Callable[] _callables = Callables(module.Functions, codes, 0, []);
+        private Callable[] _callables = Callables(module.Functions, functionOffsets, functionLengths, 0, []);
 
-        private static Callable[] Callables(IReadOnlyList<WebLingoFunction> functions, WebLingoInstruction[][] codes, int first,
+        private static Callable[] Callables(IReadOnlyList<WebLingoFunction> functions, int[] offsets, int[] lengths, int first,
             Callable[] made)
         {
             var array = new Callable[functions.Count];
             Array.Copy(made, array, first);
-            for (var i = first; i < array.Length; i++) array[i] = new Callable(functions[i], codes[i]);
+            for (var i = first; i < array.Length; i++) array[i] = new Callable(functions[i], offsets[i], lengths[i]);
             return array;
         }
 
@@ -327,25 +865,127 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         private int _depth;
 
         /// <summary>
-        /// The frames on the VM's stack, for the heap's collector: their registers and closures, the roots that each call
-        /// added and each return removed until 23 November 2026 (specification, section 5.6, "Where the time goes", cause 4).
+        /// Copies all live register-stack values and frame roots into <paramref name="roots"/> for the heap's collector,
+        /// clearing any dead register slots above the active top so normal returns do not need per-call register zeroing.
         /// </summary>
-        public void AddRootArrays(List<WebLingoValue[]> arrays)
+        public void CopyRoots(List<WebLingoValue> roots)
         {
+            var callStack = _callStack;
             var frames = _frames;
-            for (var depth = 0; depth <= _depth && depth < frames.Length; depth++)
+            var maxTop = 0;
+            for (var depth = 0; depth <= _depth && depth < callStack.Length; depth++)
             {
-                if (frames[depth] is not { } frame) continue;
-                arrays.Add(frame.Registers);
-                arrays.Add(frame.Closure);
+                ref var cf = ref callStack[depth];
+                if (cf.Flags == 2)
+                {
+                    if (depth >= frames.Length || frames[depth] is not { } frame) continue;
+                    if (frame.Closure0.Kind != WebLingoValueKind.Null) roots.Add(frame.Closure0);
+                    if (frame.Closure1.Kind != WebLingoValueKind.Null) roots.Add(frame.Closure1);
+                    if (frame.Closure2.Kind != WebLingoValueKind.Null) roots.Add(frame.Closure2);
+                    if (frame.Closure3.Kind != WebLingoValueKind.Null) roots.Add(frame.Closure3);
+                    if (frame.Constructed.Kind != WebLingoValueKind.Null) roots.Add(frame.Constructed);
+                    var fEnd = frame.RegBase + frame.RegLength;
+                    if (fEnd > maxTop) maxTop = fEnd;
+                    continue;
+                }
+                if (cf.Closure0.Kind != WebLingoValueKind.Null) roots.Add(cf.Closure0);
+                if (cf.Constructed.Kind != WebLingoValueKind.Null) roots.Add(cf.Constructed);
+                var end = cf.RegBase + cf.RegLength;
+                if (end > maxTop) maxTop = end;
+            }
+            var stack = _regStack;
+            if (maxTop > stack.Length) maxTop = stack.Length;
+            for (var i = 0; i < maxTop; i++)
+            {
+                var v = stack[i];
+                if (v.Kind is not (WebLingoValueKind.Null or WebLingoValueKind.Boolean or WebLingoValueKind.Int64
+                    or WebLingoValueKind.Binary64 or WebLingoValueKind.Missing or WebLingoValueKind.Builtin
+                    or WebLingoValueKind.DateTime))
+                {
+                    roots.Add(v);
+                }
+            }
+            if (_regHighWater > maxTop)
+            {
+                var clearEnd = Math.Min(_regHighWater, stack.Length);
+                if (clearEnd > maxTop) Array.Clear(stack, maxTop, clearEnd - maxTop);
+                _regHighWater = maxTop;
             }
         }
 
-        /// <summary>The frames, twice as many, which <see cref="_frames"/> then holds too.</summary>
+        /// <summary>The frames and parallel call-stack, twice as many, which <see cref="_frames"/> and <see cref="_callStack"/> then hold.</summary>
         private Frame[] Deeper(Frame[] frames)
         {
-            Array.Resize(ref frames, frames.Length * 2);
+            var nextLen = frames.Length * 2;
+            Array.Resize(ref frames, nextLen);
+            if (_callStack.Length < nextLen) Array.Resize(ref _callStack, nextLen);
             return _frames = frames;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private Frame SyncFrames(int maxDepth)
+        {
+            if (_frames.Length <= maxDepth)
+            {
+                var nextLen = Math.Max(64, _frames.Length);
+                while (nextLen <= maxDepth) nextLen *= 2;
+                Array.Resize(ref _frames, nextLen);
+                if (_callStack.Length < nextLen) Array.Resize(ref _callStack, nextLen);
+            }
+            for (var d = 0; d <= maxDepth; d++)
+            {
+                ref var cf = ref _callStack[d];
+                var f = _frames[d] ??= new Frame();
+                f.Pc = cf.Pc;
+                if (cf.Flags == 2) continue;
+                if (cf.FunctionIndex >= 0) f.Function = _callables[cf.FunctionIndex].Function;
+                f.CodeBase = cf.CodeBase;
+                f.CodeLength = cf.CodeLength;
+                f.RegBase = cf.RegBase;
+                f.RegLength = cf.RegLength;
+                f.Pc = cf.Pc;
+                f.ResultRegister = cf.ResultRegister;
+                f.Closure0 = cf.Closure0;
+                f.Constructed = cf.Constructed;
+            }
+            return _frames[maxDepth];
+        }
+
+        private void WriteCallFrame(int d, Frame f, byte flags, int funcIndex = -1)
+        {
+            if (_callStack.Length <= d)
+            {
+                var nextLen = Math.Max(64, _callStack.Length);
+                while (nextLen <= d) nextLen *= 2;
+                Array.Resize(ref _callStack, nextLen);
+            }
+            ref var cf = ref _callStack[d];
+            cf.CodeBase = f.CodeBase;
+            cf.CodeLength = f.CodeLength;
+            cf.RegBase = f.RegBase;
+            cf.RegLength = f.RegLength;
+            cf.Pc = f.Pc;
+            cf.ResultRegister = f.ResultRegister;
+            cf.FunctionIndex = funcIndex;
+            cf.Flags = flags;
+            cf.Closure0 = f.Closure0;
+            cf.Constructed = f.Constructed;
+        }
+
+        private WebLingoFunction CurrentFunction(int d)
+        {
+            var fi = _callStack[d].FunctionIndex;
+            return fi >= 0 ? _callables[fi].Function : _frames[d].Function;
+        }
+
+        /// <summary>Grows the contiguous register stack to hold at least <paramref name="needed"/> slots.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private WebLingoValue[] GrowRegisters(int needed)
+        {
+            var size = _regStack.Length;
+            while (size < needed) size *= 2;
+            Array.Resize(ref _regStack, size);
+            return _regStack;
         }
 
         /// <summary>
@@ -354,37 +994,61 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// Dispatch Method Is Sensitive to Its Locals").
         /// </summary>
         private bool _resuming;
+        private bool _hasDebugger;
+        private int _maxCallDepth;
+        private int _pendingAction;
+        private int _savedRemaining;
+        private WebLingoValue _pendingReturnValue;
+        private long _chunkEnd;
+        private long _budget;
+        private long _nextCancelAt;
+        private int _allCodeLen;
+        private int _stackLen;
+        private int _callStackLen;
 
         public WebLingoExecutionResult Run(bool resuming)
         {
-            Frame[] frames;
             var depth = 0;
             Frame frame;
             if (resuming)
             {
-                frames = _frames;
                 if (_stopDepth < 0)
                 {
                     // It waited with nothing on the VM's stack: it goes on where the scheduler resumes a task (section 6.6).
-                    frame = new Frame();
+                    frame = _resumeFrame ??= new Frame();
+                    WriteCallFrame(0, frame, flags: 2);
                 }
                 else
                 {
                     // Stopped by its debugger as at an await: it goes on where it stopped, once the debugger lets it.
                     if ((depth = GoesOn(_executed)) < 0) return _left!;
-                    frame = frames[depth];
+                    frame = _frames[depth];
+                    for (var d = 0; d <= depth; d++)
+                    {
+                        if (_frames[d] is { } fd)
+                        {
+                            WriteCallFrame(d, fd, flags: 2);
+                            var end = fd.RegBase + fd.RegLength;
+                            if (end > _regHighWater) _regHighWater = end;
+                        }
+                    }
                     resuming = false;
                 }
             }
             else
             {
-                frames = _frames = new Frame[16];
-                frame = frames[0] = new Frame
+                _frames = new Frame[32];
+                _callStack = new CallFrame[32];
+                frame = _frames[0] = new Frame
                 {
                     Function = module.EntryPoint,
-                    Code = entryCode,
-                    Registers = new WebLingoValue[module.EntryPoint.RegisterCount]
+                    CodeBase = 0,
+                    CodeLength = entryCodeLength,
+                    RegBase = 0,
+                    RegLength = module.EntryPoint.RegisterCount
                 };
+                WriteCallFrame(0, frame, flags: 2);
+                _regHighWater = module.EntryPoint.RegisterCount;
                 heap.AddRoots(_errorClass);
                 heap.AddRoots(_objectClass);
                 heap.AddRoots(_valueClasses);
@@ -398,689 +1062,1713 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 heap.AddRoots(_unitClosures);
                 heap.AddRoots(_linked);
                 _depth = 0;
-                heap.Frames = this;
+                heap.ValueFrames = this;
                 _scheduler = new WebLingoScheduler(heap, context.Clock) { Suspends = context.Suspends };
                 heap.Scheduler = _scheduler;
                 heap.Output = context.Output;
                 heap.ValueClasses = _valueClasses;
-                if (module.Parameters.Count > 0 && !TryGiveParameters(frame.Registers)) return _ended!;
-                if (module.EntryPoint.IsAsync && !TryStartMain(frame)) return _ended!;
+                if (module.Parameters.Count > 0 && !TryGiveParameters(_regStack)) return _ended!;
+                if (module.EntryPoint.IsAsync)
+                {
+                    if (!TryStartMain(frame)) return _ended!;
+                    WriteCallFrame(0, frame, flags: 2);
+                }
             }
 
-            var code = frame.Code;
-            var registers = frame.Registers;
-            var cells = frame.Cells;
-            var pc = frame.Pc; // 0 but where its debugger stopped it.
-            var budget = context.InstructionBudget;
-            var cancellation = context.Cancellation;
-            var debugger = Debugger;
-            var maxCallDepth = context.Resources.MaxCallDepth;
-            var executed = _executed;
-            // Its quantum, a suspending execution's, the budget it runs to where that comes first (section 9, "M0.24 parts",
-            // part 2), read by a helper not inlined, so that Run reads no property more, which would spend .NET's budget of
-            // inlining into it (implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
-            budget = WithQuantum(budget, executed);
-            var dueAt = executed; // The count of instructions at which the budget and the cancellation signal are looked at.
             _resuming = resuming;
-            WebLingoRuntimeError? error = null;
-            // A call being made, which the operations that call set up, and the code after their switch carries out: the
-            // value called, the instance a method runs on, where the arguments are, where the result goes, and, for
-            // new, the instance made. A result register of -1, a using's disposal's, drops the result.
-            var callee = WebLingoValue.Null;
-            var self = WebLingoValue.Null;
-            var arguments = registers;
-            var firstArgument = 0;
-            var argumentCount = 0;
-            var resultRegister = 0;
-            var constructed = WebLingoValue.Null;
             try
             {
+                return RunLoop(depth);
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+                                                  or IndexOutOfRangeException)
+            {
+                var failedFrame = SyncFrames(_depth);
+                return Failure(WebLingoDiagnosticCodes.BytecodeVerificationFailure,
+                    $"The bytecode is invalid: {exception.Message}", failedFrame.Function, failedFrame.Pc)
+                    with { Instructions = _executed };
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private WebLingoRuntimeError NotAFunctionError(WebLingoValue value)
+        {
+            var what = Capitalized(WebLingoValueFormatter.Describe(value, heap));
+            return new WebLingoRuntimeError(WebLingoDiagnosticCodes.NotAFunction, value.Kind == WebLingoValueKind.Class
+                ? $"{what} is not a function: make an instance with 'new'."
+                : $"{what} is not a function, and cannot be called.");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private WebLingoRuntimeError NotAClassError(WebLingoValue value) =>
+            new(WebLingoDiagnosticCodes.NotAFunction,
+                $"{Capitalized(WebLingoValueFormatter.Describe(value, heap))} is not a class, and cannot be made with 'new'.");
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private WebLingoRuntimeError UnknownOpcodeError(WebLingoOpCode op) =>
+            new(WebLingoDiagnosticCodes.BytecodeVerificationFailure, $"The operation {(int)op} is unknown.");
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private WebLingoRuntimeError MaxCallDepthError(int maxCallDepth) =>
+            new(WebLingoDiagnosticCodes.BudgetExceeded,
+                $"The calls nest more than {maxCallDepth} deep, which this execution allows.");
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int CheckCancellationSlow(int depth, int pc, long executedNow)
+        {
+            var cancellation = context.Cancellation;
+            if (cancellation is null || !cancellation.IsCancellationRequested)
+                return 0;
+            _callStack[depth].Pc = pc;
+            var frame = SyncFrames(depth);
+            return Cleans(_frames, frame, depth, pc, executedNow);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool DebugInstructionSlow(int depth, int pc, long executedNow)
+        {
+            _callStack[depth].Pc = pc;
+            var frame = SyncFrames(depth);
+            return DebugInstruction(Debugger!, _frames, frame, depth, pc, executedNow);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int CallBuiltinValueSlow(WebLingoValue callee, int argSource, int firstArgument, int argumentCount,
+            WebLingoValue arg0, WebLingoValue arg1, WebLingoCalls? activeWork, int resultRegister,
+            out WebLingoValue builtinResult, out WebLingoRuntimeError? error)
+        {
+            builtinResult = WebLingoValue.Null;
+            var builtin = builtins[callee.Handle];
+            if (builtin.Arity != argumentCount)
+            {
+                error = WrongArgumentCount(builtin.Name, builtin.Arity, argumentCount);
+                return -1;
+            }
+            if (argSource == 2)
+            {
+                _operands[0] = arg0;
+                _operands[1] = arg1;
+            }
+            var bArgs = argSource == 0 ? _regStack : argSource == 3 ? activeWork!.Values : _operands;
+            var bFirst = argSource is 0 or 3 ? firstArgument : 0;
+            if (heap.ToStringGiven && _texts[callee.Handle] && argumentCount == 1 && NeedsText(bArgs[bFirst]))
+            {
+                _text = new TextCall(new WebLingoTextBuilder(heap, bArgs[bFirst], false), builtin, resultRegister);
+                error = null;
+                return 1;
+            }
+            error = CallBuiltin(builtin, bArgs, bFirst, argumentCount, out builtinResult);
+            return error is null ? 0 : -1;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool TryGatherRestSlow(WebLingoFunction function, int withThis, int argSource, int firstArgument,
+            ref int argumentCount, WebLingoValue arg0, WebLingoValue arg1, WebLingoCalls? activeWork,
+            out WebLingoRuntimeError? error)
+        {
+            if (!function.HasRest || argumentCount + withThis < function.ParameterCount)
+            {
+                error = WrongArgumentCountOf(function.Name, function.ParameterCount - withThis, function.OptionalCount,
+                    function.HasRest, argumentCount);
+                return false;
+            }
+            if (argSource == 2)
+            {
+                _operands[0] = arg0;
+                _operands[1] = arg1;
+            }
+            var rArgs = argSource == 0 ? _regStack : argSource == 3 ? activeWork!.Values : _operands;
+            var rFirst = argSource is 0 or 3 ? firstArgument : 0;
+            if (!TryGatherRest(function, withThis, rArgs, rFirst, argumentCount, out error)) return false;
+            argumentCount = function.ParameterCount - withThis;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool TryCallNativeSlow(WebLingoFunction function, WebLingoValue self, int withThis, int argSource,
+            int firstArgument, int argumentCount, WebLingoValue arg0, WebLingoValue arg1, WebLingoCalls? activeWork,
+            int destIndex, WebLingoValue constructed, int depth, out WebLingoRuntimeError? error)
+        {
+            SyncFrames(depth);
+            if (argSource == 2)
+            {
+                _operands[0] = arg0;
+                _operands[1] = arg1;
+            }
+            var nArgs = argSource == 0 ? _regStack : argSource == 3 ? activeWork!.Values : _operands;
+            var nFirst = argSource is 0 or 3 ? firstArgument : 0;
+            return TryCallNative(function, self, withThis, nArgs, nFirst, argumentCount,
+                _regStack, destIndex, constructed, _frames, depth, out error);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int BeginDisposeSlow(WebLingoValue resource, int argumentCount, WebLingoFunction? fn, int depth,
+            out WebLingoValue firstCallee, out WebLingoRuntimeError? error)
+        {
+            SyncFrames(depth);
+            firstCallee = WebLingoValue.Null;
+            error = BeginDisposal(resource, argumentCount, fn, out var chain);
+            if (error is not null) return -1;
+            if (chain is null) return 0;
+            if (_asyncDisposal && !heap.TryAllocateTask(out _newTask, out error)) return -1;
+            if (depth + 1 == _frames.Length) Deeper(_frames);
+            Disposing(_frames, depth + 1, chain, resource);
+            firstCallee = chain[0];
+            return 1;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int TryFindHandlerSlow(Frame frame, int depth, int pc, out int valReg, out int originReg, out int targetPc)
+        {
+            valReg = originReg = targetPc = 0;
+            var handlers = frame.Function.Handlers;
+            var found = _cancelling ? CleanupHandler(_frames, frame, depth, pc) : FindHandler(handlers, pc);
+            if (found >= 0)
+            {
+                var handler = handlers[found];
+                valReg = handler.Value;
+                originReg = handler.Origin;
+                targetPc = handler.Target;
+            }
+            return found;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private unsafe WebLingoExecutionResult RunLoop(int depth)
+        {
+            ref var initCf = ref _callStack[depth];
+            var codeBase = initCf.CodeBase;
+            var codeLength = initCf.CodeLength;
+            var regBase = initCf.RegBase;
+            var currentClosure = initCf.Closure0;
+            var pc = initCf.Pc; // 0 but where its debugger stopped it.
+            _hasDebugger = Debugger is not null;
+            _maxCallDepth = context.Resources.MaxCallDepth;
+            _chunkEnd = _executed;
+            var remaining = 0;
+            _nextCancelAt = _chunkEnd;
+            _budget = WithQuantum(context.InstructionBudget, _chunkEnd);
+            _pendingAction = 0; // 0 = loop, 1 = failed, 2 = throwing
+            _savedRemaining = 0;
+            _pendingReturnValue = WebLingoValue.Null;
+            WebLingoRuntimeError? error = null;
+            var callee = WebLingoValue.Null;
+            var self = WebLingoValue.Null;
+            var argSource = 0;
+            var firstArgument = 0;
+            var argumentCount = 0;
+            var arg0 = WebLingoValue.Null;
+            var arg1 = WebLingoValue.Null;
+            WebLingoCalls? activeWork = null;
+            var resultRegister = 0;
+            var constructed = WebLingoValue.Null;
+            var cmpFlag = false;
+        repin:
+            _allCodeLen = _allCode.Length;
+            _stackLen = _regStack.Length;
+            _callStackLen = _callStack.Length;
+#if NATIVE_CSHARP
+            var tExactBudget = _budget < long.MaxValue;
+            _tHeap = heap;
+            void** tTable = stackalloc void*[OpTableSize];
+            InitThreadedTable(tTable);
+#endif
+            fixed (WebLingoInstruction* allCodePtr = _allCode)
+            fixed (WebLingoValue* stackPtr = _regStack)
+            fixed (WebLingoValue* constPtr = constants)
+            fixed (MemberSite* sitesPtr = _memberSites)
+            fixed (CallFrame* callPtr = _callStack)
+#if NATIVE_CSHARP
+            fixed (FastDiv* fastDivsPtr = _fastDivs)
+            fixed (WebLingoMember* nameMembersPtr = nameMembers)
+            fixed (int* nameIdsPtr = nameIds)
+#endif
+            {
+                var codePtr = allCodePtr + codeBase;
+                var regPtr = stackPtr + regBase;
                 while (true)
                 {
-                    if (executed == dueAt)
+                    if (remaining <= 0)
                     {
+                        if (_pendingAction != 0)
+                        {
+                            var action = _pendingAction;
+                            _pendingAction = 0;
+                            remaining = _savedRemaining;
+                            if (action == 1) goto failed;
+                            goto throwing;
+                        }
+                        var executedNow = _chunkEnd - remaining;
                         if (_resuming)
                         {
                             _resuming = false;
-                            dueAt = Math.Min(budget, (executed / CancellationInterval + 1) * CancellationInterval);
                             goto schedule;
                         }
-                        if (executed >= budget) return BudgetPassed(pc, executed);
-                        if (cancellation is not null && executed % CancellationInterval == 0
-                            && cancellation.IsCancellationRequested)
+                        if (executedNow >= _budget) return BudgetPassed(pc, executedNow);
+                        if (executedNow >= _nextCancelAt)
                         {
-                            // Cancelled: its cleanups run, frame by frame, within a grace (section 9, "A cancelled
-                            // request's cleanup, parts", part 2).
-                            var cleans = Cleans(frames, frame, depth, pc, executed);
+                            _nextCancelAt = (executedNow / CancellationInterval + 1) * CancellationInterval;
+                            var cleans = CheckCancellationSlow(depth, pc, executedNow);
                             if (cleans < 0) return _left!;
-                            budget = _graceBudget;
-                            if (cleans > 0) goto throwing;
+                            if (cleans > 0)
+                            {
+                                _budget = _graceBudget;
+                                goto throwing;
+                            }
                         }
-                        dueAt = Math.Min(budget, (executed / CancellationInterval + 1) * CancellationInterval);
+                        if (_hasDebugger)
+                        {
+                            if (DebugInstructionSlow(depth, pc, executedNow)) return _left!;
+                            _chunkEnd = executedNow + 1;
+                            remaining = 1;
+                        }
+                        else
+                        {
+                            var toBudget = _budget - executedNow;
+                            var toCancel = _nextCancelAt - executedNow;
+                            var slice = (int)(toBudget < toCancel ? toBudget : toCancel);
+                            _chunkEnd = executedNow + slice;
+                            remaining = slice;
+                        }
                     }
-                    if (debugger is not null && DebugInstruction(debugger, frames, frame, depth, pc, executed)) return _left!;
-                    executed++;
-
-                    ref readonly var ins = ref code[pc];
-                    switch (ins.OpCode)
+#if NATIVE_CSHARP
+                    if (!_hasDebugger && (!tExactBudget || remaining > codeLength))
                     {
-                        case WebLingoOpCode.LoadConstant:
-                            registers[ins.A] = constants[ins.B];
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Move:
-                            registers[ins.A] = registers[ins.B];
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Negate:
+                        _tAllCodePtr = allCodePtr;
+                        _tStackPtr = stackPtr;
+                        _tSitesPtr = sitesPtr;
+                        _tCallPtr = callPtr;
+                        _tFastDivsPtr = fastDivsPtr;
+                        _tNameMembersPtr = nameMembersPtr;
+                        _tNameIdsPtr = nameIdsPtr;
+                        _tCodeBase = codeBase;
+                        _tCodeLength = codeLength;
+                        _tRegBase = regBase;
+                        _tClosure = currentClosure;
+                        _tExactBudget = tExactBudget;
+                        _tMinRem = tExactBudget ? codeLength : 0;
+                        ((delegate*<Execution, WebLingoInstruction*, WebLingoValue*, WebLingoValue*, int, int, void**, int>)
+                            tTable[(int)codePtr[pc].OpCode])(this, codePtr, regPtr, constPtr, pc, remaining, tTable);
+                        pc = _tPc;
+                        remaining = _tRemaining;
+                        depth = _depth;
+                        codeBase = _tCodeBase;
+                        codeLength = _tCodeLength;
+                        regBase = _tRegBase;
+                        currentClosure = _tClosure;
+                        codePtr = allCodePtr + codeBase;
+                        regPtr = stackPtr + regBase;
+                        if (remaining <= 0) continue;
+                    }
+#endif
+                    remaining--;
+
+                    ref readonly var ins = ref codePtr[pc];
+                    switch (ins.OpCode)
                         {
-                            if (!WebLingoOperators.TryNegate(registers[ins.B], heap, out var negated, out error)) break;
-                            registers[ins.A] = negated;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.Plus:
-                        {
-                            if (!WebLingoOperators.TryPlus(registers[ins.B], heap, out var same, out error)) break;
-                            registers[ins.A] = same;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.Add:
-                            if (!Arithmetic(WebLingoOpCode.Add, registers, ins, registers[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Subtract:
-                            if (!Arithmetic(WebLingoOpCode.Subtract, registers, ins, registers[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Multiply:
-                            if (!Arithmetic(WebLingoOpCode.Multiply, registers, ins, registers[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Divide:
-                            if (!Arithmetic(WebLingoOpCode.Divide, registers, ins, registers[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Remainder:
-                            if (!Arithmetic(WebLingoOpCode.Remainder, registers, ins, registers[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.IntegerDivide:
-                            if (!IntegerDivide(registers, ins, out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Equal:
-                            if (!Compare(WebLingoOpCode.Equal, registers, ins, registers[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.NotEqual:
-                            if (!Compare(WebLingoOpCode.NotEqual, registers, ins, registers[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.Less:
-                            if (!Compare(WebLingoOpCode.Less, registers, ins, registers[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.LessOrEqual:
-                            if (!Compare(WebLingoOpCode.LessOrEqual, registers, ins, registers[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.Greater:
-                            if (!Compare(WebLingoOpCode.Greater, registers, ins, registers[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.GreaterOrEqual:
-                            if (!Compare(WebLingoOpCode.GreaterOrEqual, registers, ins, registers[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.AddConstant:
-                            if (!Arithmetic(WebLingoOpCode.Add, registers, ins, constants[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.SubtractConstant:
-                            if (!Arithmetic(WebLingoOpCode.Subtract, registers, ins, constants[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.MultiplyConstant:
-                            if (!Arithmetic(WebLingoOpCode.Multiply, registers, ins, constants[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.RemainderConstant:
-                            if (!Arithmetic(WebLingoOpCode.Remainder, registers, ins, constants[ins.C], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.EqualConstant:
-                            if (!Compare(WebLingoOpCode.Equal, registers, ins, constants[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.NotEqualConstant:
-                            if (!Compare(WebLingoOpCode.NotEqual, registers, ins, constants[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.LessConstant:
-                            if (!Compare(WebLingoOpCode.Less, registers, ins, constants[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.LessOrEqualConstant:
-                            if (!Compare(WebLingoOpCode.LessOrEqual, registers, ins, constants[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.GreaterConstant:
-                            if (!Compare(WebLingoOpCode.Greater, registers, ins, constants[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.GreaterOrEqualConstant:
-                            if (!Compare(WebLingoOpCode.GreaterOrEqual, registers, ins, constants[ins.C], out error)) break;
-                            goto compared;
-                        case WebLingoOpCode.LoadNull:
-                            registers[ins.A] = WebLingoValue.Null;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.LoadBoolean:
-                            registers[ins.A] = WebLingoValue.FromBoolean(ins.B != 0);
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Not:
-                        {
-                            if (!WebLingoOperators.TryNot(heap.Held(registers[ins.B]), out var not, out error)) break;
-                            registers[ins.A] = not;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.JumpIfFalse:
-                        {
-                            var condition = registers[ins.A];
-                            if (condition.Kind != WebLingoValueKind.Boolean)
+                            case WebLingoOpCode.LoadConstant:
+                                regPtr[ins.A] = constPtr[ins.B];
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Move:
+                                regPtr[ins.A] = regPtr[ins.B];
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Negate:
                             {
-                                // A Boolean an instance holds is its condition (section 3.7).
-                                condition = heap.Held(condition);
+                                if (!WebLingoOperators.TryNegate(regPtr[ins.B], heap, out var negated, out error)) break;
+                                regPtr[ins.A] = negated;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.Plus:
+                            {
+                                if (!WebLingoOperators.TryPlus(regPtr[ins.B], heap, out var same, out error)) break;
+                                regPtr[ins.A] = same;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.Add:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var a = left.AsInt64;
+                                    var b = right.AsInt64;
+                                    var sum = unchecked(a + b);
+                                    if (((a ^ sum) & (b ^ sum)) >= 0)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(sum);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                else if (left.Kind == WebLingoValueKind.String && right.Kind == WebLingoValueKind.String)
+                                {
+                                    if (!heap.TryAllocateStringConcat(left, right, out var concatRes, out error)) break;
+                                    regPtr[ins.A] = concatRes;
+                                    pc++;
+                                    continue;
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Add, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.Subtract:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var a = left.AsInt64;
+                                    var b = right.AsInt64;
+                                    var diff = unchecked(a - b);
+                                    if (((a ^ b) & (a ^ diff)) >= 0)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(diff);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Subtract, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.Multiply:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var high = Math.BigMul(left.AsInt64, right.AsInt64, out var low);
+                                    if (high == low >> 63)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(low);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Multiply, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.Divide:
+                                if (!Arithmetic(WebLingoOpCode.Divide, _regStack, regBase, ins, regPtr[ins.C], out error)) break;
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Remainder:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var b = right.AsInt64;
+                                    if (b is not (0 or -1))
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(left.AsInt64 % b);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Remainder, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.IntegerDivide:
+                                if (!IntegerDivide(_regStack, regBase, ins, out error)) break;
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Equal:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 == right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.Equal, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.NotEqual:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 != right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.NotEqual, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.Less:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 < right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.Less, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.LessOrEqual:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 <= right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.LessOrEqual, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.Greater:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 > right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.Greater, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.GreaterOrEqual:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = regPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 >= right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.GreaterOrEqual, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.AddConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var a = left.AsInt64;
+                                    var b = right.AsInt64;
+                                    var sum = unchecked(a + b);
+                                    if (((a ^ sum) & (b ^ sum)) >= 0)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(sum);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                else if (left.Kind == WebLingoValueKind.String && right.Kind == WebLingoValueKind.String)
+                                {
+                                    if (!heap.TryAllocateStringConcat(left, right, out var concatRes, out error)) break;
+                                    regPtr[ins.A] = concatRes;
+                                    pc++;
+                                    continue;
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Add, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.SubtractConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var a = left.AsInt64;
+                                    var b = right.AsInt64;
+                                    var diff = unchecked(a - b);
+                                    if (((a ^ b) & (a ^ diff)) >= 0)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(diff);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Subtract, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.MultiplyConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var high = Math.BigMul(left.AsInt64, right.AsInt64, out var low);
+                                    if (high == low >> 63)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(low);
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Multiply, _regStack, regBase, ins, right, out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.RemainderConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                if (left.Kind == WebLingoValueKind.Int64)
+                                {
+                                    var a = left.AsInt64;
+                                    if (a >= 0)
+                                    {
+                                        var fd = _fastDivs[ins.C];
+                                        if (fd.Divisor > 0)
+                                        {
+                                            long rem;
+                                            if (fd.Magic == 0)
+                                            {
+                                                rem = a & (fd.Divisor - 1);
+                                            }
+                                            else
+                                            {
+                                                var q = Math.BigMul((ulong)a, fd.Magic, out _) >> fd.Shift;
+                                                rem = a - (long)q * fd.Divisor;
+                                            }
+                                            regPtr[ins.A] = WebLingoValue.FromInt64(rem);
+                                            pc++;
+                                            continue;
+                                        }
+                                    }
+                                    var rightInt = constPtr[ins.C];
+                                    if (rightInt.Kind == WebLingoValueKind.Int64)
+                                    {
+                                        var b = rightInt.AsInt64;
+                                        if (b is not (0 or -1))
+                                        {
+                                            regPtr[ins.A] = WebLingoValue.FromInt64(a % b);
+                                            pc++;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                if (!Arithmetic(WebLingoOpCode.Remainder, _regStack, regBase, ins, constPtr[ins.C], out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case OpForStepLessConst:
+                            {
+                                var idx = regPtr[ins.A];
+                                if (idx.Kind == WebLingoValueKind.Int64 && remaining >= 2)
+                                {
+                                    var a = idx.AsInt64;
+                                    var step = constPtr[ins.B].AsInt64;
+                                    var next = unchecked(a + step);
+                                    if (((a ^ next) & (step ^ next)) >= 0)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(next);
+                                        remaining -= 2;
+                                        pc = next < constPtr[ins.C].AsInt64 ? ins.D : pc + 3;
+                                        continue;
+                                    }
+                                }
+                                var origAdd = new WebLingoInstruction(WebLingoOpCode.AddConstant, ins.A, ins.A, ins.B);
+                                if (!Arithmetic(WebLingoOpCode.Add, _regStack, regBase, origAdd, constPtr[ins.B], out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case OpForStepLessArrayLen:
+                            {
+                                var idx = regPtr[ins.A];
+                                var arr = regPtr[ins.B];
+                                if (idx.Kind == WebLingoValueKind.Int64 && arr.Kind == WebLingoValueKind.Array
+                                    && !arr.HasClass && !heap.Extended && remaining >= 3)
+                                {
+                                    var a = idx.AsInt64;
+                                    var step = constPtr[ins.C].AsInt64;
+                                    var next = unchecked(a + step);
+                                    if (((a ^ next) & (step ^ next)) >= 0)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(next);
+                                        remaining -= 3;
+                                        pc = next < heap.ArrayCountFast(arr) ? ins.D : pc + 4;
+                                        continue;
+                                    }
+                                }
+                                var origAdd = new WebLingoInstruction(WebLingoOpCode.AddConstant, ins.A, ins.A, ins.C);
+                                if (!Arithmetic(WebLingoOpCode.Add, _regStack, regBase, origAdd, constPtr[ins.C], out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case OpRemConstEqZeroJumpIfFalse:
+                            {
+                                var left = regPtr[ins.B];
+                                if (left.Kind == WebLingoValueKind.Int64 && remaining >= 2)
+                                {
+                                    var a = left.AsInt64;
+                                    if (a >= 0)
+                                    {
+                                        var fd = _fastDivs[ins.C];
+                                        if (fd.Divisor > 0)
+                                        {
+                                            long rem;
+                                            if (fd.Magic == 0)
+                                            {
+                                                rem = a & (fd.Divisor - 1);
+                                            }
+                                            else
+                                            {
+                                                var q = Math.BigMul((ulong)a, fd.Magic, out _) >> fd.Shift;
+                                                rem = a - (long)q * fd.Divisor;
+                                            }
+                                            remaining -= 2;
+                                            pc = rem == 0 ? pc + 3 : ins.D;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                var origRem = new WebLingoInstruction(WebLingoOpCode.RemainderConstant, ins.A, ins.B, ins.C);
+                                if (!Arithmetic(WebLingoOpCode.Remainder, _regStack, regBase, origRem, constPtr[ins.C], out error)) break;
+                                pc++;
+                                continue;
+                            }
+                            case OpEqualConstJumpIfFalse:
+                            {
+                                var left = regPtr[ins.B];
+                                if (left.Kind == WebLingoValueKind.Int64 && remaining >= 1)
+                                {
+                                    remaining--;
+                                    pc = left.AsInt64 == constPtr[ins.C].AsInt64 ? pc + 2 : ins.D;
+                                    continue;
+                                }
+                                if (!Compare(WebLingoOpCode.Equal, _regStack, regBase, ins, constPtr[ins.C], out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case OpLessConstJumpIfFalse:
+                            {
+                                var left = regPtr[ins.B];
+                                if (left.Kind == WebLingoValueKind.Int64 && remaining >= 1)
+                                {
+                                    remaining--;
+                                    pc = left.AsInt64 < constPtr[ins.C].AsInt64 ? pc + 2 : ins.D;
+                                    continue;
+                                }
+                                if (!Compare(WebLingoOpCode.Less, _regStack, regBase, ins, constPtr[ins.C], out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case OpLessConstJumpIfTrue:
+                            {
+                                var left = regPtr[ins.B];
+                                if (left.Kind == WebLingoValueKind.Int64 && remaining >= 1)
+                                {
+                                    remaining--;
+                                    pc = left.AsInt64 < constPtr[ins.C].AsInt64 ? ins.D : pc + 2;
+                                    continue;
+                                }
+                                if (!Compare(WebLingoOpCode.Less, _regStack, regBase, ins, constPtr[ins.C], out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.EqualConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 == right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.Equal, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.NotEqualConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 != right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.NotEqual, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.LessConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 < right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.Less, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.LessOrEqualConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 <= right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.LessOrEqual, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.GreaterConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 > right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.Greater, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.GreaterOrEqualConstant:
+                            {
+                                var left = regPtr[ins.B];
+                                var right = constPtr[ins.C];
+                                if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
+                                {
+                                    cmpFlag = left.AsInt64 >= right.AsInt64;
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(cmpFlag);
+                                    goto compared;
+                                }
+                                if (!Compare(WebLingoOpCode.GreaterOrEqual, _regStack, regBase, ins, right, out error)) break;
+                                cmpFlag = regPtr[ins.A].AsBoolean;
+                                goto compared;
+                            }
+                            case WebLingoOpCode.LoadNull:
+                                regPtr[ins.A] = WebLingoValue.Null;
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.LoadBoolean:
+                                regPtr[ins.A] = WebLingoValue.FromBoolean(ins.B != 0);
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Not:
+                            {
+                                if (!WebLingoOperators.TryNot(heap.Held(regPtr[ins.B]), out var not, out error)) break;
+                                regPtr[ins.A] = not;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.JumpIfFalse:
+                            {
+                                var condition = regPtr[ins.A];
                                 if (condition.Kind != WebLingoValueKind.Boolean)
                                 {
-                                    error = WebLingoOperators.CheckBoolean(condition, "A condition");
-                                    break;
+                                    condition = heap.Held(condition);
+                                    if (condition.Kind != WebLingoValueKind.Boolean)
+                                    {
+                                        error = WebLingoOperators.CheckBoolean(condition, "A condition");
+                                        break;
+                                    }
                                 }
+                                pc = condition.AsBoolean ? pc + 1 : ins.B;
+                                continue;
                             }
-                            pc = condition.AsBoolean ? pc + 1 : ins.B;
-                            continue;
-                        }
-                        case WebLingoOpCode.JumpIfGiven:
-                        {
-                            // Whether the caller gave a parameter, which, captured, is in a cell (section 3.5).
-                            var parameter = registers[ins.A];
-                            if (parameter.Kind == WebLingoValueKind.Cell) heap.TryReadCell(parameter, out parameter);
-                            pc = parameter.Kind == WebLingoValueKind.Missing ? pc + 1 : ins.B;
-                            continue;
-                        }
-                        case WebLingoOpCode.JumpIfTrue:
-                        {
-                            var condition = registers[ins.A];
-                            if (condition.Kind != WebLingoValueKind.Boolean)
+                            case WebLingoOpCode.JumpIfGiven:
                             {
-                                condition = heap.Held(condition);
+                                var parameter = regPtr[ins.A];
+                                if (parameter.Kind == WebLingoValueKind.Cell) heap.TryReadCell(parameter, out parameter);
+                                pc = parameter.Kind == WebLingoValueKind.Missing ? pc + 1 : ins.B;
+                                continue;
+                            }
+                            case WebLingoOpCode.JumpIfTrue:
+                            {
+                                var condition = regPtr[ins.A];
                                 if (condition.Kind != WebLingoValueKind.Boolean)
                                 {
-                                    error = WebLingoOperators.CheckBoolean(condition, "A condition");
+                                    condition = heap.Held(condition);
+                                    if (condition.Kind != WebLingoValueKind.Boolean)
+                                    {
+                                        error = WebLingoOperators.CheckBoolean(condition, "A condition");
+                                        break;
+                                    }
+                                }
+                                pc = condition.AsBoolean ? ins.B : pc + 1;
+                                continue;
+                            }
+                            case WebLingoOpCode.CheckBoolean:
+                                if (regPtr[ins.A].Kind != WebLingoValueKind.Boolean && heap.Held(regPtr[ins.A]).Kind != WebLingoValueKind.Boolean)
+                                {
+                                    error = WebLingoOperators.CheckBoolean(heap.Held(regPtr[ins.A]), "'&&' and '||' need Booleans:");
                                     break;
                                 }
-                            }
-                            pc = condition.AsBoolean ? ins.B : pc + 1;
-                            continue;
-                        }
-                        case WebLingoOpCode.CheckBoolean:
-                            if (registers[ins.A].Kind != WebLingoValueKind.Boolean && heap.Held(registers[ins.A]).Kind != WebLingoValueKind.Boolean)
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Jump:
+                                pc = ins.A;
+                                continue;
+                            case WebLingoOpCode.NewCell:
                             {
-                                error = WebLingoOperators.CheckBoolean(heap.Held(registers[ins.A]), "'&&' and '||' need Booleans:");
-                                break;
+                                if (!heap.TryAllocateCell(WebLingoValue.Null, false, out var newCell, out error)) break;
+                                regPtr[ins.A] = newCell;
+                                pc++;
+                                continue;
                             }
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Jump:
-                            pc = ins.A;
-                            continue;
-                        case WebLingoOpCode.NewCell:
-                            if (!heap.TryAllocateCell(WebLingoValue.Null, false, out registers[ins.A], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.TakeRest:
-                            if (!TryTakeRest(out registers[ins.A], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.BoxRegister:
-                        {
-                            if (!heap.TryAllocateCell(registers[ins.A], true, out var boxed, out error)) break;
-                            registers[ins.A] = boxed;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.CopyCell:
-                        {
-                            var hasValue = heap.TryReadCell(registers[ins.A], out var held);
-                            if (!heap.TryAllocateCell(held, hasValue, out var copy, out error)) break;
-                            registers[ins.A] = copy;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.LoadCell:
-                            error = ReadCell(registers[ins.B], frame.Function, ins.B, out registers[ins.A]);
-                            if (error is not null) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.StoreCell:
-                            heap.WriteCell(registers[ins.A], registers[ins.B]);
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.LoadCapture:
-                            error = ReadCell(cells[ins.B], null, ins.B, out registers[ins.A]);
-                            if (error is not null) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.StoreCapture:
-                            heap.WriteCell(cells[ins.A], registers[ins.B]);
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.MakeClosure:
-                        {
-                            if (!TryMakeClosure(ins.B, registers, cells, out var closure, out error)) break;
-                            registers[ins.A] = closure;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.LoadBuiltin:
-                            registers[ins.A] = WebLingoValue.FromHandle(WebLingoValueKind.Builtin, ins.B);
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.CallBuiltin:
-                            if (heap.ToStringGiven && _texts[ins.B] && ins.D == 1 && NeedsText(registers[ins.C]))
+                            case WebLingoOpCode.TakeRest:
                             {
-                                // A built-in that writes text, of a value that may hold an instance whose toString() must run.
-                                _text = new TextCall(new WebLingoTextBuilder(heap, registers[ins.C], false), builtins[ins.B], ins.A);
-                                goto text;
+                                if (!TryTakeRest(out var restArr, out error)) break;
+                                regPtr[ins.A] = restArr;
+                                pc++;
+                                continue;
                             }
-                            error = CallBuiltin(builtins[ins.B], registers, ins);
-                            if (error is not null) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.CallSpread:
-                            // f(...values), new C(...values) and x.m(...values) (section 3.5): the array's elements where
-                            // the call takes its arguments, then the call itself, as its own instruction would run it.
-                            if (!TrySpread(frame, in ins, out error)) break;
-                            registers = frame.Registers;
-                            ins = ref _spread[0];
-                            goto case WebLingoOpCode.Call;
-                        case WebLingoOpCode.NewSpread:
-                            if (!TrySpread(frame, in ins, out error)) break;
-                            registers = frame.Registers;
-                            ins = ref _spread[0];
-                            goto case WebLingoOpCode.New;
-                        case WebLingoOpCode.CallMethodSpread:
-                            if (!TrySpread(frame, in ins, out error)) break;
-                            registers = frame.Registers;
-                            ins = ref _spread[0];
-                            goto case WebLingoOpCode.CallMethod;
-                        case WebLingoOpCode.Call:
-                            // Register B must hold a function taking D arguments; the compiler checks what it can, and
-                            // the call, after this switch, the rest (WL2005, WL2006).
-                            callee = registers[ins.B];
-                            self = WebLingoValue.Missing; // No receiver: a function with one takes it as its first argument.
-                            arguments = registers;
-                            firstArgument = ins.C;
-                            argumentCount = ins.D;
-                            resultRegister = ins.A;
-                            constructed = WebLingoValue.Null;
-                            goto call;
-                        case WebLingoOpCode.GetMember:
-                        {
-                            // An instance's member by a helper .NET does not inline, at the place its cache found it last
-                            // (specification, section 9, "M0.21 parts", part 3), so that this case spends little of .NET's
-                            // budget of inlining (implementation.md, "A VM's Dispatch Method Is Sensitive to Its Locals").
-                            var name = names[ins.C];
-                            if (registers[ins.B].Kind == WebLingoValueKind.Instance
-                                    ? !TryGetInstanceMember(frame.Function, code, pc, registers, out var member, out error)
-                                    : !WebLingoMembers.TryGet(registers[ins.B], name.Member, name.Text, heap, ins.D != 0, out member, out error))
+                            case WebLingoOpCode.BoxRegister:
                             {
-                                PendAccessor(error, member, registers[ins.B], default, ins.A);
-                                break;
+                                if (!heap.TryAllocateCell(regPtr[ins.A], true, out var boxed, out error)) break;
+                                regPtr[ins.A] = boxed;
+                                pc++;
+                                continue;
                             }
-                            registers[ins.A] = member;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.SetMember:
-                            if (registers[ins.A].Kind == WebLingoValueKind.Instance
-                                    ? !TrySetInstanceMember(frame.Function, code, pc, registers, out error, out callee)
-                                    : !WebLingoMembers.TrySet(registers[ins.A], names[ins.B].Text, registers[ins.C], heap, out error, out callee))
+                            case WebLingoOpCode.CopyCell:
                             {
-                                // A setter gives the value assigned, which its result, written where the value is, keeps.
-                                PendAccessor(error, callee, registers[ins.A], registers[ins.C], ins.C);
-                                break;
+                                var hasValue = heap.TryReadCell(regPtr[ins.A], out var held);
+                                if (!heap.TryAllocateCell(held, hasValue, out var copy, out error)) break;
+                                regPtr[ins.A] = copy;
+                                pc++;
+                                continue;
                             }
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.CallMethod:
-                        {
-                            var name = names[ins.B];
-                            var target = registers[ins.C];
-                            if (target.HasClass && target.Kind is WebLingoValueKind.Array or WebLingoValueKind.Map or WebLingoValueKind.Set
-                                && WebLingoMembers.TryFindCollectionCallee(target, name.Text, heap, out callee, out self))
+                            case WebLingoOpCode.LoadCell:
                             {
-                                // A collection of a class extending Array, Map or Set: its field's function, or its class's
-                                // method, before its own members (section 3.7).
-                                arguments = registers;
-                                firstArgument = ins.C + 1;
+                                error = ReadCell(regPtr[ins.B], CurrentFunction(depth), ins.B, out var cellVal);
+                                if (error is not null) break;
+                                regPtr[ins.A] = cellVal;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.StoreCell:
+                                heap.WriteCell(regPtr[ins.A], regPtr[ins.B]);
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.LoadCapture:
+                            {
+                                if (!heap.TryReadClosureCellFast(currentClosure, ins.B, out var capVal))
+                                {
+                                    error = ReadBeforeInitializationError(null, ins.B);
+                                    break;
+                                }
+                                regPtr[ins.A] = capVal;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.StoreCapture:
+                                heap.WriteClosureCellFast(currentClosure, ins.A, regPtr[ins.B]);
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.MakeClosure:
+                            {
+                                if (!TryMakeClosure(ins.B, _regStack, regBase, currentClosure, out var closure, out error)) break;
+                                regPtr[ins.A] = closure;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.LoadBuiltin:
+                                regPtr[ins.A] = WebLingoValue.FromHandle(WebLingoValueKind.Builtin, ins.B);
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.CallBuiltin:
+                                if (heap.ToStringGiven && _texts[ins.B] && ins.D == 1 && NeedsText(regPtr[ins.C]))
+                                {
+                                    _text = new TextCall(new WebLingoTextBuilder(heap, regPtr[ins.C], false), builtins[ins.B], ins.A);
+                                    goto text;
+                                }
+                                error = CallBuiltin(builtins[ins.B], _regStack, regBase, ins);
+                                if (error is not null) break;
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.CallSpread:
+                            {
+                                var spFrame = SyncFrames(depth);
+                                if (!TrySpread(spFrame, in ins, out error))
+                                {
+                                    if (error is null)
+                                    {
+                                        _callStack[depth].RegLength = spFrame.RegLength;
+                                        if (regBase + spFrame.RegLength > _regHighWater) _regHighWater = regBase + spFrame.RegLength;
+                                        remaining++;
+                                        goto repin;
+                                    }
+                                    break;
+                                }
+                                _callStack[depth].RegLength = spFrame.RegLength;
+                                if (regBase + spFrame.RegLength > _regHighWater) _regHighWater = regBase + spFrame.RegLength;
+                                ins = ref _spread[0];
+                                goto case WebLingoOpCode.Call;
+                            }
+                            case WebLingoOpCode.NewSpread:
+                            {
+                                var spFrame = SyncFrames(depth);
+                                if (!TrySpread(spFrame, in ins, out error))
+                                {
+                                    if (error is null)
+                                    {
+                                        _callStack[depth].RegLength = spFrame.RegLength;
+                                        if (regBase + spFrame.RegLength > _regHighWater) _regHighWater = regBase + spFrame.RegLength;
+                                        remaining++;
+                                        goto repin;
+                                    }
+                                    break;
+                                }
+                                _callStack[depth].RegLength = spFrame.RegLength;
+                                if (regBase + spFrame.RegLength > _regHighWater) _regHighWater = regBase + spFrame.RegLength;
+                                ins = ref _spread[0];
+                                goto case WebLingoOpCode.New;
+                            }
+                            case WebLingoOpCode.CallMethodSpread:
+                            {
+                                var spFrame = SyncFrames(depth);
+                                if (!TrySpread(spFrame, in ins, out error))
+                                {
+                                    if (error is null)
+                                    {
+                                        _callStack[depth].RegLength = spFrame.RegLength;
+                                        if (regBase + spFrame.RegLength > _regHighWater) _regHighWater = regBase + spFrame.RegLength;
+                                        remaining++;
+                                        goto repin;
+                                    }
+                                    break;
+                                }
+                                _callStack[depth].RegLength = spFrame.RegLength;
+                                if (regBase + spFrame.RegLength > _regHighWater) _regHighWater = regBase + spFrame.RegLength;
+                                ins = ref _spread[0];
+                                goto case WebLingoOpCode.CallMethod;
+                            }
+                            case WebLingoOpCode.Call:
+                            {
+                                callee = regPtr[ins.B];
+                                if (!_hasDebugger && callee.Kind == WebLingoValueKind.Function)
+                                {
+                                    var funcIndex = heap.GetClosureFunctionFast(callee);
+                                    var callable = _callables[funcIndex];
+                                    if (callable.FastCallArity == ins.D)
+                                    {
+                                        var nextDepth = depth + 1;
+                                        var nextBase = regBase + callPtr[depth].RegLength;
+                                        var nextEnd = nextBase + callable.RegisterCount;
+                                        if (nextDepth < _callStackLen && nextDepth < _maxCallDepth && nextEnd <= _stackLen)
+                                        {
+                                            callPtr[depth].Pc = pc + 1;
+                                            _depth = depth = nextDepth;
+                                            var cf = callPtr + nextDepth;
+                                            cf->CodeBase = codeBase = callable.CodeOffset;
+                                            cf->CodeLength = codeLength = callable.CodeLength;
+                                            cf->RegBase = regBase = nextBase;
+                                            cf->RegLength = callable.RegisterCount;
+                                            cf->ResultRegister = ins.A;
+                                            cf->FunctionIndex = funcIndex;
+                                            cf->Flags = 0;
+                                            cf->Closure0 = currentClosure = callee;
+                                            cf->Constructed = WebLingoValue.Null;
+                                            if (nextEnd > _regHighWater) _regHighWater = nextEnd;
+                                            var dstPtr = stackPtr + nextBase;
+                                            var srcPtr = regPtr + ins.C;
+                                            for (var i = 0; i < ins.D; i++) dstPtr[i] = srcPtr[i];
+                                            if (callable.NeedsZeroLocals)
+                                            {
+                                                for (var i = ins.D; i < callable.RegisterCount; i++) dstPtr[i] = default;
+                                            }
+                                            codePtr = allCodePtr + codeBase;
+                                            regPtr = dstPtr;
+                                            pc = 0;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                self = WebLingoValue.Missing;
+                                argSource = 0;
+                                firstArgument = regBase + ins.C;
                                 argumentCount = ins.D;
                                 resultRegister = ins.A;
                                 constructed = WebLingoValue.Null;
                                 goto call;
                             }
-                            if (target.Kind is WebLingoValueKind.Class or WebLingoValueKind.Module)
+                            case WebLingoOpCode.GetMember:
                             {
-                                // A static member, called as any function is (section 3.7).
-                                if (WebLingoMembers.TryGetStaticCallee(target, name.Member, name.Text, heap, out callee, out error))
+                                var target = regPtr[ins.B];
+                                if (target.Kind == WebLingoValueKind.Instance)
                                 {
-                                    self = WebLingoValue.Missing;
-                                    arguments = registers;
-                                    firstArgument = ins.C + 1;
+                                    var siteIdx = codeBase + pc;
+                                    ref readonly var site = ref sitesPtr[siteIdx];
+                                    if (site.Kind == 1 && heap.TryGetPlaceOfById(target, site.DefinitionId, site.Slot, out var cachedField))
+                                    {
+                                        regPtr[ins.A] = cachedField;
+                                        pc++;
+                                        continue;
+                                    }
+                                    if (!TryGetInstanceMemberMiss(CurrentFunction(depth), pc, siteIdx, target, ins.C, ins.D != 0, out var instMember, out error))
+                                    {
+                                        PendAccessor(error, instMember, target, default, ins.A);
+                                        break;
+                                    }
+                                    regPtr[ins.A] = instMember;
+                                    pc++;
+                                    continue;
+                                }
+                                var memberId = nameMembers[ins.C];
+                                if (memberId == WebLingoMember.Length && !heap.Extended && !target.HasClass)
+                                {
+                                    if (target.Kind == WebLingoValueKind.String)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(heap.ScalarCountFast(target));
+                                        pc++;
+                                        continue;
+                                    }
+                                    if (target.Kind == WebLingoValueKind.Array)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(heap.ArrayCountFast(target));
+                                        pc++;
+                                        continue;
+                                    }
+                                    if (target.Kind == WebLingoValueKind.Map)
+                                    {
+                                        regPtr[ins.A] = WebLingoValue.FromInt64(heap.MapCountFast(target));
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!WebLingoMembers.TryGet(target, memberId, nameTexts[ins.C], heap, ins.D != 0, out var member, out error))
+                                {
+                                    PendAccessor(error, member, target, default, ins.A);
+                                    break;
+                                }
+                                regPtr[ins.A] = member;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.SetMember:
+                            {
+                                var target = regPtr[ins.A];
+                                if (target.Kind == WebLingoValueKind.Instance)
+                                {
+                                    var siteIdx = codeBase + pc;
+                                    ref readonly var site = ref sitesPtr[siteIdx];
+                                    if (site.Kind == 1 && heap.TrySetPlaceOfById(target, site.DefinitionId, site.Slot, regPtr[ins.C]))
+                                    {
+                                        pc++;
+                                        continue;
+                                    }
+                                    if (!TrySetInstanceMemberMiss(CurrentFunction(depth), pc, siteIdx, target, ins.B, regPtr[ins.C], out error, out callee))
+                                    {
+                                        PendAccessor(error, callee, target, regPtr[ins.C], ins.C);
+                                        break;
+                                    }
+                                    pc++;
+                                    continue;
+                                }
+                                if (!WebLingoMembers.TrySet(target, nameTexts[ins.B], regPtr[ins.C], heap, out error, out callee))
+                                {
+                                    PendAccessor(error, callee, target, regPtr[ins.C], ins.C);
+                                    break;
+                                }
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.CallMethod:
+                            {
+                                var target = regPtr[ins.C];
+                                if (target.Kind == WebLingoValueKind.Instance)
+                                {
+                                    var siteIdx = codeBase + pc;
+                                    ref readonly var site = ref sitesPtr[siteIdx];
+                                    bool isMethod;
+                                    if (site.Kind == 2 && heap.TryGetDeclaredMethodById(target, site.DefinitionId, site.Depth, site.Slot, out callee))
+                                    {
+                                        if (!_hasDebugger && nameMembers[ins.B] != WebLingoMember.Dispose && callee.Kind == WebLingoValueKind.Function)
+                                        {
+                                            var funcIndex = heap.GetClosureFunctionFast(callee);
+                                            var callable = _callables[funcIndex];
+                                            if (callable.FastMethodArity == ins.D)
+                                            {
+                                                var nextDepth = depth + 1;
+                                                var nextBase = regBase + callPtr[depth].RegLength;
+                                                var nextEnd = nextBase + callable.RegisterCount;
+                                                if (nextDepth < _callStackLen && nextDepth < _maxCallDepth && nextEnd <= _stackLen)
+                                                {
+                                                    callPtr[depth].Pc = pc + 1;
+                                                    _depth = depth = nextDepth;
+                                                    var cf = callPtr + nextDepth;
+                                                    cf->CodeBase = codeBase = callable.CodeOffset;
+                                                    cf->CodeLength = codeLength = callable.CodeLength;
+                                                    cf->RegBase = regBase = nextBase;
+                                                    cf->RegLength = callable.RegisterCount;
+                                                    cf->ResultRegister = ins.A;
+                                                    cf->FunctionIndex = funcIndex;
+                                                    cf->Flags = 0;
+                                                    cf->Closure0 = currentClosure = callee;
+                                                    cf->Constructed = WebLingoValue.Null;
+                                                    if (nextEnd > _regHighWater) _regHighWater = nextEnd;
+                                                    var dstPtr = stackPtr + nextBase;
+                                                    dstPtr[0] = target;
+                                                    var srcPtr = regPtr + ins.C + 1;
+                                                    for (var i = 0; i < ins.D; i++) dstPtr[1 + i] = srcPtr[i];
+                                                    if (callable.NeedsZeroLocals)
+                                                    {
+                                                        for (var i = 1 + ins.D; i < callable.RegisterCount; i++) dstPtr[i] = default;
+                                                    }
+                                                    codePtr = allCodePtr + codeBase;
+                                                    regPtr = dstPtr;
+                                                    pc = 0;
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                        isMethod = true;
+                                    }
+                                    else
+                                    {
+                                        if (!WebLingoMembers.TryFindCallee(target, nameTexts[ins.B], heap, out callee, out isMethod, out error))
+                                        {
+                                            if (ReferenceEquals(error, WebLingoMembers.Fallback)) goto memberFallback;
+                                            break;
+                                        }
+                                        if (isMethod) RememberMethodAt(CurrentFunction(depth), pc, siteIdx, ins.B, target, callee);
+                                    }
+                                    self = isMethod ? target : WebLingoValue.Missing;
+                                    argSource = 0;
+                                    firstArgument = regBase + ins.C + 1;
+                                    argumentCount = ins.D;
+                                    resultRegister = ins.A;
+                                    constructed = WebLingoValue.Null;
+                                    if (isMethod && nameMembers[ins.B] == WebLingoMember.Dispose) goto dispose;
+                                    goto call;
+                                }
+                                var memberId = nameMembers[ins.B];
+                                if (target.Kind == WebLingoValueKind.Int64 && memberId == WebLingoMember.ToString && ins.D == 0 && !heap.ToStringGiven)
+                                {
+                                    if (!heap.TryAllocateInt64String(target.AsInt64, out var intStr, out error)) break;
+                                    regPtr[ins.A] = intStr;
+                                    pc++;
+                                    continue;
+                                }
+                                if (target.Kind == WebLingoValueKind.Array && !target.HasClass && memberId == WebLingoMember.Push && ins.D == 1 && !heap.Extended)
+                                {
+                                    if (!heap.TryPushArray(target, regPtr[ins.C + 1], out error)) break;
+                                    regPtr[ins.A] = WebLingoValue.Null;
+                                    pc++;
+                                    continue;
+                                }
+                                if (target.Kind == WebLingoValueKind.String && memberId == WebLingoMember.Contains && ins.D == 1 && !heap.Extended
+                                    && regPtr[ins.C + 1].Kind == WebLingoValueKind.String)
+                                {
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(heap.StringContains(target, regPtr[ins.C + 1]));
+                                    pc++;
+                                    continue;
+                                }
+                                if (target.Kind == WebLingoValueKind.Map && !target.HasClass && memberId == WebLingoMember.Has && ins.D == 1 && !heap.Extended
+                                    && regPtr[ins.C + 1].Kind == WebLingoValueKind.String)
+                                {
+                                    regPtr[ins.A] = WebLingoValue.FromBoolean(heap.MapHasString(target, regPtr[ins.C + 1]));
+                                    pc++;
+                                    continue;
+                                }
+                                if (target.HasClass && target.Kind is WebLingoValueKind.Array or WebLingoValueKind.Map or WebLingoValueKind.Set
+                                    && WebLingoMembers.TryFindCollectionCallee(target, nameTexts[ins.B], heap, out callee, out self))
+                                {
+                                    argSource = 0;
+                                    firstArgument = regBase + ins.C + 1;
                                     argumentCount = ins.D;
                                     resultRegister = ins.A;
                                     constructed = WebLingoValue.Null;
                                     goto call;
                                 }
-                                // Else the class's built-in setMethod, below, which a static member of its name hides.
-                                if (!WebLingoMembers.IsClassMethod(target, name.Member, heap)) break;
-                            }
-                            if (target.Kind == WebLingoValueKind.Instance)
-                            {
-                                // A field's function is called as any function is; a method runs on the instance; a native
-                                // class's member it does not declare its fallback calls, below (section 3.10). A method
-                                // where its cache found it last, else found and remembered (section 9, "M0.21 parts", part 3).
-                                bool isMethod;
-                                if (TryGetCachedMethod(frame.Function, pc, target, out callee)) isMethod = true;
-                                else
+                                if (target.Kind is WebLingoValueKind.Class or WebLingoValueKind.Module)
                                 {
-                                    if (!WebLingoMembers.TryFindCallee(target, name.Text, heap, out callee, out isMethod, out error))
+                                    if (WebLingoMembers.TryGetStaticCallee(target, memberId, nameTexts[ins.B], heap, out callee, out error))
                                     {
-                                        if (ReferenceEquals(error, WebLingoMembers.Fallback)) goto memberFallback;
-                                        break;
+                                        self = WebLingoValue.Missing;
+                                        argSource = 0;
+                                        firstArgument = regBase + ins.C + 1;
+                                        argumentCount = ins.D;
+                                        resultRegister = ins.A;
+                                        constructed = WebLingoValue.Null;
+                                        goto call;
                                     }
-                                    if (isMethod) RememberMethod(frame.Function, code, pc, target, callee);
+                                    if (!WebLingoMembers.IsClassMethod(target, memberId, heap)) break;
                                 }
-                                self = isMethod ? target : WebLingoValue.Missing;
-                                arguments = registers;
-                                firstArgument = ins.C + 1;
-                                argumentCount = ins.D;
-                                resultRegister = ins.A;
-                                constructed = WebLingoValue.Null;
-                                if (isMethod && name.Member == WebLingoMember.Dispose) goto dispose;
-                                goto call;
-                            }
-                            if (TryValueToString(target, name, ins.D, heap, registers, ins.A, out error))
-                            {
-                                if (error is not null) break;
-                                pc++;
-                                continue;
-                            }
-                            if (WebLingoMembers.TryGetValueMethod(target, name.Member, name.Text, heap, out var objectMethod))
-                            {
-                                // Every value has Object's toString() and equal() (section 3.7).
-                                callee = objectMethod;
-                                self = target;
-                                arguments = registers;
-                                firstArgument = ins.C + 1;
-                                argumentCount = ins.D;
-                                resultRegister = ins.A;
-                                constructed = WebLingoValue.Null;
-                                goto call;
-                            }
-                            memberFallback:
-                            if (!WebLingoMembers.TryCall(target, name.Member, name.Text, registers, ins.C + 1, ins.D, heap,
-                                    out var result, out error))
-                            {
-                                break;
-                            }
-                            registers[ins.A] = result;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.MakeClass:
-                        {
-                            var baseClass = ins.D == 1 ? registers[ins.C] : WebLingoValue.Null;
-                            if (!TryMakeClass(module.Classes[ins.B], baseClass, registers, cells, out var made, out error)) break;
-                            registers[ins.A] = made;
-                            if (_builtin[ins.B]) Remember(ins.B, made);
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.RegisterUnit:
-                            // A file a module imported while the program runs shares with the program keeps the program's.
-                            if (_unitClosures[ins.A].Kind == WebLingoValueKind.Null) _unitClosures[ins.A] = registers[ins.B];
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.MakeModule:
-                            if (!TryMakeModule(ins.B, registers, ins.C, ins.D, out registers[ins.A], out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.ImportDynamic:
-                            // Module.import(path, values), or a component's render: a task, at once, or the call that gives one
-                            // (sections 3.9 and 13).
-                            registers[ins.A] = ImportedWhileRunning(registers[ins.B],
-                                (ins.D & 1) == 1 ? registers[ins.C] : WebLingoValue.Null, ins.D >= 2, ins.A, frame.Function, out error);
-                            if (registers[ins.A].Kind == WebLingoValueKind.Task)
-                            {
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        case WebLingoOpCode.Import:
-                            // A file's instance, for the values given its parameters; else its function runs, as a call, whose
-                            // task the code awaits, or the values are wrong (section 3.9).
-                            registers[ins.A] = Imported(ins.B, ins.D == 1 ? registers[ins.C] : WebLingoValue.Null, ins.A, out error);
-                            if (registers[ins.A].Kind == WebLingoValueKind.Module)
-                            {
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        case WebLingoOpCode.Hold:
-                            // hold(this, value): the built-in classes' constructors' (section 3.7).
-                            if (!heap.TrySetHeld(registers[ins.B], registers[ins.C], out error)) break;
-                            registers[ins.A] = WebLingoValue.Null;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Extend:
-                            // extend: the class given its extension's methods and static members (section 3.7).
-                            if (!TryExtendClass(module.Classes[ins.B], registers[ins.A], registers, cells, out error)) break;
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.GetSuper:
-                        {
-                            if (!WebLingoMembers.TryGetSuper(registers[ins.B], registers[ins.C], names[ins.D].Text, heap, out var bound,
-                                    out error))
-                            {
-                                PendAccessor(error, bound, registers[ins.C], default, ins.A);
-                                break;
-                            }
-                            registers[ins.A] = bound;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.New:
-                        {
-                            // A new instance; its constructor, if its class has one, runs on it as a call, whose result
-                            // is the instance (section 3.7).
-                            var classValue = registers[ins.B];
-                            if (classValue.Kind != WebLingoValueKind.Class)
-                            {
-                                error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.NotAFunction,
-                                    $"{Capitalized(WebLingoValueFormatter.Describe(classValue, heap))} is not a class, and cannot be made with 'new'.");
-                                break;
-                            }
-                            if (heap.MakesPlainValue(classValue, ins.D))
-                            {
-                                // new Integer(42) is 42, and new Integer() 0 (section 3.7).
-                                if (!TryMakeValue(classValue, registers, ins.C, ins.D, ins.A, frame.Function, pc, out error)) break;
-                                pc++;
-                                continue;
-                            }
-                            if (!heap.TryAllocateInstance(classValue, out var instance, out error)) break;
-                            callee = heap.ConstructorFor(classValue);
-                            if (callee.Kind == WebLingoValueKind.Null)
-                            {
-                                if (ins.D != 0)
+                                if (TryValueToString(target, memberId, ins.D, heap, _regStack, regBase + ins.A, out error))
                                 {
-                                    error = WrongArgumentCount(heap.ClassName(classValue), 0, ins.D);
+                                    if (error is not null) break;
+                                    pc++;
+                                    continue;
+                                }
+                                if (WebLingoMembers.TryGetValueMethod(target, memberId, nameTexts[ins.B], heap, out var objectMethod))
+                                {
+                                    callee = objectMethod;
+                                    self = target;
+                                    argSource = 0;
+                                    firstArgument = regBase + ins.C + 1;
+                                    argumentCount = ins.D;
+                                    resultRegister = ins.A;
+                                    constructed = WebLingoValue.Null;
+                                    goto call;
+                                }
+                                memberFallback:
+                                if (!WebLingoMembers.TryCall(target, nameMembers[ins.B], nameTexts[ins.B], _regStack, regBase + ins.C + 1, ins.D, heap,
+                                        out var result, out error))
+                                {
                                     break;
                                 }
-                                registers[ins.A] = instance;
+                                regPtr[ins.A] = result;
                                 pc++;
                                 continue;
                             }
-                            self = _made[0] = instance;
-                            constructed = instance;
-                            arguments = registers;
-                            firstArgument = ins.C;
-                            argumentCount = ins.D;
-                            resultRegister = ins.A;
-                            goto call;
-                        }
-                        case WebLingoOpCode.NewArray:
-                        {
-                            if (!heap.TryAllocateArray(registers, ins.B, ins.C, out var array, out error)) break;
-                            registers[ins.A] = array;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.NewSet:
-                        {
-                            if (!heap.TryAllocateSet(registers, ins.B, ins.C, out var set, out error)) break;
-                            registers[ins.A] = set;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.NewMap:
-                        {
-                            if (!heap.TryAllocateMap(registers, ins.B, ins.C, out var map, out error)) break;
-                            registers[ins.A] = map;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.ForEachNext:
-                        {
-                            if (!WebLingoMembers.TryNext(registers[ins.B], registers[ins.B + 1], ins.C, registers, ins.B + 2, heap,
-                                    out var next, out var done, out error))
+                            case WebLingoOpCode.MakeClass:
                             {
-                                break;
-                            }
-                            registers[ins.B + 1] = next;
-                            pc = done ? ins.A : pc + 1;
-                            continue;
-                        }
-                        case WebLingoOpCode.ForEachStart:
-                        case WebLingoOpCode.ForEachVisits:
-                        {
-                            // Whether the VMs visit the collection themselves, or its iterate() does (section 3.6).
-                            if (!WebLingoMembers.TryVisit(registers[ins.B], ins.OpCode == WebLingoOpCode.ForEachStart, heap, out var own,
-                                    out error))
-                            {
-                                break;
-                            }
-                            pc = own ? ins.A : pc + 1;
-                            continue;
-                        }
-                        case WebLingoOpCode.GetIndex:
-                        {
-                            if (!WebLingoMembers.TryGetIndex(registers[ins.B], registers[ins.C], heap, ins.D != 0, out var element,
-                                    out error))
-                            {
-                                PendIndexer(error, element, registers[ins.B], registers[ins.C], default, ins.A);
-                                break;
-                            }
-                            registers[ins.A] = element;
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.SetIndex:
-                            if (!WebLingoMembers.TrySetIndex(registers[ins.A], registers[ins.B], registers[ins.C], heap, out error, out callee))
-                            {
-                                // An indexer's setter gives the value assigned, which its result, written where the value is, keeps.
-                                PendIndexer(error, callee, registers[ins.A], registers[ins.B], registers[ins.C], ins.C);
-                                break;
-                            }
-                            pc++;
-                            continue;
-                        case WebLingoOpCode.Dispose:
-                        {
-                            // A using's end: its resource disposed, unless it is null, as x.dispose() disposes it, the
-                            // result dropped (section 3.7).
-                            var resource = registers[ins.A];
-                            if (resource.Kind == WebLingoValueKind.Null)
-                            {
+                                var baseClass = ins.D == 1 ? regPtr[ins.C] : WebLingoValue.Null;
+                                if (!TryMakeClass(module.Classes[ins.B], baseClass, _regStack, regBase, currentClosure, out var made, out error)) break;
+                                regPtr[ins.A] = made;
+                                if (_builtin[ins.B]) Remember(ins.B, made);
                                 pc++;
                                 continue;
                             }
-                            error = BeginDisposal(resource, 0, frame.Function, out var chain);
-                            if (error is not null) break;
-                            if (chain is null)
+                            case WebLingoOpCode.RegisterUnit:
+                                if (_unitClosures[ins.A].Kind == WebLingoValueKind.Null) _unitClosures[ins.A] = regPtr[ins.B];
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.MakeModule:
                             {
+                                if (!TryMakeModule(ins.B, _regStack, regBase + ins.C, ins.D, out var madeMod, out error)) break;
+                                regPtr[ins.A] = madeMod;
                                 pc++;
                                 continue;
                             }
-                            if (_asyncDisposal && !heap.TryAllocateTask(out _newTask, out error)) break;
-                            if (depth + 1 == frames.Length) frames = Deeper(frames);
-                            Disposing(frames, depth + 1, chain, resource);
-                            callee = chain[0];
-                            self = resource;
-                            arguments = registers;
-                            firstArgument = 0;
-                            argumentCount = 0;
-                            resultRegister = -1;
-                            constructed = WebLingoValue.Null;
-                            goto call;
-                        }
-                        case WebLingoOpCode.IsInstance:
-                        {
-                            var type = registers[ins.C];
-                            if (type.Kind != WebLingoValueKind.Class && TryGetEqual(type, out var equalMethod))
+                            case WebLingoOpCode.ImportDynamic:
                             {
-                                // A name that is not a class: type.equal(value) gives the answer (section 3.7).
-                                callee = equalMethod;
-                                self = type;
-                                arguments = registers;
-                                firstArgument = ins.B;
-                                argumentCount = 1;
+                                var importedVal = ImportedWhileRunning(regPtr[ins.B],
+                                    (ins.D & 1) == 1 ? regPtr[ins.C] : WebLingoValue.Null, ins.D >= 2, ins.A, CurrentFunction(depth), out error);
+                                regPtr[ins.A] = importedVal;
+                                if (_allCode.Length != _allCodeLen)
+                                {
+                                    if (importedVal.Kind == WebLingoValueKind.Task)
+                                    {
+                                        pc++;
+                                        goto repin;
+                                    }
+                                    _savedRemaining = remaining;
+                                    remaining = 0;
+                                    _pendingAction = 1;
+                                    goto repin;
+                                }
+                                if (importedVal.Kind == WebLingoValueKind.Task)
+                                {
+                                    pc++;
+                                    continue;
+                                }
+                                break;
+                            }
+                            case WebLingoOpCode.Import:
+                                regPtr[ins.A] = Imported(ins.B, ins.D == 1 ? regPtr[ins.C] : WebLingoValue.Null, ins.A, out error);
+                                if (regPtr[ins.A].Kind == WebLingoValueKind.Module)
+                                {
+                                    pc++;
+                                    continue;
+                                }
+                                break;
+                            case WebLingoOpCode.Hold:
+                                if (!heap.TrySetHeld(regPtr[ins.B], regPtr[ins.C], out error)) break;
+                                regPtr[ins.A] = WebLingoValue.Null;
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.Extend:
+                                if (!TryExtendClass(module.Classes[ins.B], regPtr[ins.A], _regStack, regBase, currentClosure, out error)) break;
+                                pc++;
+                                continue;
+                            case WebLingoOpCode.GetSuper:
+                            {
+                                if (!WebLingoMembers.TryGetSuper(regPtr[ins.B], regPtr[ins.C], nameTexts[ins.D], heap, out var bound,
+                                        out error))
+                                {
+                                    PendAccessor(error, bound, regPtr[ins.C], default, ins.A);
+                                    break;
+                                }
+                                regPtr[ins.A] = bound;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.New:
+                            {
+                                var classValue = regPtr[ins.B];
+                                if (classValue.Kind != WebLingoValueKind.Class)
+                                {
+                                    error = NotAClassError(classValue);
+                                    break;
+                                }
+                                if (!heap.TryAllocateClassInstance(classValue, ins.D, out var instance, out callee, out var isPlainValue, out error)) break;
+                                if (isPlainValue)
+                                {
+                                    if (!TryMakeValue(classValue, _regStack, regBase + ins.C, ins.D, regBase + ins.A, CurrentFunction(depth), pc, out error)) break;
+                                    pc++;
+                                    continue;
+                                }
+                                if (callee.Kind == WebLingoValueKind.Null)
+                                {
+                                    if (ins.D != 0)
+                                    {
+                                        error = WrongArgumentCount(heap.ClassName(classValue), 0, ins.D);
+                                        break;
+                                    }
+                                    regPtr[ins.A] = instance;
+                                    pc++;
+                                    continue;
+                                }
+                                if (!_hasDebugger && callee.Kind == WebLingoValueKind.Function)
+                                {
+                                    var funcIndex = heap.GetClosureFunctionFast(callee);
+                                    var callable = _callables[funcIndex];
+                                    if (callable.FastMethodArity == ins.D)
+                                    {
+                                        var nextDepth = depth + 1;
+                                        var nextBase = regBase + callPtr[depth].RegLength;
+                                        var nextEnd = nextBase + callable.RegisterCount;
+                                        if (nextDepth < _callStackLen && nextDepth < _maxCallDepth && nextEnd <= _stackLen)
+                                        {
+                                            callPtr[depth].Pc = pc + 1;
+                                            _depth = depth = nextDepth;
+                                            var cf = callPtr + nextDepth;
+                                            cf->CodeBase = codeBase = callable.CodeOffset;
+                                            cf->CodeLength = codeLength = callable.CodeLength;
+                                            cf->RegBase = regBase = nextBase;
+                                            cf->RegLength = callable.RegisterCount;
+                                            cf->ResultRegister = ins.A;
+                                            cf->FunctionIndex = funcIndex;
+                                            cf->Flags = 1;
+                                            cf->Closure0 = currentClosure = callee;
+                                            cf->Constructed = instance;
+                                            if (nextEnd > _regHighWater) _regHighWater = nextEnd;
+                                            var dstPtr = stackPtr + nextBase;
+                                            dstPtr[0] = instance;
+                                            var srcPtr = regPtr + ins.C;
+                                            for (var i = 0; i < ins.D; i++) dstPtr[1 + i] = srcPtr[i];
+                                            if (callable.NeedsZeroLocals)
+                                            {
+                                                for (var i = 1 + ins.D; i < callable.RegisterCount; i++) dstPtr[i] = default;
+                                            }
+                                            codePtr = allCodePtr + codeBase;
+                                            regPtr = dstPtr;
+                                            pc = 0;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                self = _made[0] = instance;
+                                constructed = instance;
+                                argSource = 0;
+                                firstArgument = regBase + ins.C;
+                                argumentCount = ins.D;
                                 resultRegister = ins.A;
+                                goto call;
+                            }
+                            case WebLingoOpCode.NewArray:
+                            {
+                                if (!heap.TryAllocateArray(_regStack, regBase + ins.B, ins.C, out var array, out error)) break;
+                                regPtr[ins.A] = array;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.NewSet:
+                            {
+                                if (!heap.TryAllocateSet(_regStack, regBase + ins.B, ins.C, out var set, out error)) break;
+                                regPtr[ins.A] = set;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.NewMap:
+                            {
+                                if (!heap.TryAllocateMap(_regStack, regBase + ins.B, ins.C, out var map, out error)) break;
+                                regPtr[ins.A] = map;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.ForEachNext:
+                            {
+                                if (!WebLingoMembers.TryNext(regPtr[ins.B], regPtr[ins.B + 1], ins.C, _regStack, regBase + ins.B + 2, heap,
+                                        out var next, out var done, out error))
+                                {
+                                    break;
+                                }
+                                regPtr[ins.B + 1] = next;
+                                pc = done ? ins.A : pc + 1;
+                                continue;
+                            }
+                            case WebLingoOpCode.ForEachStart:
+                            case WebLingoOpCode.ForEachVisits:
+                            {
+                                if (!WebLingoMembers.TryVisit(regPtr[ins.B], ins.OpCode == WebLingoOpCode.ForEachStart, heap, out var own,
+                                        out error))
+                                {
+                                    break;
+                                }
+                                pc = own ? ins.A : pc + 1;
+                                continue;
+                            }
+                            case WebLingoOpCode.GetIndex:
+                            {
+                                var target = regPtr[ins.B];
+                                var key = regPtr[ins.C];
+                                if (!target.HasClass)
+                                {
+                                    if (target.Kind == WebLingoValueKind.Array && key.Kind == WebLingoValueKind.Int64
+                                        && heap.TryGetArrayIndex(target, key.AsInt64, out var arrElem))
+                                    {
+                                        regPtr[ins.A] = arrElem;
+                                        pc++;
+                                        continue;
+                                    }
+                                    if (target.Kind == WebLingoValueKind.Map && key.Kind == WebLingoValueKind.String
+                                        && heap.TryGetMapString(target, key, out var mapVal))
+                                    {
+                                        regPtr[ins.A] = mapVal;
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!WebLingoMembers.TryGetIndex(target, key, heap, ins.D != 0, out var element, out error))
+                                {
+                                    PendIndexer(error, element, target, key, default, ins.A);
+                                    break;
+                                }
+                                regPtr[ins.A] = element;
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.SetIndex:
+                            {
+                                var target = regPtr[ins.A];
+                                var key = regPtr[ins.B];
+                                var val = regPtr[ins.C];
+                                if (!target.HasClass)
+                                {
+                                    if (target.Kind == WebLingoValueKind.Array && key.Kind == WebLingoValueKind.Int64
+                                        && heap.TrySetArrayIndex(target, key.AsInt64, val))
+                                    {
+                                        pc++;
+                                        continue;
+                                    }
+                                    if (target.Kind == WebLingoValueKind.Map && key.Kind == WebLingoValueKind.String)
+                                    {
+                                        if (!heap.TrySetMapString(target, key, val, out error)) break;
+                                        pc++;
+                                        continue;
+                                    }
+                                }
+                                if (!WebLingoMembers.TrySetIndex(target, key, val, heap, out error, out callee))
+                                {
+                                    PendIndexer(error, callee, target, key, val, ins.C);
+                                    break;
+                                }
+                                pc++;
+                                continue;
+                            }
+                            case WebLingoOpCode.Dispose:
+                            {
+                                var resource = regPtr[ins.A];
+                                if (resource.Kind == WebLingoValueKind.Null)
+                                {
+                                    pc++;
+                                    continue;
+                                }
+                                var dispState = BeginDisposeSlow(resource, 0, CurrentFunction(depth), depth, out callee, out error);
+                                if (dispState < 0) break;
+                                if (dispState == 0)
+                                {
+                                    pc++;
+                                    continue;
+                                }
+                                self = resource;
+                                argSource = 0;
+                                firstArgument = 0;
+                                argumentCount = 0;
+                                resultRegister = -1;
                                 constructed = WebLingoValue.Null;
                                 goto call;
                             }
-                            registers[ins.A] = WebLingoValue.FromBoolean(WebLingoMembers.IsInstance(registers[ins.B], type, heap, _valueClasses));
-                            pc++;
-                            continue;
-                        }
-                        case WebLingoOpCode.ToText:
-                            // C = 1: as write writes it, for an interpolation (section 3.5); else as Object's toString().
-                            if (TryPlainText(registers[ins.B], heap, registers, ins.A, out error))
+                            case WebLingoOpCode.IsInstance:
                             {
-                                if (error is not null) break;
+                                var type = regPtr[ins.C];
+                                if (type.Kind != WebLingoValueKind.Class && TryGetEqual(type, out var equalMethod))
+                                {
+                                    callee = equalMethod;
+                                    self = type;
+                                    argSource = 0;
+                                    firstArgument = regBase + ins.B;
+                                    argumentCount = 1;
+                                    resultRegister = ins.A;
+                                    constructed = WebLingoValue.Null;
+                                    goto call;
+                                }
+                                regPtr[ins.A] = WebLingoValue.FromBoolean(WebLingoMembers.IsInstance(regPtr[ins.B], type, heap, _valueClasses));
                                 pc++;
                                 continue;
                             }
-                            _text = new TextCall(new WebLingoTextBuilder(heap, registers[ins.B], ins.C != 1), null, ins.A);
-                            goto text;
-                        case WebLingoOpCode.ToJson:
-                            // Json.stringify(value, indent): its text, built as a value's is, a toJson() called on the way (section 3.6).
-                            _text = new TextCall(new WebLingoJsonBuilder(heap, registers[ins.B], registers[ins.C]), null, ins.A);
-                            goto text;
-                        case WebLingoOpCode.Await:
-                            _awaited = registers[ins.B];
-                            frame.AwaitDestination = ins.A;
-                            frame.Pc = pc + 1;
-                            goto awaiting;
-                        case WebLingoOpCode.Throw:
-                            _thrown = registers[ins.A];
-                            _thrownError = null;
-                            _origin = Thrown(frames, depth, pc);
-                            goto throwing;
-                        case WebLingoOpCode.Rethrow:
-                            // 'throw;', or a finally's end: the exception again, from where it was first thrown.
-                            _thrown = registers[ins.A];
-                            _thrownError = null;
-                            _origin = registers[ins.B].Kind == WebLingoValueKind.Int64 ? registers[ins.B].AsInt64 : OriginOf(frame.Function, pc);
-                            goto throwing;
-                        case WebLingoOpCode.Return:
-                        case WebLingoOpCode.ReturnValue:
+                            case WebLingoOpCode.ToText:
+                                if (TryPlainText(regPtr[ins.B], heap, _regStack, regBase + ins.A, out error))
+                                {
+                                    if (error is not null) break;
+                                    pc++;
+                                    continue;
+                                }
+                                _text = new TextCall(new WebLingoTextBuilder(heap, regPtr[ins.B], ins.C != 1), null, ins.A);
+                                goto text;
+                            case WebLingoOpCode.ToJson:
+                                _text = new TextCall(new WebLingoJsonBuilder(heap, regPtr[ins.B], regPtr[ins.C]), null, ins.A);
+                                goto text;
+                            case WebLingoOpCode.Await:
+                            {
+                                _awaited = regPtr[ins.B];
+                                _callStack[depth].Pc = pc + 1;
+                                var awaitFrame = SyncFrames(depth);
+                                awaitFrame.AwaitDestination = ins.A;
+                                awaitFrame.Pc = pc + 1;
+                                goto awaiting;
+                            }
+                            case WebLingoOpCode.Throw:
+                                _thrown = regPtr[ins.A];
+                                _thrownError = null;
+                                _callStack[depth].Pc = pc;
+                                SyncFrames(depth);
+                                _origin = Thrown(_frames, depth, pc);
+                                goto throwing;
+                            case WebLingoOpCode.Rethrow:
+                                _thrown = regPtr[ins.A];
+                                _thrownError = null;
+                                _origin = regPtr[ins.B].Kind == WebLingoValueKind.Int64 ? regPtr[ins.B].AsInt64 : OriginOf(CurrentFunction(depth), pc);
+                                goto throwing;
+                            case WebLingoOpCode.Return:
+                            {
+                                var cf = callPtr + depth;
+                                if (depth > 0 && cf->Flags <= 1)
+                                {
+                                    var result = cf->Constructed;
+                                    var returnTo = cf->ResultRegister;
+                                    _depth = --depth;
+                                    cf--;
+                                    codeBase = cf->CodeBase;
+                                    codeLength = cf->CodeLength;
+                                    regBase = cf->RegBase;
+                                    currentClosure = cf->Closure0;
+                                    codePtr = allCodePtr + codeBase;
+                                    regPtr = stackPtr + regBase;
+                                    pc = cf->Pc;
+                                    regPtr[returnTo] = result;
+                                    continue;
+                                }
+                                _pendingReturnValue = WebLingoValue.Null;
+                                goto returnSlow;
+                            }
+                            case WebLingoOpCode.ReturnValue:
+                            {
+                                var result = regPtr[ins.A];
+                                var cf = callPtr + depth;
+                                if (depth > 0 && cf->Flags == 0)
+                                {
+                                    var returnTo = cf->ResultRegister;
+                                    _depth = --depth;
+                                    cf--;
+                                    codeBase = cf->CodeBase;
+                                    codeLength = cf->CodeLength;
+                                    regBase = cf->RegBase;
+                                    currentClosure = cf->Closure0;
+                                    codePtr = allCodePtr + codeBase;
+                                    regPtr = stackPtr + regBase;
+                                    pc = cf->Pc;
+                                    regPtr[returnTo] = result;
+                                    continue;
+                                }
+                                _pendingReturnValue = result;
+                                goto returnSlow;
+                            }
+                            case WebLingoOpCode.GetField:
+                            {
+                                var target = regPtr[ins.B];
+                                if (target.Kind == WebLingoValueKind.Instance && heap.TryGetPlaceById(target, ins.D, nameIds[ins.C], out var fieldVal))
+                                {
+                                    regPtr[ins.A] = fieldVal;
+                                    pc++;
+                                    continue;
+                                }
+                                ins = ref ByName(_allCode, codeBase, pc);
+                                goto case WebLingoOpCode.GetMember;
+                            }
+                            case WebLingoOpCode.SetField:
+                            {
+                                var target = regPtr[ins.A];
+                                if (target.Kind == WebLingoValueKind.Instance && heap.TrySetPlaceById(target, ins.D, nameIds[ins.B], regPtr[ins.C]))
+                                {
+                                    pc++;
+                                    continue;
+                                }
+                                ins = ref ByName(_allCode, codeBase, pc);
+                                goto case WebLingoOpCode.SetMember;
+                            }
+                            default:
+                                error = UnknownOpcodeError(ins.OpCode);
+                                break;
+                        }
+                        goto failed;
+
+                    returnSlow:
                         {
-                            var result = ins.OpCode == WebLingoOpCode.ReturnValue ? registers[ins.A] : WebLingoValue.Null;
-                            if (depth == 0 && frame.Task.Kind != WebLingoValueKind.Task) return Finish(executed);
-                            for (var i = frame.Function.RegisterCount - 1; i >= 0; i--) registers[i] = default; // So that nothing stays reachable.
+                            var result = _pendingReturnValue;
+                            var cf = callPtr + depth;
+                            if (cf->Flags == 1)
+                            {
+                                result = cf->Constructed;
+                                var returnToFast = cf->ResultRegister;
+                                _depth = --depth;
+                                cf--;
+                                codeBase = cf->CodeBase;
+                                codeLength = cf->CodeLength;
+                                regBase = cf->RegBase;
+                                currentClosure = cf->Closure0;
+                                codePtr = allCodePtr + codeBase;
+                                regPtr = stackPtr + regBase;
+                                pc = cf->Pc;
+                                regPtr[returnToFast] = result;
+                                continue;
+                            }
+                            var frame = _frames[depth];
+                            if (depth == 0 && frame.Task.Kind != WebLingoValueKind.Task) return Finish(_chunkEnd - remaining);
+                            if (frame.Waiter is not null && frame.Waiter is CallsWaiting { FastSort: { } fastSort }
+                                && fastSort.TryStepFast(result, out var nx, out var ny))
+                            {
+                                regPtr[0] = nx;
+                                regPtr[1] = ny;
+                                pc = 0;
+                                continue;
+                            }
                             if (frame.DisposeChain is not null) goto disposed;
                             if (frame.Task.Kind == WebLingoValueKind.Task)
                             {
@@ -1092,517 +2780,602 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                                 _returned = result;
                                 goto texted;
                             }
-                            frame.Closure[0] = WebLingoValue.Null;
-                            if (frame.Constructed.Kind != WebLingoValueKind.Null) result = frame.Constructed; // What new made: an instance, or a collection.
+                            frame.Closure0 = WebLingoValue.Null;
+                            if (frame.Constructed.Kind != WebLingoValueKind.Null) result = frame.Constructed;
                             frame.Constructed = WebLingoValue.Null;
                             var returnTo = frame.ResultRegister;
 
-                            frame = frames[_depth = --depth];
-                            code = frame.Code;
-                            registers = frame.Registers;
-                            cells = frame.Cells;
-                            pc = frame.Pc;
-                            registers[returnTo] = result;
+                            _depth = --depth;
+                            cf--;
+                            codeBase = cf->CodeBase;
+                            codeLength = cf->CodeLength;
+                            regBase = cf->RegBase;
+                            currentClosure = cf->Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                            pc = cf->Pc;
+                            regPtr[returnTo] = result;
                             continue;
                         }
-                        case WebLingoOpCode.GetField:
-                            // this.name in a method of its class: the field at its place, where the instance has it there and
-                            // has assigned it; else read as GetMember reads it (specification, section 9, "M0.21 parts", part 2).
-                            // Each calls helpers .NET does not inline, which read the instruction from the code themselves, and
-                            // reads no property, so that it spends none of .NET's budget of inlining into this method, and keeps
-                            // ins live across no call, which would keep it in memory on every instruction (implementation.md,
-                            // "A VM's Dispatch Method Is Sensitive to Its Locals").
-                            if (TryGetField(registers, code, pc))
+
+                    compared:
+                        if (pc + 1 < codeLength)
+                        {
+                            var nextOp = codePtr[pc + 1].OpCode;
+                            if (nextOp == WebLingoOpCode.JumpIfFalse && codePtr[pc + 1].A == ins.A)
                             {
-                                pc++;
+                                pc = cmpFlag ? pc + 2 : codePtr[pc + 1].B;
                                 continue;
                             }
-                            ins = ref ByName(code, pc);
-                            goto case WebLingoOpCode.GetMember;
-                        case WebLingoOpCode.SetField:
-                            // this.name = value: the field at its place, where the instance has assigned it there already; else
-                            // assigned as SetMember assigns it, the first time among them.
-                            if (TrySetField(registers, code, pc))
+                            if (nextOp == WebLingoOpCode.JumpIfTrue && codePtr[pc + 1].A == ins.A)
                             {
-                                pc++;
+                                pc = cmpFlag ? codePtr[pc + 1].B : pc + 2;
                                 continue;
                             }
-                            ins = ref ByName(code, pc);
-                            goto case WebLingoOpCode.SetMember;
-                        default:
-                            // The verifier admits no other operation; this only guards against a verifier that did.
-                            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BytecodeVerificationFailure,
-                                $"The operation {(int)ins.OpCode} is unknown.");
-                            break;
-                    }
-                    goto failed;
-
-                compared:
-                    // A comparison whose result the next instruction branches on, as an if's or a loop's test does: the branch
-                    // taken at once, without the jump's own dispatch, the result in its register too (specification, section
-                    // 5.6, "Where the time goes"). A class's operator, which Compare leaves to a call, is branched on after it.
-                    if (pc + 1 < code.Length && code[pc + 1].OpCode is WebLingoOpCode.JumpIfFalse or WebLingoOpCode.JumpIfTrue
-                        && code[pc + 1].A == ins.A)
-                    {
-                        pc = registers[ins.A].AsBoolean == (code[pc + 1].OpCode == WebLingoOpCode.JumpIfTrue) ? code[pc + 1].B : pc + 2;
-                        continue;
-                    }
-                    pc++;
-                    continue;
-
-                call:
-                    // The call the operations above set up: a built-in at once, a closure in a new frame, its arguments
-                    // in its first registers, after the instance it runs on if it is a method (section 3.7).
-                    if (callee.Kind == WebLingoValueKind.BoundMethod)
-                    {
-                        if (heap.IsDisposal(callee))
-                        {
-                            self = heap.GetBoundMethod(callee).Instance;
-                            goto dispose;
                         }
-                        (self, callee) = heap.GetBoundMethod(callee);
-                    }
-                    if (callee.Kind == WebLingoValueKind.Builtin)
-                    {
-                        var builtin = builtins[callee.Handle];
-                        if (builtin.Arity != argumentCount)
-                        {
-                            error = WrongArgumentCount(builtin.Name, builtin.Arity, argumentCount);
-                            goto failed;
-                        }
-                        if (heap.ToStringGiven && _texts[callee.Handle] && argumentCount == 1 && NeedsText(arguments[firstArgument]))
-                        {
-                            _text = new TextCall(new WebLingoTextBuilder(heap, arguments[firstArgument], false), builtin, resultRegister);
-                            goto text;
-                        }
-                        error = CallBuiltin(builtin, arguments, firstArgument, argumentCount, out var builtinResult);
-                        if (error is not null) goto failed;
-                        registers[resultRegister] = builtinResult;
                         pc++;
                         continue;
-                    }
-                    if (callee.Kind != WebLingoValueKind.Function)
-                    {
-                        if (callee.Kind == WebLingoValueKind.Instance && heap.IsCallable(callee))
+
+                    call:
+                        if (callee.Kind == WebLingoValueKind.BoundMethod)
                         {
-                            // An instance of a class extending Function is called as the function it holds (section 3.7).
-                            callee = heap.Held(callee);
-                            goto call;
-                        }
-                        var what = Capitalized(WebLingoValueFormatter.Describe(callee, heap));
-                        error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.NotAFunction, callee.Kind == WebLingoValueKind.Class
-                            ? $"{what} is not a function: make an instance with 'new'."
-                            : $"{what} is not a function, and cannot be called.");
-                        goto failed;
-                    }
-                    {
-                        var (index, closureCells) = heap.GetClosure(callee);
-                        var callable = _callables[index];
-                        var function = callable.Function;
-                        var withThis = callable.HasThis && self.Kind != WebLingoValueKind.Missing ? 1 : 0; // A receiver, if the call has one.
-                        if (callable.ParameterCount != argumentCount + withThis
-                            && (argumentCount + withThis > callable.ParameterCount
-                                || argumentCount + withThis < callable.ParameterCount - callable.OptionalCount))
-                        {
-                            // Too many arguments for any function but one with a rest parameter, which gathers those after
-                            // its parameters into an array before the frame is made (section 3.5).
-                            if (!function.HasRest || argumentCount + withThis < function.ParameterCount)
+                            if (heap.IsDisposal(callee))
                             {
-                                error = WrongArgumentCountOf(function.Name, function.ParameterCount - withThis, function.OptionalCount,
-                                    function.HasRest, argumentCount);
-                                goto failed;
+                                self = heap.GetBoundMethod(callee).Instance;
+                                goto dispose;
                             }
-                            if (!TryGatherRest(function, withThis, arguments, firstArgument, argumentCount, out error)) goto failed;
-                            argumentCount = function.ParameterCount - withThis;
+                            (self, callee) = heap.GetBoundMethod(callee);
                         }
-                        if (callable.NativeBuiltin >= 0 && TryCallNative(function, self, withThis, arguments, firstArgument, argumentCount,
-                                registers, resultRegister, constructed, frames, depth, out error))
+                        if (callee.Kind == WebLingoValueKind.Builtin)
                         {
-                            // A native member that only calls its built-in: the built-in at once, without its frame (section 3.9).
-                            if (error is not null) goto failed;
+                            var bState = CallBuiltinValueSlow(callee, argSource, firstArgument, argumentCount, arg0, arg1,
+                                activeWork, resultRegister, out var builtinResult, out error);
+                            if (bState < 0) goto failed;
+                            if (bState > 0) goto text;
+                            regPtr[resultRegister] = builtinResult;
                             pc++;
                             continue;
                         }
-                        if (depth + 1 >= maxCallDepth)
+                        if (callee.Kind != WebLingoValueKind.Function)
                         {
-                            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BudgetExceeded,
-                                $"The calls nest more than {maxCallDepth} deep, which this execution allows.");
+                            if (callee.Kind == WebLingoValueKind.Instance && heap.IsCallable(callee))
+                            {
+                                callee = heap.Held(callee);
+                                goto call;
+                            }
+                            error = NotAFunctionError(callee);
                             goto failed;
                         }
+                        {
+                            var index = heap.GetClosureFunctionFast(callee);
+                            var callable = _callables[index];
+                            var function = callable.Function;
+                            var withThis = callable.HasThis && self.Kind != WebLingoValueKind.Missing ? 1 : 0;
+                            if (callable.ParameterCount != argumentCount + withThis
+                                && (argumentCount + withThis > callable.ParameterCount
+                                    || argumentCount + withThis < callable.ParameterCount - callable.OptionalCount))
+                            {
+                                if (!TryGatherRestSlow(function, withThis, argSource, firstArgument, ref argumentCount,
+                                        arg0, arg1, activeWork, out error))
+                                {
+                                    goto failed;
+                                }
+                            }
+                            if (callable.NativeBuiltin >= 0)
+                            {
+                                if (TryCallNativeSlow(function, self, withThis, argSource, firstArgument, argumentCount,
+                                        arg0, arg1, activeWork, regBase + resultRegister, constructed, depth, out error))
+                                {
+                                    if (error is not null) goto failed;
+                                    pc++;
+                                    continue;
+                                }
+                            }
+                            if (depth + 1 >= _maxCallDepth)
+                            {
+                                error = MaxCallDepthError(_maxCallDepth);
+                                goto failed;
+                            }
 
-                        if (callable.IsAsync && !TryMakeTask(frames, depth, out error)) goto failed;
-                        frame.Pc = pc + 1;
-                        if ((_depth = ++depth) == frames.Length) frames = Deeper(frames);
-                        var called = frames[depth] ??= new Frame();
-                        if (called.Registers.Length < callable.RegisterCount)
-                        {
-                            called.Registers = new WebLingoValue[callable.RegisterCount];
-                        }
-                        var calledRegisters = called.Registers;
-                        if (withThis == 1) calledRegisters[0] = self;
-                        for (var i = 0; i < argumentCount; i++) calledRegisters[withThis + i] = arguments[firstArgument + i];
-                        // The parameters left out are missing, until the function's code gives them their defaults.
-                        for (var i = withThis + argumentCount; i < callable.ParameterCount; i++) calledRegisters[i] = WebLingoValue.Missing;
-                        if (!ReferenceEquals(called.Function, function))
-                        {
-                            // A frame that ran the same function last keeps its code: no write to it, nor .NET's barrier.
+                            if (callable.IsAsync)
+                            {
+                                _callStack[depth].Pc = pc + 1;
+                                SyncFrames(depth);
+                                if (!TryMakeTask(_frames, depth, out error)) goto failed;
+                            }
+                            _callStack[depth].Pc = pc + 1;
+                            if (_callStack[depth].Flags == 2 && depth < _frames.Length && _frames[depth] is { } callerFrame)
+                                callerFrame.Pc = pc + 1;
+                            var nextBase = regBase + _callStack[depth].RegLength;
+                            var needed = nextBase + callable.RegisterCount;
+                            if ((_depth = ++depth) == _frames.Length) Deeper(_frames);
+                            var called = _frames[depth] ??= new Frame();
+                            if (called.Waiter is not null && called.Waiter is CallsWaiting cw)
+                            {
+                                cw.FastSort = !_hasDebugger && cw.Work is WebLingoSort { HasCompare: true } fs
+                                    && callable.ParameterCount == 2 && !callable.HasThis && !callable.IsAsync
+                                    && callable.NativeBuiltin < 0 && !callable.NeedsZeroLocals
+                                    ? fs : null;
+                            }
                             called.Function = function;
-                            called.Code = callable.Code;
+                            called.CodeBase = callable.CodeOffset;
+                            called.CodeLength = callable.CodeLength;
+                            called.RegBase = nextBase;
+                            called.RegLength = callable.RegisterCount;
+                            if (_hasDebugger) called.DebugActivation = 0;
+                            called.Closure0 = callee;
+                            called.ResultRegister = resultRegister;
+                            called.Constructed = constructed;
+                            if (callable.IsAsync) Started(called);
+                            var calledFlags = (byte)((called.Waiter is not null || called.DisposeChain is not null
+                                || called.Task.Kind == WebLingoValueKind.Task || _hasDebugger) ? 2
+                                : constructed.Kind != WebLingoValueKind.Null ? 1 : 0);
+                            WriteCallFrame(depth, called, calledFlags, index);
+                            if (needed > _regHighWater) _regHighWater = needed;
+
+                            if (needed > _stackLen || _callStack.Length != _callStackLen)
+                            {
+                                if (needed > _stackLen) GrowRegisters(needed);
+                                if (withThis == 1) _regStack[nextBase] = self;
+                                if (argSource == 0)
+                                {
+                                    for (var i = 0; i < argumentCount; i++) _regStack[nextBase + withThis + i] = _regStack[firstArgument + i];
+                                }
+                                else if (argSource == 2)
+                                {
+                                    if (argumentCount >= 1) _regStack[nextBase + withThis] = arg0;
+                                    if (argumentCount >= 2) _regStack[nextBase + withThis + 1] = arg1;
+                                }
+                                else if (argSource == 1)
+                                {
+                                    for (var i = 0; i < argumentCount; i++) _regStack[nextBase + withThis + i] = _operands[i];
+                                }
+                                else
+                                {
+                                    for (var i = 0; i < argumentCount; i++) _regStack[nextBase + withThis + i] = activeWork!.Values[firstArgument + i];
+                                }
+                                for (var i = withThis + argumentCount; i < callable.ParameterCount; i++) _regStack[nextBase + i] = WebLingoValue.Missing;
+                                for (var i = callable.ParameterCount; i < callable.RegisterCount; i++) _regStack[nextBase + i] = default;
+                                codeBase = callable.CodeOffset;
+                                codeLength = callable.CodeLength;
+                                regBase = nextBase;
+                                currentClosure = callee;
+                                pc = 0;
+                                goto repin;
+                            }
+
+                            var dstPtr = stackPtr + nextBase;
+                            if (withThis == 1) dstPtr[0] = self;
+                            if (argSource == 0)
+                            {
+                                var srcPtr = stackPtr + firstArgument;
+                                for (var i = 0; i < argumentCount; i++) dstPtr[withThis + i] = srcPtr[i];
+                            }
+                            else if (argSource == 2)
+                            {
+                                if (argumentCount >= 1) dstPtr[withThis] = arg0;
+                                if (argumentCount >= 2) dstPtr[withThis + 1] = arg1;
+                            }
+                            else if (argSource == 1)
+                            {
+                                for (var i = 0; i < argumentCount; i++) dstPtr[withThis + i] = _operands[i];
+                            }
+                            else
+                            {
+                                for (var i = 0; i < argumentCount; i++) dstPtr[withThis + i] = activeWork!.Values[firstArgument + i];
+                            }
+                            for (var i = withThis + argumentCount; i < callable.ParameterCount; i++) dstPtr[i] = WebLingoValue.Missing;
+                            if (callable.NeedsZeroLocals)
+                            {
+                                for (var i = callable.ParameterCount; i < callable.RegisterCount; i++) dstPtr[i] = default;
+                            }
+
+                            codeBase = callable.CodeOffset;
+                            codeLength = callable.CodeLength;
+                            regBase = nextBase;
+                            currentClosure = callee;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = dstPtr;
+                            pc = 0;
+                            continue;
                         }
-                        if (debugger is not null) called.DebugActivation = 0;
-                        if (!ReferenceEquals(called.Cells, closureCells)) called.Cells = closureCells;
-                        called.Closure[0] = callee;
-                        called.ResultRegister = resultRegister;
-                        called.Constructed = constructed;
-                        if (callable.IsAsync) Started(called);
 
-                        frame = called;
-                        code = called.Code;
-                        registers = calledRegisters;
-                        cells = closureCells;
-                        pc = 0;
-                        continue;
-                    }
-
-                dispose:
-                    // x.dispose(): the instance's dispose methods run on it in turn, once, in the frame of one call, which
-                    // gives null (section 3.7).
-                    {
-                        error = BeginDisposal(self, argumentCount, null, out var chain);
-                        if (error is not null) goto failed;
-                        if (_asyncDisposal && !heap.TryAllocateTask(out _newTask, out error)) goto failed;
-                        if (chain is null)
+                    dispose:
                         {
-                            registers[resultRegister] = WebLingoValue.Null;
+                            var dispState = BeginDisposeSlow(self, argumentCount, null, depth, out callee, out error);
+                            if (dispState < 0) goto failed;
+                            if (dispState == 0)
+                            {
+                                regPtr[resultRegister] = WebLingoValue.Null;
+                                pc++;
+                                continue;
+                            }
+                            goto call;
+                        }
+
+                    disposed:
+                        {
+                            var dispFrame = _frames[depth];
+                            if (dispFrame.DisposeNext < dispFrame.DisposeChain!.Length) goto nextDisposal;
+                            dispFrame.DisposeChain = null;
+                            dispFrame.CleanupEnd = 0;
+                            dispFrame.Closure0 = WebLingoValue.Null;
+                            dispFrame.Closure1 = WebLingoValue.Null;
+                            if (dispFrame.Task.Kind == WebLingoValueKind.Task) goto asyncDisposed;
+                            var disposedTo = dispFrame.ResultRegister;
+                            var held = dispFrame.Holds;
+                            if (held) TakeHeld(dispFrame);
+                            _depth = --depth;
+                            ref var prevCf = ref _callStack[depth];
+                            codeBase = prevCf.CodeBase;
+                            codeLength = prevCf.CodeLength;
+                            regBase = prevCf.RegBase;
+                            currentClosure = prevCf.Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                            if (held)
+                            {
+                                pc = prevCf.Pc - 1;
+                                goto throwing;
+                            }
+                            pc = prevCf.Pc;
+                            if (disposedTo >= 0) regPtr[disposedTo] = WebLingoValue.Null;
+                            continue;
+                        }
+
+                    nextDisposal:
+                        {
+                            var dispFrame = _frames[depth];
+                            var next = dispFrame.DisposeChain![dispFrame.DisposeNext++];
+                            var nextIndex = heap.GetClosureFunctionFast(next);
+                            var nextCallable = _callables[nextIndex];
+                            var nextFunction = nextCallable.Function;
+                            dispFrame.RegLength = nextCallable.RegisterCount;
+                            dispFrame.Function = nextFunction;
+                            if (_hasDebugger) dispFrame.DebugActivation = 0;
+                            dispFrame.CodeBase = codeBase = nextCallable.CodeOffset;
+                            dispFrame.CodeLength = codeLength = nextCallable.CodeLength;
+                            dispFrame.Closure0 = currentClosure = next;
+                            WriteCallFrame(depth, dispFrame, flags: 2, nextIndex);
+                            pc = 0;
+                            var nextDispEnd = regBase + nextCallable.RegisterCount;
+                            if (nextDispEnd > _regHighWater) _regHighWater = nextDispEnd;
+                            if (nextDispEnd > _stackLen)
+                            {
+                                GrowRegisters(nextDispEnd);
+                                _regStack[regBase] = dispFrame.Closure1;
+                                for (var i = 1; i < nextCallable.RegisterCount; i++) _regStack[regBase + i] = default;
+                                goto repin;
+                            }
+                            regPtr[0] = dispFrame.Closure1;
+                            for (var i = 1; i < nextCallable.RegisterCount; i++) regPtr[i] = default;
+                            codePtr = allCodePtr + codeBase;
+                            continue;
+                        }
+
+                    text:
+                        {
+                            var building = _text!;
+                            _text = null;
+                            if (!building.Builder.TryBuild(out var instance, out var method))
+                            {
+                                error = building.Builder.Error;
+                                if (error is not null)
+                                {
+                                    if (building.Rooted) heap.RemoveLastRoots(building.Builder.Roots);
+                                    goto failed;
+                                }
+                                if (!building.Rooted)
+                                {
+                                    heap.AddRoots(building.Builder.Roots);
+                                    building.Rooted = true;
+                                }
+                                if (depth + 1 == _frames.Length) Deeper(_frames);
+                                (_frames[depth + 1] ??= new Frame()).Waiter = building;
+                                callee = method;
+                                self = instance;
+                                argSource = 0;
+                                firstArgument = 0;
+                                argumentCount = 0;
+                                resultRegister = 0;
+                                constructed = WebLingoValue.Null;
+                                goto call;
+                            }
+                            if (building.Rooted) heap.RemoveLastRoots(building.Builder.Roots);
+                            if (!heap.TryAllocateString(building.Builder.Text, out var written, out error)) goto failed;
+                            if (building.Builtin is { } writer)
+                            {
+                                _operands[0] = written;
+                                error = CallBuiltin(writer, _operands, 0, 1, out written);
+                                if (error is not null) goto failed;
+                            }
+                            regPtr[building.Destination] = written;
                             pc++;
                             continue;
                         }
-                        if (depth + 1 == frames.Length) frames = Deeper(frames);
-                        Disposing(frames, depth + 1, chain, self);
-                        callee = chain[0];
-                        goto call;
-                    }
 
-                disposed:
-                    // A dispose method has returned: the instance's next one runs in the same frame, or the disposal is
-                    // done, and gives null, or nothing to a using; or, if one of its methods threw, that exception is
-                    // thrown again, from where the disposal was called (section 3.7).
-                    {
-                        if (frame.DisposeNext < frame.DisposeChain!.Length) goto nextDisposal;
-                        frame.DisposeChain = null;
-                        frame.CleanupEnd = 0;
-                        frame.Closure[0] = WebLingoValue.Null;
-                        frame.Closure[1] = WebLingoValue.Null;
-                        if (frame.Task.Kind == WebLingoValueKind.Task) goto asyncDisposed;
-                        var disposedTo = frame.ResultRegister;
-                        var held = frame.Holds;
-                        if (held) TakeHeld(frame);
-                        frame = frames[_depth = --depth];
-                        code = frame.Code;
-                        registers = frame.Registers;
-                        cells = frame.Cells;
-                        if (held)
+                    texted:
                         {
-                            pc = frame.Pc - 1;
-                            goto throwing;
+                            var wFrame = _frames[depth];
+                            if (wFrame.Waiter is CallsWaiting) goto called;
+                            _text = (TextCall)wFrame.Waiter!;
+                            wFrame.Waiter = null;
+                            wFrame.Closure0 = WebLingoValue.Null;
+                            _depth = --depth;
+                            ref var prevCf = ref _callStack[depth];
+                            codeBase = prevCf.CodeBase;
+                            codeLength = prevCf.CodeLength;
+                            regBase = prevCf.RegBase;
+                            currentClosure = prevCf.Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
                         }
-                        pc = frame.Pc;
-                        if (disposedTo >= 0) registers[disposedTo] = WebLingoValue.Null;
-                        continue;
-                    }
 
-                nextDisposal:
-                    // The instance's next dispose method, in the same frame, whose roots were let go and registers cleared;
-                    // its result is dropped.
-                    {
-                        var next = frame.DisposeChain![frame.DisposeNext++];
-                        var (nextIndex, nextCells) = heap.GetClosure(next);
-                        var nextFunction = _callables[nextIndex].Function;
-                        if (registers.Length < nextFunction.RegisterCount)
+                    textGiven:
                         {
-                            frame.Registers = registers = new WebLingoValue[nextFunction.RegisterCount];
-                        }
-                        registers[0] = frame.Closure[1];
-                        frame.Function = nextFunction;
-                        if (debugger is not null) frame.DebugActivation = 0;
-                        frame.Code = code = codes[nextIndex];
-                        frame.Cells = cells = nextCells;
-                        frame.Closure[0] = next;
-                        pc = 0;
-                        continue;
-                    }
-
-                text:
-                    // A text being built, for ToText or a built-in that writes text, at pc: it goes on until it is done,
-                    // or until an instance's toString() must run, as a call this instruction makes (section 3.7).
-                    {
-                        var building = _text!;
-                        _text = null;
-                        if (!building.Builder.TryBuild(out var instance, out var method))
-                        {
-                            error = building.Builder.Error; // JSON's: a value it cannot write (section 3.6).
+                            var building = _text!;
+                            _text = null;
+                            pc = _callStack[depth].Pc - 1;
+                            error = building.Builder.Supply(_returned);
+                            _returned = WebLingoValue.Null;
                             if (error is not null)
                             {
                                 if (building.Rooted) heap.RemoveLastRoots(building.Builder.Roots);
                                 goto failed;
                             }
-                            if (!building.Rooted)
+                            _text = building;
+                            goto text;
+                        }
+
+                    called:
+                        {
+                            var cFrame = _frames[depth];
+                            _calls = (CallsWaiting)cFrame.Waiter!;
+                            cFrame.Waiter = null;
+                            cFrame.Closure0 = WebLingoValue.Null;
+                            _depth = --depth;
+                            ref var prevCf = ref _callStack[depth];
+                            codeBase = prevCf.CodeBase;
+                            codeLength = prevCf.CodeLength;
+                            regBase = prevCf.RegBase;
+                            currentClosure = prevCf.Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                        }
+
+                    callGiven:
+                        pc = _callStack[depth].Pc - 1;
+                        _calls!.Work.Supply(_returned);
+                        _returned = WebLingoValue.Null;
+
+                    calls:
+                        if (!GoOn(_regStack, regBase, out error)) goto failed;
+                        if (_calls is null)
+                        {
+                            pc++;
+                            continue;
+                        }
+                        if (depth + 1 == _frames.Length) Deeper(_frames);
+                        (_frames[depth + 1] ??= new Frame()).Waiter = _calls;
+                        activeWork = _calls.Work;
+                        callee = activeWork.Callee;
+                        self = activeWork.Self;
+                        argumentCount = activeWork.ArgumentCount;
+                        if (activeWork.HasInlineArgs)
+                        {
+                            argSource = 2;
+                            arg0 = activeWork.Arg0;
+                            arg1 = activeWork.Arg1;
+                        }
+                        else
+                        {
+                            argSource = 3;
+                            firstArgument = activeWork.FirstArgument;
+                        }
+                        resultRegister = 0;
+                        constructed = WebLingoValue.Null;
+                        _calls = null;
+                        goto call;
+
+                    asyncDisposed:
+                        {
+                            var aFrame = SyncFrames(depth);
+                            DisposalEnded(aFrame);
+                            if (!aFrame.FirstRun) goto schedule;
+                            goto asyncGave;
+                        }
+
+                    asyncReturned:
+                        {
+                            var aFrame = SyncFrames(depth);
+                            Completed(aFrame);
+                            if (!aFrame.FirstRun) goto schedule;
+                            goto asyncGave;
+                        }
+
+                    faulted:
+                        {
+                            var aFrame = SyncFrames(depth);
+                            Faulted(aFrame);
+                            if (!aFrame.FirstRun) goto schedule;
+                            goto asyncGave;
+                        }
+
+                    awaiting:
+                        {
+                            var aFrame = SyncFrames(depth);
+                            Suspend(aFrame, _frames, depth);
+                            _frames[depth] = null!;
+                            _callStack[depth].Closure0 = WebLingoValue.Null;
+                            _callStack[depth].Constructed = WebLingoValue.Null;
+                            if (!aFrame.FirstRun) goto schedule;
+                            Gave(aFrame, _frames, depth);
+                            _depth = --depth;
+                            ref var prevCf = ref _callStack[depth];
+                            codeBase = prevCf.CodeBase;
+                            codeLength = prevCf.CodeLength;
+                            regBase = prevCf.RegBase;
+                            currentClosure = prevCf.Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                            if (_text is not null) goto textGiven;
+                            if (_calls is not null) goto callGiven;
+                            if (_usingAwaits)
                             {
-                                heap.AddRoots(building.Builder.Roots);
-                                building.Rooted = true;
+                                _usingAwaits = false;
+                                SyncFrames(depth).AwaitDestination = -1;
+                                goto awaiting;
                             }
-                            if (depth + 1 == frames.Length) frames = Deeper(frames);
-                            (frames[depth + 1] ??= new Frame()).Waiter = building;
-                            callee = method;
-                            self = instance;
-                            arguments = registers;
+                            pc = prevCf.Pc;
+                            continue;
+                        }
+
+                    asyncGave:
+                        {
+                            var aFrame = _frames[depth];
+                            Gave(aFrame, _frames, depth);
+                            _depth = --depth;
+                            ref var prevCf = ref _callStack[depth];
+                            codeBase = prevCf.CodeBase;
+                            codeLength = prevCf.CodeLength;
+                            regBase = prevCf.RegBase;
+                            currentClosure = prevCf.Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                            if (_text is not null) goto textGiven;
+                            if (_calls is not null) goto callGiven;
+                            if (_usingAwaits)
+                            {
+                                _usingAwaits = false;
+                                SyncFrames(depth).AwaitDestination = -1;
+                                goto awaiting;
+                            }
+                            pc = prevCf.Pc;
+                            continue;
+                        }
+
+                    schedule:
+                        if (!TryResume(_frames, context.Cancellation, _chunkEnd - remaining))
+                        {
+                            if (!_waits) return _ended!;
+                            _waits = false;
+                            var executedSoFar = _chunkEnd - remaining;
+                            _executed = executedSoFar;
+                            return WebLingoExecutionResult.Waits(WaitFor()) with { Instructions = executedSoFar };
+                        }
+                        depth = _depth = 0;
+                        {
+                            var rFrame = _frames[0];
+                            WriteCallFrame(0, rFrame, flags: 2);
+                            codeBase = rFrame.CodeBase;
+                            codeLength = rFrame.CodeLength;
+                            regBase = rFrame.RegBase;
+                            currentClosure = rFrame.Closure0;
+                            if (_regStack.Length != _stackLen || _callStack.Length != _callStackLen)
+                            {
+                                if (_resumedThrowing)
+                                {
+                                    pc = rFrame.Pc - 1;
+                                    _savedRemaining = remaining;
+                                    remaining = 0;
+                                    _pendingAction = 2;
+                                }
+                                else
+                                {
+                                    pc = rFrame.Pc;
+                                }
+                                goto repin;
+                            }
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                            if (_resumedThrowing)
+                            {
+                                pc = rFrame.Pc - 1;
+                                goto throwing;
+                            }
+                            pc = rFrame.Pc;
+                            continue;
+                        }
+
+                    failed:
+                        if (_operator.Kind == WebLingoValueKind.Function)
+                        {
+                            callee = _operator;
+                            _operator = WebLingoValue.Null;
+                            self = _pendingSelf;
+                            _pendingSelf = WebLingoValue.Null;
+                            argSource = 1;
                             firstArgument = 0;
-                            argumentCount = 0;
-                            resultRegister = 0;
+                            argumentCount = _operatorCount;
+                            resultRegister = _operatorResult;
                             constructed = WebLingoValue.Null;
                             goto call;
                         }
-                        if (building.Rooted) heap.RemoveLastRoots(building.Builder.Roots);
-                        if (!heap.TryAllocateString(building.Builder.Text, out var written, out error)) goto failed;
-                        if (building.Builtin is { } writer)
+                        if (ReferenceEquals(error, CallsBegun)) goto calls;
+                        if (depth + 1 < _frames.Length && _frames[depth + 1] is { } unpushed)
                         {
-                            error = CallBuiltin(writer, [written], 0, 1, out written);
-                            if (error is not null) goto failed;
+                            unpushed.DisposeChain = null;
+                            unpushed.Task = WebLingoValue.Null;
+                            unpushed.Closure3 = WebLingoValue.Null;
+                            unpushed.FirstRun = false;
+                            unpushed.Waiter?.Unroot(heap);
+                            unpushed.Waiter = null;
                         }
-                        registers[building.Destination] = written;
-                        pc++;
-                        continue;
-                    }
-
-                texted:
-                    // A toString() that a text waits for has returned, its frame let go of: its string goes into the
-                    // text, which goes on, at the instruction it is for; anything but a string is WL3001 (section 3.7).
-                    {
-                        if (frame.Waiter is CallsWaiting) goto called;
-                        _text = (TextCall)frame.Waiter!;
-                        frame.Waiter = null;
-                        frame.Closure[0] = WebLingoValue.Null;
-                        frame = frames[_depth = --depth];
-                        code = frame.Code;
-                        registers = frame.Registers;
-                        cells = frame.Cells;
-                    }
-
-                textGiven:
-                    // What a toString() gave (_returned), for the text (_text) of the instruction that called it.
-                    {
-                        var building = _text!;
-                        _text = null;
-                        pc = frame.Pc - 1;
-                        error = building.Builder.Supply(_returned);
-                        _returned = WebLingoValue.Null;
-                        if (error is not null)
+                        if (depth + 1 < _callStack.Length) _callStack[depth + 1].Flags = 0;
+                        _callStack[depth].Pc = pc;
                         {
-                            if (building.Rooted) heap.RemoveLastRoots(building.Builder.Roots);
-                            goto failed;
+                            var fFrame = SyncFrames(depth);
+                            if (!WebLingoExceptions.IsCatchable(error!.Code))
+                            {
+                                return Failure(error.Code, error.Message, fFrame.Function, pc) with { Instructions = _chunkEnd - remaining };
+                            }
+                            _thrown = WebLingoValue.Null;
+                            _thrownError = error;
+                            _origin = Raised(_frames, depth, pc);
                         }
-                        _text = building;
-                        goto text;
-                    }
 
-                called:
-                    // A call that a built-in's work waits for has returned, its frame let go of: what it gave goes to the
-                    // work, which goes on, at the instruction that began it (specification, section 5.6, cause 6).
-                    {
-                        _calls = (CallsWaiting)frame.Waiter!;
-                        frame.Waiter = null;
-                        frame.Closure[0] = WebLingoValue.Null;
-                        frame = frames[_depth = --depth];
-                        code = frame.Code;
-                        registers = frame.Registers;
-                        cells = frame.Cells;
-                    }
-
-                callGiven:
-                    // What the call gave (_returned), for the work (_calls) of the instruction that began it.
-                    pc = frame.Pc - 1;
-                    _calls!.Work.Supply(_returned);
-                    _returned = WebLingoValue.Null;
-
-                calls:
-                    // A built-in's work, begun at pc: it goes on until it is done, its result where the instruction's goes,
-                    // or until it waits for a call, which this instruction makes, as any call, in a frame of its own; a
-                    // built-in it calls is called at once (specification, section 5.6, "Where the time goes", cause 6).
-                    if (!GoOn(registers, out error)) goto failed;
-                    if (_calls is null)
-                    {
-                        pc++;
-                        continue;
-                    }
-                    if (depth + 1 == frames.Length) frames = Deeper(frames);
-                    (frames[depth + 1] ??= new Frame()).Waiter = _calls;
-                    callee = _calls.Work.Callee;
-                    self = _calls.Work.Self;
-                    arguments = _calls.Work.Values;
-                    firstArgument = _calls.Work.FirstArgument;
-                    argumentCount = _calls.Work.ArgumentCount;
-                    resultRegister = 0;
-                    constructed = WebLingoValue.Null;
-                    _calls = null;
-                    goto call;
-
-                asyncDisposed:
-                    // An async disposal's last method has returned: its task completes, or faults with what one of its
-                    // methods threw. Still on its caller's stack, the disposal gives the task, which a using awaits.
-                    DisposalEnded(frame);
-                    if (!frame.FirstRun) goto schedule;
-                    goto asyncGave;
-
-                asyncReturned:
-                    // An async function has returned: its task is done, with its result. Still on its caller's stack, its call
-                    // gives the task; resumed by the scheduler, nothing runs below it (section 3.8).
-                    Completed(frame);
-                    if (!frame.FirstRun) goto schedule;
-                    goto asyncGave;
-
-                faulted:
-                    // An exception leaves an async function: its task faults with it, for whatever awaits it. Still on its
-                    // caller's stack, its call gives the task; resumed by the scheduler, nothing runs below it (section 3.8).
-                    Faulted(frame);
-                    if (!frame.FirstRun) goto schedule;
-                    goto asyncGave;
-
-                awaiting:
-                    // await: the async function's frame leaves the stack, kept by its task until the scheduler resumes it
-                    // with what the await gives. Still on its caller's stack, its call gives the task (section 3.8).
-                    Suspend(frame, frames, depth);
-                    frames[depth] = null!; // The frame is the task's now; this depth's next call gets a new one.
-                    if (!frame.FirstRun) goto schedule;
-
-                asyncGave:
-                    // An async function's first run has ended, at its first await, its return or its exception: its call
-                    // gives its task, to where the call's result goes, or to the text whose toString() it is.
-                    Gave(frame, frames, depth);
-                    frame = frames[_depth = --depth];
-                    code = frame.Code;
-                    registers = frame.Registers;
-                    cells = frame.Cells;
-                    if (_text is not null) goto textGiven;
-                    if (_calls is not null) goto callGiven;
-                    if (_usingAwaits)
-                    {
-                        // A using awaits its async disposal, as await would, whatever it gives dropped (section 3.8).
-                        _usingAwaits = false;
-                        frame.AwaitDestination = -1;
-                        goto awaiting;
-                    }
-                    pc = frame.Pc;
-                    continue;
-
-                schedule:
-                    // Nothing runs on the VM's stack: the next ready task resumes where it awaited, or the execution ends.
-                    if (!TryResume(frames, cancellation, executed))
-                    {
-                        if (!_waits) return _ended!;
-                        _waits = false;
-                        // It waits for work off its worker, or a timer's time: kept, for its host to resume (section 6.6).
-                        (_frames, _executed) = (frames, executed);
-                        return WebLingoExecutionResult.Waits(WaitFor()) with { Instructions = executed };
-                    }
-                    depth = _depth = 0;
-                    frame = frames[0];
-                    code = frame.Code;
-                    registers = frame.Registers;
-                    cells = frame.Cells;
-                    if (_resumedThrowing)
-                    {
-                        pc = frame.Pc - 1;
-                        goto throwing;
-                    }
-                    pc = frame.Pc;
-                    continue;
-
-                failed:
-                    if (_operator.Kind == WebLingoValueKind.Function)
-                    {
-                        // A class's operator, which the operation found: called with its two operands (section 3.7); or
-                        // another call it left here, a property's getter or setter on its target.
-                        callee = _operator;
-                        _operator = WebLingoValue.Null;
-                        self = _pendingSelf;
-                        _pendingSelf = WebLingoValue.Null;
-                        arguments = _operands;
-                        firstArgument = 0;
-                        argumentCount = _operatorCount;
-                        resultRegister = _operatorResult;
-                        constructed = WebLingoValue.Null;
-                        goto call;
-                    }
-                    if (ReferenceEquals(error, CallsBegun)) goto calls; // A built-in's work, which calls the program's functions.
-                    // A call that failed before its frame was pushed leaves nothing in that frame: no disposal, no text.
-                    if (depth + 1 < frames.Length && frames[depth + 1] is { } unpushed)
-                    {
-                        unpushed.DisposeChain = null;
-                        unpushed.Task = WebLingoValue.Null;
-                        unpushed.Closure[3] = WebLingoValue.Null;
-                        unpushed.FirstRun = false;
-                        unpushed.Waiter?.Unroot(heap);
-                        unpushed.Waiter = null;
-                    }
-                    // A runtime error: one that cannot be caught stops the program, and any other is thrown (section 3.7).
-                    if (!WebLingoExceptions.IsCatchable(error!.Code))
-                    {
-                        return Failure(error.Code, error.Message, frame.Function, pc) with { Instructions = executed };
-                    }
-                    _thrown = WebLingoValue.Null;
-                    _thrownError = error;
-                    _origin = Raised(frames, depth, pc);
-
-                throwing:
-                    // An exception, raised at pc: the first handler around it in this frame catches it; a disposal it
-                    // leaves goes on with its next method; otherwise the frame ends, and its caller's call is where it
-                    // goes on. One that nothing catches stops the program (section 3.7).
-                    {
-                        var handlers = frame.Function.Handlers;
-                        var found = _cancelling ? CleanupHandler(frames, frame, depth, pc) : FindHandler(handlers, pc);
-                        if (found >= 0)
+                    throwing:
                         {
-                            if (!TryTakeException(out var exception)) return Uncaught(executed);
-                            var handler = handlers[found];
-                            registers[handler.Value] = exception;
-                            registers[handler.Origin] = WebLingoValue.FromInt64(_origin);
-                            pc = handler.Target;
-                            continue;
+                            var tFrame = SyncFrames(depth);
+                            var found = TryFindHandlerSlow(tFrame, depth, pc, out var hVal, out var hOrigin, out var hTarget);
+                            if (found >= 0)
+                            {
+                                if (!TryTakeException(out var exception)) return Uncaught(_chunkEnd - remaining);
+                                regPtr[hVal] = exception;
+                                regPtr[hOrigin] = WebLingoValue.FromInt64(_origin);
+                                pc = hTarget;
+                                continue;
+                            }
+                            if (WebLingoExceptions.DisposalGoesOn && tFrame.DisposeChain is not null && tFrame.DisposeNext < tFrame.DisposeChain.Length)
+                            {
+                                Hold(tFrame);
+                                Array.Clear(_regStack, regBase, _callStack[depth].RegLength);
+                                goto nextDisposal;
+                            }
+                            if (tFrame.Task.Kind == WebLingoValueKind.Task && found != Unwinds) goto faulted;
+                            if (depth == 0)
+                            {
+                                if (found != Unwinds) return Uncaught(_chunkEnd - remaining);
+                                Array.Clear(_regStack, regBase, _callStack[depth].RegLength);
+                                tFrame.Waiter?.Unroot(heap);
+                                Release(tFrame);
+                                goto schedule;
+                            }
+                            Array.Clear(_regStack, regBase, _callStack[depth].RegLength);
+                            tFrame.Waiter?.Unroot(heap);
+                            Release(tFrame);
+                            _depth = --depth;
+                            ref var prevCf = ref _callStack[depth];
+                            codeBase = prevCf.CodeBase;
+                            codeLength = prevCf.CodeLength;
+                            regBase = prevCf.RegBase;
+                            currentClosure = prevCf.Closure0;
+                            codePtr = allCodePtr + codeBase;
+                            regPtr = stackPtr + regBase;
+                            pc = prevCf.Pc - 1;
+                            goto throwing;
                         }
-                        if (WebLingoExceptions.DisposalGoesOn && frame.DisposeChain is { } chain && frame.DisposeNext < chain.Length)
-                        {
-                            // Its next dispose method runs; the exception waits for the last, a later one replacing it.
-                            Hold(frame);
-                            Array.Clear(registers, 0, frame.Function.RegisterCount);
-                            goto nextDisposal;
-                        }
-                        if (frame.Task.Kind == WebLingoValueKind.Task && found != Unwinds) goto faulted;
-                        if (depth == 0)
-                        {
-                            if (found != Unwinds) return Uncaught(executed);
-                            // Its running frames' cleanup done: its waiting tasks' next, or its end (part 3).
-                            Array.Clear(registers, 0, frame.Function.RegisterCount);
-                            frame.Waiter?.Unroot(heap);
-                            Release(frame);
-                            goto schedule;
-                        }
-                        Array.Clear(registers, 0, frame.Function.RegisterCount);
-                        frame.Waiter?.Unroot(heap);
-                        Release(frame);
-                        frame = frames[_depth = --depth];
-                        code = frame.Code;
-                        registers = frame.Registers;
-                        cells = frame.Cells;
-                        pc = frame.Pc - 1; // The call it made.
-                        goto throwing;
-                    }
                 }
-            }
-            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
-                                                  or IndexOutOfRangeException)
-            {
-                // Only bytecode the verifier cannot judge (a register of the wrong kind) gets here.
-                return Failure(WebLingoDiagnosticCodes.BytecodeVerificationFailure, $"The bytecode is invalid: {exception.Message}", frame.Function, pc) with { Instructions = executed };
             }
         }
 
@@ -1627,11 +3400,15 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// depth <c>Run</c> keeps current. A helper not inlined, so that <c>Run</c> holds neither path's code.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private WebLingoExecutionResult BudgetPassed(int pc, long executed) =>
-            _yields ? Yield(pc, executed)
-            : _cancelling ? CleanupStopped(_frames[_depth].Function, pc, executed)
-            : Failure(WebLingoDiagnosticCodes.BudgetExceeded, $"The program ran {executed} instructions, its whole budget, and was stopped.",
-                _frames[_depth].Function, pc) with { Instructions = executed };
+        private WebLingoExecutionResult BudgetPassed(int pc, long executed)
+        {
+            _callStack[_depth].Pc = pc;
+            var current = SyncFrames(_depth);
+            return _yields ? Yield(pc, executed)
+                : _cancelling ? CleanupStopped(current.Function, pc, executed)
+                : Failure(WebLingoDiagnosticCodes.BudgetExceeded, $"The program ran {executed} instructions, its whole budget, and was stopped.",
+                    current.Function, pc) with { Instructions = executed };
+        }
 
         /// <summary>
         /// The budget <c>Run</c> runs to from <paramref name="executed"/>: its quantum's end, a suspending execution's, where
@@ -1772,14 +3549,19 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         private Dictionary<string, WebLingoValue> Visible(Frame frame, WebLingoFunctionDebugInfo info, int offset)
         {
             var visible = new Dictionary<string, WebLingoValue>(StringComparer.Ordinal);
-            for (var i = 0; i < info.Captures.Count && i < frame.Cells.Length; i++)
+            if (info.Captures.Count > 0 && frame.Closure0.Kind == WebLingoValueKind.Function)
             {
-                if (info.Captures[i].Length > 0) visible[info.Captures[i]] = frame.Cells[i];
+                var (_, frameCells) = heap.GetClosure(frame.Closure0);
+                for (var i = 0; i < info.Captures.Count && i < frameCells.Length; i++)
+                {
+                    if (info.Captures[i].Length > 0) visible[info.Captures[i]] = frameCells[i];
+                }
             }
+            var regBase = frame.RegBase;
             foreach (var local in info.Locals)
             {
                 if (offset >= local.VisibleFrom && offset < local.VisibleUntil && (uint)local.Register < (uint)frame.Function.LocalCount)
-                    visible[local.Name] = DebugLocalValue(frame.Registers[local.Register], local.ExportName);
+                    visible[local.Name] = DebugLocalValue(_regStack[regBase + local.Register], local.ExportName);
             }
             return visible;
         }
@@ -2128,6 +3910,12 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         private WebLingoRuntimeError? ReadCell(WebLingoValue cell, WebLingoFunction? owner, int register, out WebLingoValue value)
         {
             if (heap.TryReadCell(cell, out value)) return null;
+            return ReadBeforeInitializationError(owner, register);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WebLingoRuntimeError ReadBeforeInitializationError(WebLingoFunction? owner, int register)
+        {
             var name = owner?.LocalNames is { } names && register < names.Count ? $"'{names[register]}'" : "A variable";
             return new WebLingoRuntimeError(WebLingoDiagnosticCodes.ReadBeforeInitialization,
                 $"{name} is used by a function called before its declaration has run.");
@@ -2138,10 +3926,10 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// <see cref="WebLingoOperators"/>, which gives the same results.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private bool Arithmetic(WebLingoOpCode opCode, WebLingoValue[] registers, in WebLingoInstruction ins, WebLingoValue right,
+        private bool Arithmetic(WebLingoOpCode opCode, WebLingoValue[] registers, int regBase, in WebLingoInstruction ins, WebLingoValue right,
             out WebLingoRuntimeError? error)
         {
-            var left = registers[ins.B];
+            var left = registers[regBase + ins.B];
             error = null;
             if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
             {
@@ -2151,30 +3939,34 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                     case WebLingoOpCode.Add:
                     {
                         var sum = unchecked(a + b);
-                        if (((a ^ sum) & (b ^ sum)) >= 0) return Done(WebLingoValue.FromInt64(sum), registers, ins);
+                        if (((a ^ sum) & (b ^ sum)) >= 0) return Done(WebLingoValue.FromInt64(sum), registers, regBase + ins.A);
                         break;
                     }
                     case WebLingoOpCode.Subtract:
                     {
                         var difference = unchecked(a - b);
-                        if (((a ^ b) & (a ^ difference)) >= 0) return Done(WebLingoValue.FromInt64(difference), registers, ins);
+                        if (((a ^ b) & (a ^ difference)) >= 0) return Done(WebLingoValue.FromInt64(difference), registers, regBase + ins.A);
                         break;
                     }
                     case WebLingoOpCode.Multiply:
                     {
                         var high = Math.BigMul(a, b, out var low);
-                        if (high == low >> 63) return Done(WebLingoValue.FromInt64(low), registers, ins);
+                        if (high == low >> 63) return Done(WebLingoValue.FromInt64(low), registers, regBase + ins.A);
                         break;
                     }
                     case WebLingoOpCode.Remainder:
                         if (b is 0 or -1) break;
-                        return Done(WebLingoValue.FromInt64(a % b), registers, ins);
+                        return Done(WebLingoValue.FromInt64(a % b), registers, regBase + ins.A);
                     case WebLingoOpCode.IntegerDivide:
                         if (b is 0 or -1) break;
-                        return Done(WebLingoValue.FromInt64(a / b), registers, ins);
+                        return Done(WebLingoValue.FromInt64(a / b), registers, regBase + ins.A);
                     default:
-                        return Done(WebLingoValue.FromBinary64((double)a / b), registers, ins);
+                        return Done(WebLingoValue.FromBinary64((double)a / b), registers, regBase + ins.A);
                 }
+            }
+            else if (opCode == WebLingoOpCode.Add && left.Kind == WebLingoValueKind.String && right.Kind == WebLingoValueKind.String)
+            {
+                return heap.TryAllocateStringConcat(left, right, out registers[regBase + ins.A], out error);
             }
             else if (opCode != WebLingoOpCode.IntegerDivide && left.Kind == WebLingoValueKind.Binary64 && right.Kind == WebLingoValueKind.Binary64)
             {
@@ -2186,19 +3978,13 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                     WebLingoOpCode.Multiply => x * y,
                     WebLingoOpCode.Remainder => x % y,
                     _ => x / y
-                }), registers, ins);
+                }), registers, regBase + ins.A);
             }
-            return ArithmeticOtherwise(opCode, registers, ins, left, right, out error);
+            return ArithmeticOtherwise(opCode, registers, regBase, ins, left, right, out error);
         }
 
-        /// <summary>
-        /// Arithmetic that is not two int64s' without overflow, or two binary64s': a class's operator, as a call; anything
-        /// else, and every error, by <see cref="WebLingoOperators"/>. A helper that .NET does not inline, so that each of the
-        /// dispatch method's operations inlines only <see cref="Arithmetic"/>'s fast paths (specification, section 5.6,
-        /// "After the remedies"; <c>implementation.md</c>, "A VM's Dispatch Method Is Sensitive to Its Locals").
-        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool ArithmeticOtherwise(WebLingoOpCode opCode, WebLingoValue[] registers, in WebLingoInstruction ins,
+        private bool ArithmeticOtherwise(WebLingoOpCode opCode, WebLingoValue[] registers, int regBase, in WebLingoInstruction ins,
             WebLingoValue left, WebLingoValue right, out WebLingoRuntimeError? error)
         {
             error = null;
@@ -2209,27 +3995,19 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 return false;
             }
             if (!WebLingoOperators.TryBinary(ArithmeticOf(opCode), left, right, heap, out var value, out error)) return false;
-            registers[ins.A] = value;
+            registers[regBase + ins.A] = value;
             return true;
         }
 
-        /// <summary>
-        /// Integer division, <c>\</c>, rarer than the other operations, the arithmetic above in a helper of its own, which
-        /// .NET does not inline into the dispatch method.
-        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool IntegerDivide(WebLingoValue[] registers, in WebLingoInstruction ins, out WebLingoRuntimeError? error) =>
-            Arithmetic(WebLingoOpCode.IntegerDivide, registers, ins, registers[ins.C], out error);
+        private bool IntegerDivide(WebLingoValue[] registers, int regBase, in WebLingoInstruction ins, out WebLingoRuntimeError? error) =>
+            Arithmetic(WebLingoOpCode.IntegerDivide, registers, regBase, ins, registers[regBase + ins.C], out error);
 
-        /// <summary>
-        /// A comparison: two int64s, or two binary64s (IEEE 754's, so that NaN is unordered and unequal to itself),
-        /// here; anything else by <see cref="WebLingoOperators"/>, which gives the same results.
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private bool Compare(WebLingoOpCode opCode, WebLingoValue[] registers, in WebLingoInstruction ins, WebLingoValue right,
+        private bool Compare(WebLingoOpCode opCode, WebLingoValue[] registers, int regBase, in WebLingoInstruction ins, WebLingoValue right,
             out WebLingoRuntimeError? error)
         {
-            var left = registers[ins.B];
+            var left = registers[regBase + ins.B];
             error = null;
             if (left.Kind == WebLingoValueKind.Int64 && right.Kind == WebLingoValueKind.Int64)
             {
@@ -2242,7 +4020,23 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                     WebLingoOpCode.LessOrEqual => a <= b,
                     WebLingoOpCode.Greater => a > b,
                     _ => a >= b
-                }), registers, ins);
+                }), registers, regBase + ins.A);
+            }
+            if (left.Kind == WebLingoValueKind.String && right.Kind == WebLingoValueKind.String)
+            {
+                if (opCode is WebLingoOpCode.Equal or WebLingoOpCode.NotEqual)
+                {
+                    var eq = heap.StringEquals(left, right);
+                    return Done(WebLingoValue.FromBoolean(opCode == WebLingoOpCode.Equal ? eq : !eq), registers, regBase + ins.A);
+                }
+                var cmp = heap.CompareStrings(left, right);
+                return Done(WebLingoValue.FromBoolean(opCode switch
+                {
+                    WebLingoOpCode.Less => cmp < 0,
+                    WebLingoOpCode.LessOrEqual => cmp <= 0,
+                    WebLingoOpCode.Greater => cmp > 0,
+                    _ => cmp >= 0
+                }), registers, regBase + ins.A);
             }
             if (left.Kind == WebLingoValueKind.Binary64 && right.Kind == WebLingoValueKind.Binary64)
             {
@@ -2255,17 +4049,13 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                     WebLingoOpCode.LessOrEqual => x <= y,
                     WebLingoOpCode.Greater => x > y,
                     _ => x >= y
-                }), registers, ins);
+                }), registers, regBase + ins.A);
             }
-            return CompareOtherwise(opCode, registers, ins, left, right, out error);
+            return CompareOtherwise(opCode, registers, regBase, ins, left, right, out error);
         }
 
-        /// <summary>
-        /// A comparison that is not two int64s' or two binary64s': a class's operator, as a call; anything else by
-        /// <see cref="WebLingoOperators"/>; in a helper .NET does not inline, as <see cref="ArithmeticOtherwise"/> is.
-        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool CompareOtherwise(WebLingoOpCode opCode, WebLingoValue[] registers, in WebLingoInstruction ins,
+        private bool CompareOtherwise(WebLingoOpCode opCode, WebLingoValue[] registers, int regBase, in WebLingoInstruction ins,
             WebLingoValue left, WebLingoValue right, out WebLingoRuntimeError? error)
         {
             error = null;
@@ -2276,14 +4066,14 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 return false;
             }
             if (!WebLingoOperators.TryCompare(ComparisonOf(opCode), left, right, heap, out var value, out error)) return false;
-            registers[ins.A] = value;
+            registers[regBase + ins.A] = value;
             return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool Done(WebLingoValue value, WebLingoValue[] registers, in WebLingoInstruction ins)
+        private static bool Done(WebLingoValue value, WebLingoValue[] registers, int index)
         {
-            registers[ins.A] = value;
+            registers[index] = value;
             return true;
         }
 
@@ -2340,11 +4130,11 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             var frame = frames[depth] ??= new Frame();
             frame.DisposeChain = chain;
             frame.DisposeNext = 1;
-            frame.Closure[1] = instance;
+            frame.Closure1 = instance;
             if (_asyncDisposal)
             {
                 // An async disposal is an async function's frame, whose task is the disposal's (section 3.8).
-                frame.Task = frame.Closure[3] = _newTask;
+                frame.Task = frame.Closure3 = _newTask;
                 frame.FirstRun = true;
                 _newTask = WebLingoValue.Null;
             }
@@ -2370,7 +4160,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         {
             var task = frame.Task;
             frame.Task = WebLingoValue.Null;
-            frame.Closure[3] = WebLingoValue.Null;
+            frame.Closure3 = WebLingoValue.Null;
             if (frame.Holds)
             {
                 TakeHeld(frame);
@@ -2698,14 +4488,20 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 return false;
             }
             var addedConstants = new WebLingoValue[import.Constants.Count];
-            var addedNames = new WebLingoMemberName[import.Constants.Count];
+            var addedNameMembers = new WebLingoMember[import.Constants.Count];
+            var addedNameTexts = new string[import.Constants.Count];
+            var addedNameIds = new int[import.Constants.Count];
             for (var i = 0; i < addedConstants.Length; i++)
             {
                 var constant = import.Constants[i];
                 if (constant.Kind == WebLingoConstantKind.String)
                 {
-                    addedNames[i] = new WebLingoMemberName(WebLingoMembers.Find(constant.Text!), Text(constant.Text!));
+                    addedNameMembers[i] = WebLingoMembers.Find(constant.Text!);
+                    var internedText = Text(constant.Text!);
+                    addedNameTexts[i] = internedText;
+                    addedNameIds[i] = heap.InternNameId(internedText);
                     if (!heap.TryAllocateString(constant.Text!, out addedConstants[i], out error)) return false;
+                    heap.ScalarCount(addedConstants[i]);
                     _linked.Add(addedConstants[i]);
                     continue;
                 }
@@ -2720,15 +4516,23 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                     : WebLingoValue.FromBinary64Bits(constant.Bits);
             }
 
+            var owned = _joinedOwned ??= [];
+
             // Its files: the program's where it has them by name, else new ones.
             var units = new List<WebLingoUnitInfo>(module.Units);
+            owned.Add(units);
             var unitMap = new int[import.Units.Count];
             for (var i = 0; i < unitMap.Length; i++)
             {
                 var unit = import.Units[i];
                 var existing = i == 0 ? -1 : UnitNamed(unit.Name);
                 unitMap[i] = existing >= 0 ? existing : units.Count;
-                if (existing < 0) units.Add(unit with { Function = unit.Function >= 0 ? unit.Function + functionBase : -1 });
+                if (existing < 0)
+                {
+                    var clonedUnit = unit with { Function = unit.Function >= 0 ? unit.Function + functionBase : -1 };
+                    owned.Add(clonedUnit);
+                    units.Add(clonedUnit);
+                }
             }
 
             WebLingoInstruction[] Relocated(IReadOnlyList<WebLingoInstruction> code)
@@ -2755,28 +4559,62 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             }
 
             var functions = new List<WebLingoFunction>(module.Functions);
-            var addedCodes = new List<WebLingoInstruction[]>();
+            owned.Add(functions);
+            var addedCount = import.EntryPoint.Code.Count;
+            foreach (var function in import.Functions) addedCount += function.Code.Count;
+            var oldCodeLen = _allCode.Length;
+            var allCode2 = new WebLingoInstruction[oldCodeLen + addedCount];
+            Array.Copy(_allCode, allCode2, oldCodeLen);
+            var newFuncCount = import.Functions.Count + 1;
+            var addedOffsets = new int[module.Functions.Count + newFuncCount];
+            var addedLengths = new int[module.Functions.Count + newFuncCount];
+            var codeCursor = oldCodeLen;
+            var funcIdx = module.Functions.Count;
             foreach (var function in import.Functions)
             {
                 // A native member's built-in, which a call runs in the member's place, moved as its instructions' are: by
                 // the module's own count it named one of the program's, writeLn writing the instance (29 November 2026).
                 var builtin = function.NativeBuiltin;
-                functions.Add(builtin < 0 ? function : function with { NativeBuiltin = builtin + builtinBase });
-                addedCodes.Add(Relocated(function.Code));
+                if (builtin < 0)
+                {
+                    functions.Add(function);
+                }
+                else
+                {
+                    var clonedFn = function with { NativeBuiltin = builtin + builtinBase };
+                    owned.Add(clonedFn);
+                    functions.Add(clonedFn);
+                }
+                var relocated = Relocated(function.Code);
+                addedOffsets[funcIdx] = codeCursor;
+                addedLengths[funcIdx] = relocated.Length;
+                Array.Copy(relocated, 0, allCode2, codeCursor, relocated.Length);
+                codeCursor += relocated.Length;
+                funcIdx++;
             }
             var entryIndex = functions.Count;
-            functions.Add(import.EntryPoint with { Name = "import", Source = import.Units.Count > 1 ? import.Units[1].Name : null });
-            addedCodes.Add(Relocated(import.EntryPoint.Code));
+            var entryFn = import.EntryPoint with { Name = "import", Source = import.Units.Count > 1 ? import.Units[1].Name : null };
+            owned.Add(entryFn);
+            functions.Add(entryFn);
+            var relocatedEntry = Relocated(import.EntryPoint.Code);
+            addedOffsets[funcIdx] = codeCursor;
+            addedLengths[funcIdx] = relocatedEntry.Length;
+            Array.Copy(relocatedEntry, 0, allCode2, codeCursor, relocatedEntry.Length);
 
             WebLingoClassMethod Moved(WebLingoClassMethod method) => method with { Function = method.Function + functionBase };
             var classes = new List<WebLingoClassInfo>(module.Classes);
+            owned.Add(classes);
             foreach (var info in import.Classes)
             {
                 var methods = new List<WebLingoClassMethod>();
+                owned.Add(methods);
                 foreach (var method in info.Methods) methods.Add(Moved(method));
                 var statics = new List<WebLingoClassMethod>();
+                owned.Add(statics);
                 foreach (var method in info.StaticMethods) statics.Add(Moved(method));
-                classes.Add(info with { Constructor = info.Constructor >= 0 ? info.Constructor + functionBase : -1, Methods = methods, StaticMethods = statics });
+                var clonedClass = info with { Constructor = info.Constructor >= 0 ? info.Constructor + functionBase : -1, Methods = methods, StaticMethods = statics };
+                owned.Add(clonedClass);
+                classes.Add(clonedClass);
             }
 
             // Its built-in classes: the program's, where the program has made them, else its own, which become the program's.
@@ -2788,6 +4626,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 return programs >= 0 ? programs : imports + classBase;
             }
             var valueClasses = new List<int>();
+            owned.Add(valueClasses);
             for (var i = 0; i < Math.Max(module.ValueClasses.Count, import.ValueClasses.Count); i++)
             {
                 var programs = i < module.ValueClasses.Count ? module.ValueClasses[i] : -1;
@@ -2797,6 +4636,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             var objectClass = Role(module.ObjectClass, import.ObjectClass, _objectClass[0]);
             var errorClass = Role(module.ErrorClass, import.ErrorClass, _errorClass[0]);
             var errorClasses = new List<WebLingoErrorClass>(module.ErrorClasses);
+            owned.Add(errorClasses);
             foreach (var kind in import.ErrorClasses)
             {
                 var programs = -1;
@@ -2820,18 +4660,25 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             var constants2 = new WebLingoValue[constants.Length + addedConstants.Length];
             Array.Copy(constants, constants2, constants.Length);
             Array.Copy(addedConstants, 0, constants2, constants.Length, addedConstants.Length);
-            var names2 = new WebLingoMemberName[names.Length + addedNames.Length];
-            Array.Copy(names, names2, names.Length);
-            Array.Copy(addedNames, 0, names2, names.Length, addedNames.Length);
+            var nameMembers2 = new WebLingoMember[nameMembers.Length + addedNameMembers.Length];
+            Array.Copy(nameMembers, nameMembers2, nameMembers.Length);
+            Array.Copy(addedNameMembers, 0, nameMembers2, nameMembers.Length, addedNameMembers.Length);
+            var nameTexts2 = new string[nameTexts.Length + addedNameTexts.Length];
+            Array.Copy(nameTexts, nameTexts2, nameTexts.Length);
+            Array.Copy(addedNameTexts, 0, nameTexts2, nameTexts.Length, addedNameTexts.Length);
+            var nameIds2 = new int[nameIds.Length + addedNameIds.Length];
+            Array.Copy(nameIds, nameIds2, nameIds.Length);
+            Array.Copy(addedNameIds, 0, nameIds2, nameIds.Length, addedNameIds.Length);
+            var memberSites2 = new MemberSite[allCode2.Length];
+            Array.Copy(_memberSites, memberSites2, _memberSites.Length);
             var builtins2 = new IWebLingoBuiltinFunction[builtins.Length + addedBuiltins.Length];
             Array.Copy(builtins, builtins2, builtins.Length);
             Array.Copy(addedBuiltins, 0, builtins2, builtins.Length, addedBuiltins.Length);
-            var codes2 = new WebLingoInstruction[codes.Length + addedCodes.Count][];
-            Array.Copy(codes, codes2, codes.Length);
-            addedCodes.CopyTo(codes2, codes.Length);
             var constantInfos = new List<WebLingoConstant>(module.Constants);
+            owned.Add(constantInfos);
             constantInfos.AddRange(import.Constants);
             var imports2 = new List<WebLingoImport>(module.Imports);
+            owned.Add(imports2);
             imports2.AddRange(import.Imports);
 
             module = module with
@@ -2846,8 +4693,19 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 ErrorClass = errorClass,
                 ErrorClasses = errorClasses
             };
-            (constants, names, builtins, codes) = (constants2, names2, builtins2, codes2);
-            _callables = Callables(functions, codes, _callables.Length, _callables);
+            owned.Add(module);
+            (constants, nameMembers, nameTexts, nameIds, builtins, _allCode, _memberSites) =
+                (constants2, nameMembers2, nameTexts2, nameIds2, builtins2, allCode2, memberSites2);
+            var oldCallablesCount = _callables.Length;
+            _fastDivs = BuildFastDivs(constants2);
+            if (Debugger is null)
+            {
+                for (var i = oldCallablesCount; i < functions.Count; i++)
+                {
+                    FuseCode(allCode2, addedOffsets[i], addedLengths[i], functions[i].Handlers, constants2, nameMembers2);
+                }
+            }
+            _callables = Callables(functions, addedOffsets, addedLengths, oldCallablesCount, _callables);
             _texts = TextBuiltins(builtins);
             _builtin = BuiltinClasses(module);
             _madeAlready = madeAlready;
@@ -2856,6 +4714,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             return heap.TryAllocateClosure(entryIndex, [], out entry, out error);
         }
         private readonly List<WebLingoValue> _unitClosures = [];
+        private List<object>? _joinedOwned;
 
         /// <summary>A file's instance, from then on the one its imports get (section 3.9).</summary>
         private bool TryMakeModule(int unit, WebLingoValue[] values, int first, int count, out WebLingoValue made,
@@ -2919,7 +4778,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 _ended = Failure(error!.Code, error.Message, new WebLingoSourceSpan(0, 0));
                 return false;
             }
-            _main[0] = frame.Task = frame.Closure[3] = task;
+            _main[0] = frame.Task = frame.Closure3 = task;
             return true;
         }
 
@@ -2927,7 +4786,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         private void Started(Frame called)
         {
             if (called.DisposeChain is not null) return;
-            called.Task = called.Closure[3] = _newTask;
+            called.Task = called.Closure3 = _newTask;
             called.FirstRun = true;
             _newTask = WebLingoValue.Null;
         }
@@ -2937,8 +4796,8 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         {
             var task = frame.Task;
             frame.Task = WebLingoValue.Null;
-            frame.Closure[0] = WebLingoValue.Null;
-            frame.Closure[3] = WebLingoValue.Null;
+            frame.Closure0 = WebLingoValue.Null;
+            frame.Closure3 = WebLingoValue.Null;
             _scheduler.Complete(task, _returned);
             _returned = task;
         }
@@ -2946,13 +4805,13 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// <summary>An exception leaves an async function: its frame let go of, its task faults, and is what its call gives.</summary>
         private void Faulted(Frame frame)
         {
-            Array.Clear(frame.Registers, 0, frame.Function.RegisterCount);
+            Array.Clear(_regStack, frame.RegBase, frame.RegLength);
             var task = frame.Task;
             frame.Task = WebLingoValue.Null;
-            frame.Closure[0] = WebLingoValue.Null;
-            frame.Closure[1] = WebLingoValue.Null;
-            frame.Closure[2] = WebLingoValue.Null;
-            frame.Closure[3] = WebLingoValue.Null;
+            frame.Closure0 = WebLingoValue.Null;
+            frame.Closure1 = WebLingoValue.Null;
+            frame.Closure2 = WebLingoValue.Null;
+            frame.Closure3 = WebLingoValue.Null;
             frame.DisposeChain = null;
             frame.Holds = false;
             frame.HeldError = null;
@@ -2970,13 +4829,45 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         {
             var waiting = heap.GetTask(frame.Task);
             if (_cancelling) Suspending(frame, frames, depth);
+            var count = frame.RegLength;
+            var saved = frame.SuspendedRegisters;
+            if (saved is null || saved.Length < count) frame.SuspendedRegisters = saved = new WebLingoValue[count];
+            Array.Copy(_regStack, frame.RegBase, saved, 0, count);
+            Array.Clear(_regStack, frame.RegBase, count);
+            var savedClosure = frame.SuspendedClosure ??= new WebLingoValue[4];
+            savedClosure[0] = frame.Closure0;
+            savedClosure[1] = frame.Closure1;
+            savedClosure[2] = frame.Closure2;
+            savedClosure[3] = frame.Closure3;
             waiting.Frame = frame;
             var roots = frame.WaitingRoots;
-            if (roots is null || roots[0] != frame.Registers) frame.WaitingRoots = roots = [frame.Registers, frame.Closure];
+            if (roots is null || roots[0] != saved) frame.WaitingRoots = roots = [saved, savedClosure];
             waiting.FrameRoots = roots;
             _scheduler.Await(frame.Task, _awaited);
             _awaited = WebLingoValue.Null;
             _returned = frame.Task;
+        }
+
+        /// <summary>Restores a suspended async frame's saved registers and roots onto the bottom of the register stack.</summary>
+        private void RestoreSuspended(Frame frame)
+        {
+            var count = frame.RegLength;
+            if (count > _regStack.Length) GrowRegisters(count);
+            if (count > _regHighWater) _regHighWater = count;
+            frame.RegBase = 0;
+            if (frame.SuspendedRegisters is { } saved)
+            {
+                Array.Copy(saved, 0, _regStack, 0, count);
+                Array.Clear(saved, 0, count);
+            }
+            if (frame.SuspendedClosure is { } sc)
+            {
+                frame.Closure0 = sc[0];
+                frame.Closure1 = sc[1];
+                frame.Closure2 = sc[2];
+                frame.Closure3 = sc[3];
+                sc[0] = sc[1] = sc[2] = sc[3] = WebLingoValue.Null;
+            }
         }
 
         /// <summary>
@@ -3001,7 +4892,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             {
                 if (frame.ResultRegister >= 0)
                 {
-                    caller.Registers[frame.ResultRegister] = _returned;
+                    _regStack[caller.RegBase + frame.ResultRegister] = _returned;
                 }
                 else
                 {
@@ -3021,6 +4912,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// </summary>
         /// <summary>While it waits: its frames, and how many instructions it has run, from which it goes on (section 6.6).</summary>
         private Frame[] _frames = [];
+        private Frame? _resumeFrame;
         private long _executed;
 
         /// <summary>Whether <see cref="TryResume"/>'s false is a wait, not the execution's end.</summary>
@@ -3073,6 +4965,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                     if (resumed.Frame is not Frame frame) continue;
                     resumed.Frame = null;
                     resumed.FrameRoots = null;
+                    RestoreSuspended(frame);
                     frames[0] = frame;
                     _resumedThrowing = resumption.Throws;
                     if (resumption.Throws) (_thrown, _thrownError, _origin) = (resumption.Value, resumption.Error, resumption.Origin);
@@ -3082,7 +4975,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                         _origin = frame.Function.IsNative && frame.CalledFrom != WebLingoExceptions.Nowhere ? frame.CalledFrom
                             : OriginOf(frame.Function, frame.Pc - 1);
                     }
-                    else if (frame.AwaitDestination >= 0) frame.Registers[frame.AwaitDestination] = resumption.Value;
+                    else if (frame.AwaitDestination >= 0) _regStack[frame.AwaitDestination] = resumption.Value;
                     return true;
                 }
                 if (!_scheduler.TryAdvanceTime())
@@ -3140,9 +5033,9 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             new(WebLingoDiagnosticCodes.InvalidOperation, "A built-in's work has begun.");
 
         /// <summary>A built-in's work begun, by the instruction that calls it, its values made roots.</summary>
-        private WebLingoRuntimeError? Begin(IWebLingoCallingBuiltin builtin, WebLingoValue[] registers, in WebLingoInstruction instruction)
+        private WebLingoRuntimeError? Begin(IWebLingoCallingBuiltin builtin, WebLingoValue[] registers, int regBase, in WebLingoInstruction instruction)
         {
-            var work = builtin.Begin(new ReadOnlySpan<WebLingoValue>(registers, instruction.C, instruction.D), heap, out var error);
+            var work = builtin.Begin(new ReadOnlySpan<WebLingoValue>(registers, regBase + instruction.C, instruction.D), heap, out var error);
             if (work is null) return error ?? new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation, $"'{builtin.Name}' failed.");
             heap.AddRoots(work.Values);
             _calls = new CallsWaiting(work, instruction.A);
@@ -3155,7 +5048,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// a function, which <c>Run</c> makes; false, its roots let go of, when it fails, a built-in it calls among them.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool GoOn(WebLingoValue[] registers, out WebLingoRuntimeError? error)
+        private bool GoOn(WebLingoValue[] registers, int regBase, out WebLingoRuntimeError? error)
         {
             var waiting = _calls!;
             var work = waiting.Work;
@@ -3164,7 +5057,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 if (work.TryGoOn(heap, out var calls, out var result, out error))
                 {
                     heap.RemoveLastRoots(work.Values);
-                    registers[waiting.Destination] = result;
+                    registers[regBase + waiting.Destination] = result;
                     _calls = null;
                     return true;
                 }
@@ -3696,6 +5589,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 _scheduler.DropReady(task => task.Handle == next.Handle);
                 waiting.Frame = null;
                 waiting.FrameRoots = null;
+                RestoreSuspended(frame);
                 frames[0] = frame;
                 _resumedThrowing = true;
                 (_thrown, _thrownError, _origin) = (WebLingoValue.Null, CancellationThrown, OriginOf(frame.Function, frame.Pc - 1));
@@ -3836,16 +5730,16 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             frame.Holds = true;
             frame.HeldError = _thrownError;
             frame.HeldOrigin = _origin;
-            frame.Closure[2] = _thrown;
+            frame.Closure2 = _thrown;
         }
 
         /// <summary>The exception a disposal frame kept becomes the one being thrown.</summary>
         private void TakeHeld(Frame frame)
         {
-            _thrown = frame.Closure[2];
+            _thrown = frame.Closure2;
             _thrownError = frame.HeldError;
             _origin = frame.HeldOrigin;
-            frame.Closure[2] = WebLingoValue.Null;
+            frame.Closure2 = WebLingoValue.Null;
             frame.Holds = false;
             frame.HeldError = null;
             frame.Waiter = null;
@@ -3858,10 +5752,10 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             frame.CleanupStart = 0;
             frame.CleanupEnd = 0;
             frame.WayOut = false;
-            frame.Closure[0] = WebLingoValue.Null;
-            frame.Closure[1] = WebLingoValue.Null;
-            frame.Closure[2] = WebLingoValue.Null;
-            frame.Closure[3] = WebLingoValue.Null;
+            frame.Closure0 = WebLingoValue.Null;
+            frame.Closure1 = WebLingoValue.Null;
+            frame.Closure2 = WebLingoValue.Null;
+            frame.Closure3 = WebLingoValue.Null;
             frame.Task = WebLingoValue.Null;
             frame.FirstRun = false;
             frame.Constructed = WebLingoValue.Null;
@@ -3902,6 +5796,11 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 registers[destination] = value;
                 return true;
             }
+            if (value.Kind == WebLingoValueKind.Int64)
+            {
+                heap.TryAllocateInt64String(value.AsInt64, out registers[destination], out error);
+                return true;
+            }
             if (heap.TryAllocateString(WebLingoValueFormatter.Format(value, heap), out var text, out error)) registers[destination] = text;
             return true;
         }
@@ -3912,11 +5811,11 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// <c>toText(this)</c>: its text at once, without that call (section 3.7); false for any other call.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryValueToString(WebLingoValue target, WebLingoMemberName name, int count, WebLingoHeap heap,
+        private static bool TryValueToString(WebLingoValue target, WebLingoMember member, int count, WebLingoHeap heap,
             WebLingoValue[] registers, int destination, out WebLingoRuntimeError? error)
         {
             error = null;
-            return name.Member == WebLingoMember.ToString && count == 0 && !heap.ToStringGiven
+            return member == WebLingoMember.ToString && count == 0 && !heap.ToStringGiven
                 && target.Kind is WebLingoValueKind.Int64 or WebLingoValueKind.Binary64 or WebLingoValueKind.Decimal
                     or WebLingoValueKind.Boolean or WebLingoValueKind.String
                 && TryPlainText(target, heap, registers, destination, out error);
@@ -3954,8 +5853,8 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         private bool TrySpread(Frame frame, in WebLingoInstruction ins, out WebLingoRuntimeError? error)
         {
             var method = ins.OpCode == WebLingoOpCode.CallMethodSpread;
-            var registers = frame.Registers;
-            var values = registers[method ? ins.D : ins.C];
+            var regBase = frame.RegBase;
+            var values = _regStack[regBase + (method ? ins.D : ins.C)];
             if (values.Kind != WebLingoValueKind.Array)
             {
                 error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation,
@@ -3970,8 +5869,19 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 return false;
             }
             var first = method ? ins.C + 1 : ins.C;
-            if (first + elements.Count > registers.Length) registers = Grown(frame, registers, first + elements.Count);
-            for (var i = 0; i < elements.Count; i++) registers[first + i] = elements[i];
+            var neededInFrame = first + elements.Count;
+            if (neededInFrame > frame.RegLength)
+            {
+                if (regBase + neededInFrame > _regStack.Length)
+                {
+                    GrowRegisters(regBase + neededInFrame);
+                    error = null;
+                    return false; // Caller repins _regStack and retries this instruction.
+                }
+                frame.RegLength = neededInFrame;
+            }
+            var stack = _regStack;
+            for (var i = 0; i < elements.Count; i++) stack[regBase + first + i] = elements[i];
             _spread[0] = ins.OpCode switch
             {
                 WebLingoOpCode.CallSpread => new WebLingoInstruction(WebLingoOpCode.Call, ins.A, ins.B, first, elements.Count),
@@ -3980,15 +5890,6 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             };
             error = null;
             return true;
-        }
-
-        /// <summary>The running frame's registers made <paramref name="length"/> long.</summary>
-        private static WebLingoValue[] Grown(Frame frame, WebLingoValue[] registers, int length)
-        {
-            var grown = new WebLingoValue[length];
-            Array.Copy(registers, grown, registers.Length);
-            frame.Registers = grown;
-            return grown;
         }
 
         private static WebLingoRuntimeError WrongArgumentCount(string name, int arity, int count, int optional = 0) =>
@@ -4002,13 +5903,16 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// A closure of the module's function, its captures taken from the making function's registers or its own
         /// captures, as the function's capture table says.
         /// </summary>
-        private bool TryMakeClosure(int function, WebLingoValue[] registers, WebLingoValue[] cells, out WebLingoValue closure, out WebLingoRuntimeError? error)
+        private bool TryMakeClosure(int function, WebLingoValue[] registers, int regBase, WebLingoValue currentClosure,
+            out WebLingoValue closure, out WebLingoRuntimeError? error)
         {
             var captures = module.Functions[function].Captures;
-            var captured = new WebLingoValue[captures.Count];
+            var captured = captures.Count == 0 ? [] : new WebLingoValue[captures.Count];
             for (var i = 0; i < captured.Length; i++)
             {
-                captured[i] = captures[i].FromLocal ? registers[captures[i].Index] : cells[captures[i].Index];
+                captured[i] = captures[i].FromLocal
+                    ? registers[regBase + captures[i].Index]
+                    : heap.GetClosureCell(currentClosure, captures[i].Index);
                 if (captured[i].Kind != WebLingoValueKind.Cell) throw new InvalidOperationException("A capture is not a cell.");
             }
             return heap.TryAllocateClosure(function, captured, out closure, out error);
@@ -4018,8 +5922,8 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// A class value, made as <c>new Class(name, base)</c> makes one, and given its members as a program gives them while
         /// it runs, by the heap's same methods (section 3.7).
         /// </summary>
-        private bool TryMakeClass(WebLingoClassInfo info, WebLingoValue baseClass, WebLingoValue[] registers, WebLingoValue[] cells, out WebLingoValue made,
-            out WebLingoRuntimeError? error)
+        private bool TryMakeClass(WebLingoClassInfo info, WebLingoValue baseClass, WebLingoValue[] registers, int regBase,
+            WebLingoValue currentClosure, out WebLingoValue made, out WebLingoRuntimeError? error)
         {
             // A built-in class that a module imported while the program runs declares again is the program's (section 3.9).
             if (_madeAlready is not null && _madeAlready.TryGetValue(info, out made))
@@ -4029,7 +5933,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             }
             if (!heap.TryMakeClass(info.Name, baseClass, out made, out error)) return false;
             heap.GiveFields(made, LayoutOf(info), info);
-            if (!TryGiveMembers(info, made, registers, cells, out error)) return false;
+            if (!TryGiveMembers(info, made, registers, regBase, currentClosure, out error)) return false;
             heap.Made(made);
             return true;
         }
@@ -4059,9 +5963,9 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
             if (_nameTexts is null)
             {
                 _nameTexts = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var name in names)
+                foreach (var textValue in nameTexts)
                 {
-                    if (!string.IsNullOrEmpty(name.Text)) _nameTexts.TryAdd(name.Text, name.Text);
+                    if (!string.IsNullOrEmpty(textValue)) _nameTexts.TryAdd(textValue, textValue);
                 }
             }
             if (_nameTexts.TryGetValue(text, out var same)) return same;
@@ -4102,37 +6006,77 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// the instance's places remembered; the instruction read from the code, its operands where both have them.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool TryGetInstanceMember(WebLingoFunction function, WebLingoInstruction[] code, int pc, WebLingoValue[] registers,
-            out WebLingoValue member, out WebLingoRuntimeError? error)
+        private bool TryGetInstanceMemberMiss(WebLingoFunction function, int pc, int siteIndex, WebLingoValue instance, int nameIndex,
+            bool optional, out WebLingoValue member, out WebLingoRuntimeError? error)
         {
-            ref readonly var ins = ref code[pc];
-            var instance = registers[ins.B];
-            var name = names[ins.C];
+            var text = nameTexts[nameIndex];
+            if (!WebLingoMembers.TryGet(instance, nameMembers[nameIndex], text, heap, optional, out member, out error)) return false;
+            var place = heap.AssignedPlaceOfById(instance, text, out var defId);
+            if (place >= 0 && defId != 0)
+            {
+                _memberSites[siteIndex] = new MemberSite { DefinitionId = defId, Slot = place, Depth = 0, Kind = 1 };
+                RememberField(function, pc, instance, nameIndex);
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool TrySetInstanceMemberMiss(WebLingoFunction function, int pc, int siteIndex, WebLingoValue instance, int nameIndex,
+            WebLingoValue value, out WebLingoRuntimeError? error, out WebLingoValue setter)
+        {
+            var text = nameTexts[nameIndex];
+            if (!WebLingoMembers.TrySet(instance, text, value, heap, out error, out setter)) return false;
+            var place = heap.AssignedPlaceOfById(instance, text, out var defId);
+            if (place >= 0 && defId != 0)
+            {
+                _memberSites[siteIndex] = new MemberSite { DefinitionId = defId, Slot = place, Depth = 0, Kind = 1 };
+                RememberField(function, pc, instance, nameIndex);
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void RememberMethodAt(WebLingoFunction function, int pc, int siteIndex, int nameIndex, WebLingoValue instance,
+            WebLingoValue method)
+        {
+            if (nameMembers[nameIndex] == WebLingoMember.Dispose) return;
+            if (!heap.TryFindDeclaredMethodById(instance, nameTexts[nameIndex], method, out var defId, out var depth, out var index)) return;
+            _memberSites[siteIndex] = new MemberSite { DefinitionId = defId, Slot = index, Depth = depth, Kind = 2 };
+            RememberMethod(function, _allCode, siteIndex - pc, pc, instance, method);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool TryGetInstanceMember(WebLingoFunction function, WebLingoInstruction[] code, int codeBase, int pc,
+            WebLingoValue[] registers, int regBase, out WebLingoValue member, out WebLingoRuntimeError? error)
+        {
+            ref readonly var ins = ref code[codeBase + pc];
+            var instance = registers[regBase + ins.B];
+            var text = nameTexts[ins.C];
             error = null;
-            if (function.MemberSites[pc] is FieldSite site && heap.TryGetPlaceOf(instance, site.Definition, site.Place, name.Text, out member))
+            if (function.MemberSites[pc] is FieldSite site && heap.TryGetPlaceOf(instance, site.Definition, site.Place, text, out member))
             {
                 return true;
             }
             var optional = ins.OpCode == WebLingoOpCode.GetMember && ins.D != 0;
-            if (!WebLingoMembers.TryGet(instance, name.Member, name.Text, heap, optional, out member, out error)) return false;
+            if (!WebLingoMembers.TryGet(instance, nameMembers[ins.C], text, heap, optional, out member, out error)) return false;
             RememberField(function, pc, instance, ins.C);
             return true;
         }
 
         /// <summary><c>SetMember</c>'s, or a <c>SetField</c>'s by its name, field of an instance assigned, as its cache or the runtime finds it.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool TrySetInstanceMember(WebLingoFunction function, WebLingoInstruction[] code, int pc, WebLingoValue[] registers,
-            out WebLingoRuntimeError? error, out WebLingoValue setter)
+        private bool TrySetInstanceMember(WebLingoFunction function, WebLingoInstruction[] code, int codeBase, int pc,
+            WebLingoValue[] registers, int regBase, out WebLingoRuntimeError? error, out WebLingoValue setter)
         {
-            ref readonly var ins = ref code[pc];
-            var instance = registers[ins.A];
-            var name = names[ins.B].Text;
+            ref readonly var ins = ref code[codeBase + pc];
+            var instance = registers[regBase + ins.A];
+            var name = nameTexts[ins.B];
             (error, setter) = (null, WebLingoValue.Null);
-            if (function.MemberSites[pc] is FieldSite site && heap.TrySetPlaceOf(instance, site.Definition, site.Place, name, registers[ins.C]))
+            if (function.MemberSites[pc] is FieldSite site && heap.TrySetPlaceOf(instance, site.Definition, site.Place, name, registers[regBase + ins.C]))
             {
                 return true;
             }
-            if (!WebLingoMembers.TrySet(instance, name, registers[ins.C], heap, out error, out setter)) return false;
+            if (!WebLingoMembers.TrySet(instance, name, registers[regBase + ins.C], heap, out error, out setter)) return false;
             RememberField(function, pc, instance, ins.B);
             return true;
         }
@@ -4140,7 +6084,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// <summary>A field an instance has assigned at one of its places, remembered for the instruction that reached it by name.</summary>
         private void RememberField(WebLingoFunction function, int pc, WebLingoValue instance, int name)
         {
-            var place = heap.AssignedPlaceOf(instance, names[name].Text, out var definition);
+            var place = heap.AssignedPlaceOf(instance, nameTexts[name], out var definition);
             if (place < 0 || function.MemberSites[pc] is FieldSite same && ReferenceEquals(same.Definition, definition) && same.Place == place)
             {
                 return;
@@ -4162,11 +6106,12 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// which runs its chain; the name the instruction's, <c>CallMethod</c>'s or a spread's.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void RememberMethod(WebLingoFunction function, WebLingoInstruction[] code, int pc, WebLingoValue instance, WebLingoValue method)
+        private void RememberMethod(WebLingoFunction function, WebLingoInstruction[] code, int codeBase, int pc,
+            WebLingoValue instance, WebLingoValue method)
         {
-            var name = names[code[pc].B];
-            if (name.Member == WebLingoMember.Dispose) return;
-            if (!heap.TryFindDeclaredMethod(instance, name.Text, method, out var definition, out var depth, out var index)) return;
+            var nameIndex = code[codeBase + pc].B;
+            if (nameMembers[nameIndex] == WebLingoMember.Dispose) return;
+            if (!heap.TryFindDeclaredMethod(instance, nameTexts[nameIndex], method, out var definition, out var depth, out var index)) return;
             if (function.MemberSites[pc] is MethodSite same && ReferenceEquals(same.Definition, definition) && same.Depth == depth
                 && same.Index == index)
             {
@@ -4177,35 +6122,36 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
 
         /// <summary><c>GetField</c>'s field at its place, given its destination; false where the name must read it.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool TryGetField(WebLingoValue[] registers, WebLingoInstruction[] code, int pc)
+        private bool TryGetField(WebLingoValue[] registers, int regBase, WebLingoInstruction[] code, int codeBase, int pc)
         {
-            ref readonly var ins = ref code[pc];
-            var target = registers[ins.B];
-            if (target.Kind != WebLingoValueKind.Instance || !heap.TryGetPlace(target, ins.D, names[ins.C].Text, out var value)) return false;
-            registers[ins.A] = value;
+            ref readonly var ins = ref code[codeBase + pc];
+            var target = registers[regBase + ins.B];
+            if (target.Kind != WebLingoValueKind.Instance || !heap.TryGetPlace(target, ins.D, nameTexts[ins.C], out var value)) return false;
+            registers[regBase + ins.A] = value;
             return true;
         }
 
         /// <summary><c>SetField</c>'s field assigned at its place; false where the name must assign it.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool TrySetField(WebLingoValue[] registers, WebLingoInstruction[] code, int pc)
+        private bool TrySetField(WebLingoValue[] registers, int regBase, WebLingoInstruction[] code, int codeBase, int pc)
         {
-            ref readonly var ins = ref code[pc];
-            var target = registers[ins.A];
-            return target.Kind == WebLingoValueKind.Instance && heap.TrySetPlace(target, ins.D, names[ins.B].Text, registers[ins.C]);
+            ref readonly var ins = ref code[codeBase + pc];
+            var target = registers[regBase + ins.A];
+            return target.Kind == WebLingoValueKind.Instance && heap.TrySetPlace(target, ins.D, nameTexts[ins.B], registers[regBase + ins.C]);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private ref readonly WebLingoInstruction ByName(WebLingoInstruction[] code, int pc)
+        private ref readonly WebLingoInstruction ByName(WebLingoInstruction[] code, int codeBase, int pc)
         {
-            ref readonly var ins = ref code[pc];
+            ref readonly var ins = ref code[codeBase + pc];
             _member[0] = ins with { OpCode = ins.OpCode == WebLingoOpCode.GetField ? WebLingoOpCode.GetMember : WebLingoOpCode.SetMember, D = 0 };
             return ref _member[0];
         }
 
         /// <summary><c>extend</c> (section 3.7): an extension's members given to the class <paramref name="target"/>, as a class's are.</summary>
-        private bool TryExtendClass(WebLingoClassInfo info, WebLingoValue target, WebLingoValue[] registers, WebLingoValue[] cells, out WebLingoRuntimeError? error) =>
-            heap.TryCheckClass(target, out error) && TryGiveMembers(info, target, registers, cells, out error);
+        private bool TryExtendClass(WebLingoClassInfo info, WebLingoValue target, WebLingoValue[] registers, int regBase,
+            WebLingoValue currentClosure, out WebLingoRuntimeError? error) =>
+            heap.TryCheckClass(target, out error) && TryGiveMembers(info, target, registers, regBase, currentClosure, out error);
 
         /// <summary>
         /// A class's members, its declaration's or an extension's, each a closure made as its captures say, given to the class
@@ -4213,8 +6159,8 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// and setter among them, its static methods, and its static fields, <c>null</c> until they are set (section 3.7).
         /// The class, and each closure until the class holds it, are kept as roots, since making one may collect.
         /// </summary>
-        private bool TryGiveMembers(WebLingoClassInfo info, WebLingoValue target, WebLingoValue[] registers, WebLingoValue[] cells,
-            out WebLingoRuntimeError? error)
+        private bool TryGiveMembers(WebLingoClassInfo info, WebLingoValue target, WebLingoValue[] registers, int regBase,
+            WebLingoValue currentClosure, out WebLingoRuntimeError? error)
         {
             var roots = new WebLingoValue[] { target, WebLingoValue.Null };
             heap.AddRoots(roots);
@@ -4223,12 +6169,12 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 error = null;
                 if (info.Constructor != -1)
                 {
-                    if (!TryMakeClosure(info.Constructor, registers, cells, out roots[1], out error)) return false;
+                    if (!TryMakeClosure(info.Constructor, registers, regBase, currentClosure, out roots[1], out error)) return false;
                     heap.GiveConstructor(target, roots[1], info.DefaultConstructor);
                 }
                 for (var i = 0; i < info.Methods.Count; i++)
                 {
-                    if (!TryMakeClosure(info.Methods[i].Function, registers, cells, out roots[1], out error)
+                    if (!TryMakeClosure(info.Methods[i].Function, registers, regBase, currentClosure, out roots[1], out error)
                         || !heap.TrySetMethod(target, info.Methods[i].Name, roots[1], out error))
                     {
                         return false;
@@ -4236,7 +6182,7 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 }
                 for (var i = 0; i < info.StaticMethods.Count; i++)
                 {
-                    if (!TryMakeClosure(info.StaticMethods[i].Function, registers, cells, out roots[1], out error)
+                    if (!TryMakeClosure(info.StaticMethods[i].Function, registers, regBase, currentClosure, out roots[1], out error)
                         || !heap.TrySetStaticMethod(target, info.StaticMethods[i].Name, roots[1], out error,
                             module.Functions[info.StaticMethods[i].Function].HasThis))
                     {
@@ -4333,22 +6279,153 @@ public sealed class WebLingoVirtualMachine : IWebLingoVirtualMachine
         /// Calls a built-in with its arguments read where they are, in the registers, its result written once it has
         /// returned. Its failure, even an exception, is a runtime error.
         /// </summary>
-        private WebLingoRuntimeError? CallBuiltin(IWebLingoBuiltinFunction builtin, WebLingoValue[] registers, in WebLingoInstruction instruction)
+        private WebLingoRuntimeError? CallBuiltin(IWebLingoBuiltinFunction builtin, WebLingoValue[] registers, int regBase, in WebLingoInstruction instruction)
         {
             try
             {
-                if (!builtin.TryInvoke(new ReadOnlySpan<WebLingoValue>(registers, instruction.C, instruction.D), heap, out var result, out var error))
+                if (!builtin.TryInvoke(new ReadOnlySpan<WebLingoValue>(registers, regBase + instruction.C, instruction.D), heap, out var result, out var error))
                 {
-                    if (error is null && builtin is IWebLingoCallingBuiltin calling) return Begin(calling, registers, instruction);
+                    if (error is null && builtin is IWebLingoCallingBuiltin calling) return Begin(calling, registers, regBase, instruction);
                     return error ?? new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation, $"'{builtin.Name}' failed.");
                 }
-                registers[instruction.A] = result;
+                registers[regBase + instruction.A] = result;
                 return null;
             }
             catch (Exception exception)
             {
                 return new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation, $"'{builtin.Name}' failed: {exception.Message}");
             }
+        }
+        /// <summary>Detaches frames and callbacks from <c>heap</c> before <c>heap.ReleaseAll()</c> runs.</summary>
+        public List<Frame> DetachFromHeap()
+        {
+            var freedFrames = new List<Frame>();
+            for (var i = 0; i < _frames.Length; i++)
+            {
+                if (_frames[i] is { } frame)
+                {
+                    _frames[i] = null!;
+                    if (!frame.Collected)
+                    {
+                        frame.Collected = true;
+                        freedFrames.Add(frame);
+                    }
+                }
+            }
+            var waiting = heap.WaitingTasks();
+            for (var i = 0; i < waiting.Count; i++)
+            {
+                var (taskVal, frameObj) = waiting[i];
+                var task = heap.GetTask(taskVal);
+                task.Frame = null;
+                task.FrameRoots = null;
+                if (frameObj is Frame waitingFrame && !waitingFrame.Collected)
+                {
+                    waitingFrame.Collected = true;
+                    freedFrames.Add(waitingFrame);
+                }
+            }
+            waiting.Free();
+            if (_resumeFrame is not null)
+            {
+                if (!_resumeFrame.Collected)
+                {
+                    _resumeFrame.Collected = true;
+                    freedFrames.Add(_resumeFrame);
+                }
+                _resumeFrame = null;
+            }
+            heap.Frames = null;
+            heap.ValueFrames = null;
+            heap.Scheduler = null;
+            return freedFrames;
+        }
+
+        /// <summary>Frees this execution's internal tables, frames, callables, and joined clones after <c>heap</c> is released.</summary>
+        public void FreeInternal(List<Frame> freedFrames)
+        {
+            for (var i = 0; i < freedFrames.Count; i++) freedFrames[i].Free();
+            freedFrames.Free();
+            _frames = [];
+            _callStack = [];
+            for (var i = 0; i < _callables.Length; i++)
+            {
+                if (_callables[i] is { } callable)
+                {
+                    _callables[i] = null!;
+                    callable.Free();
+                }
+            }
+            if (_modules is not null)
+            {
+                _modules.FreeInternal();
+                _modules.Free();
+                _modules = null!;
+            }
+            if (_scheduler is not null)
+            {
+                _scheduler.FreeInternal();
+                _scheduler.Free();
+                _scheduler = null!;
+            }
+            _linked.Free();
+            if (_madeAlready is not null)
+            {
+                _madeAlready.Free();
+                _madeAlready = null;
+            }
+            _unitClosures.Free();
+            _toClean.Free();
+            _layouts.Free();
+            if (_nameTexts is not null)
+            {
+                _nameTexts.Free();
+                _nameTexts = null;
+            }
+            if (_text is not null)
+            {
+                _text.Free();
+                _text = null;
+            }
+            if (_calls is not null)
+            {
+                _calls.Free();
+                _calls = null;
+            }
+            if (_joinedOwned is not null)
+            {
+                // Release module reference before freeing cloned WebLingoCompiledModule records.
+                module = null!;
+                FreeJoinedOwned(_joinedOwned);
+                _joinedOwned = null;
+            }
+        }
+
+        private static void FreeJoinedOwned(List<object> list)
+        {
+            // Reverse order frees parent records (WebLingoCompiledModule, WebLingoClassInfo) before the
+            // IReadOnlyList<T> instances they reference, so interface fields are released while targets are alive.
+            for (var i = list.Count - 1; i >= 0; i--)
+            {
+                object? item = list[i];
+                list[i] = null!;
+                switch (item)
+                {
+                    case WebLingoCompiledModule x: item = null; x.Free(); break;
+                    case WebLingoFunction x: item = null; x.Free(); break;
+                    case WebLingoUnitInfo x: item = null; x.Free(); break;
+                    case WebLingoClassInfo x: item = null; x.Free(); break;
+                    case List<WebLingoUnitInfo> x: item = null; x.Free(); break;
+                    case List<WebLingoFunction> x: item = null; x.Free(); break;
+                    case List<WebLingoClassInfo> x: item = null; x.Free(); break;
+                    case List<WebLingoClassMethod> x: item = null; x.Free(); break;
+                    case List<int> x: item = null; x.Free(); break;
+                    case List<WebLingoErrorClass> x: item = null; x.Free(); break;
+                    case List<WebLingoConstant> x: item = null; x.Free(); break;
+                    case List<WebLingoImport> x: item = null; x.Free(); break;
+                }
+            }
+            list.Free();
         }
     }
 

@@ -238,8 +238,7 @@ public sealed class WebLingoDbModule : IWebLingoNativeModule
     private static bool TryValues(WebLingoArgument argument, WebLingoValue given, WebLingoHeap heap,
         out IReadOnlyList<KeyValuePair<string, object?>> values, out WebLingoRuntimeError? error)
     {
-        var list = new List<KeyValuePair<string, object?>>();
-        values = list;
+        values = [];
         error = null;
         if (given.Kind == WebLingoValueKind.Null) return true;
         if (given.Kind != WebLingoValueKind.Map)
@@ -247,7 +246,10 @@ public sealed class WebLingoDbModule : IWebLingoNativeModule
             error = argument.Wrong(given, heap);
             return false;
         }
-        for (var i = 0; i < heap.MapCount(given); i++)
+        var count = heap.MapCount(given);
+        if (count == 0) return true;
+        var array = new KeyValuePair<string, object?>[count];
+        for (var i = 0; i < count; i++)
         {
             var (key, value) = heap.MapEntryAt(given, i);
             (key, value) = (heap.Held(key), heap.Held(value)); // A held value as its kind's (section 3.7).
@@ -274,8 +276,9 @@ public sealed class WebLingoDbModule : IWebLingoNativeModule
                         + $"which a database takes, not {WebLingoValueFormatter.Describe(value, heap)}.");
                     return false;
             }
-            list.Add(new(heap.GetString(key), held));
+            array[i] = new(heap.GetString(key), held);
         }
+        values = array;
         return true;
     }
 
@@ -354,6 +357,8 @@ public sealed class WebLingoDbModule : IWebLingoNativeModule
         finally
         {
             heap.RemoveLastRoots(made);
+            made.Free();
+            rows.Free();
         }
     }
 
@@ -377,6 +382,7 @@ public sealed class WebLingoDbModule : IWebLingoNativeModule
         finally
         {
             heap.RemoveLastRoots(roots);
+            roots.Free();
         }
     }
 

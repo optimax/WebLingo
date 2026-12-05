@@ -7,12 +7,15 @@ public enum WebLingoTaskState : byte { Pending, Done, Faulted }
 /// <summary>What a task without a function of its own waits for (section 3.8): none, all its values, any of them, or a timeout.</summary>
 public enum WebLingoCombinator : byte { None, All, Any, Timeout }
 
+/// <summary>Base class for non-ref-counted VM heap objects stored in <see cref="WebLingoHeap"/>.</summary>
+public abstract class WebLingoHeapNode { }
+
 /// <summary>
 /// A task (specification, section 3.8): what an <c>async</c> function's call gives, or <c>delay</c>'s, an object of
 /// the execution's heap. While its <c>async</c> function waits, the task keeps that function's frame, which its VM
 /// knows, and the values the frame holds, which are roots of the heap.
 /// </summary>
-public sealed class WebLingoTask
+public sealed class WebLingoTask : WebLingoHeapNode
 {
     public WebLingoTaskState State { get; set; }
     public WebLingoValue Result { get; set; }
@@ -36,7 +39,7 @@ public sealed class WebLingoTask
     /// For a task a class extending <c>Task</c> made, that class and its fields, the heap's, an instance of it as the task
     /// is (section 3.7, "No sealed classes"); null for any other task.
     /// </summary>
-    internal object? Instance { get; init; }
+    internal object? Instance { get; set; }
 
     /// <summary>While its <c>async</c> function waits: the VM's frame of it, and the values that frame holds.</summary>
     public object? Frame { get; set; }
@@ -256,23 +259,30 @@ public sealed class WebLingoScheduler(WebLingoHeap heap, IWebLingoExecutionClock
     {
         if (state.Joins is not { } joins) return;
         state.Joins = null;
-        foreach (var (combinator, index) in joins)
+        try
         {
-            var waiting = heap.GetTask(combinator);
-            if (waiting.State != WebLingoTaskState.Pending) continue;
-            if (faulted)
+            foreach (var (combinator, index) in joins)
             {
-                Fault(combinator, value, error, origin);
+                var waiting = heap.GetTask(combinator);
+                if (waiting.State != WebLingoTaskState.Pending) continue;
+                if (faulted)
+                {
+                    Fault(combinator, value, error, origin);
+                }
+                else if (waiting.Combinator != WebLingoCombinator.All)
+                {
+                    Complete(combinator, value);
+                }
+                else
+                {
+                    heap.GetArray(waiting.Results)[index] = value;
+                    if (--waiting.Remaining == 0) Complete(combinator, waiting.Results);
+                }
             }
-            else if (waiting.Combinator != WebLingoCombinator.All)
-            {
-                Complete(combinator, value);
-            }
-            else
-            {
-                heap.GetArray(waiting.Results)[index] = value;
-                if (--waiting.Remaining == 0) Complete(combinator, waiting.Results);
-            }
+        }
+        finally
+        {
+            joins.Free();
         }
     }
 
@@ -331,11 +341,18 @@ public sealed class WebLingoScheduler(WebLingoHeap heap, IWebLingoExecutionClock
     public void DropReady(Func<WebLingoValue, bool> drops)
     {
         var kept = new List<WebLingoResumption>(_ready.Count);
-        while (_ready.TryDequeue(out var resumption))
+        try
         {
-            if (!drops(resumption.Task)) kept.Add(resumption);
+            while (_ready.TryDequeue(out var resumption))
+            {
+                if (!drops(resumption.Task)) kept.Add(resumption);
+            }
+            foreach (var resumption in kept) _ready.Enqueue(resumption);
         }
-        foreach (var resumption in kept) _ready.Enqueue(resumption);
+        finally
+        {
+            kept.Free();
+        }
     }
 
     /// <summary>
@@ -651,5 +668,14 @@ public sealed class WebLingoScheduler(WebLingoHeap heap, IWebLingoExecutionClock
         foreach (var (_, _, task) in _timers) roots.Add(task);
         roots.AddRange(_faulted);
         roots.AddRange(_operations);
+    }
+
+    /// <summary>Frees this scheduler's internal collections once its execution has ended.</summary>
+    public void FreeInternal()
+    {
+        _ready.Free();
+        _timers.Free();
+        _faulted.Free();
+        _operations.Free();
     }
 }

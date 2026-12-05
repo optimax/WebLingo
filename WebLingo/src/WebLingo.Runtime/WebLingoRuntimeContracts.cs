@@ -66,11 +66,13 @@ public sealed record WebLingoExecutionContext(WebLingoWorkerId OwnerWorkerId)
     /// </summary>
     public IWebLingoTextOutput? ErrorOutput { get; init; }
 
+    private static readonly IReadOnlyDictionary<string, string> s_emptyParameters = new Dictionary<string, string>();
+
     /// <summary>
     /// The values its host gives the program's parameters (<c>param name;</c>, section 3.9), each a string, as
     /// <c>weblingo run script.wlg name=value</c> gives them; none by default.
     /// </summary>
-    public IReadOnlyDictionary<string, string> Parameters { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Parameters { get; init; } = s_emptyParameters;
 
     /// <summary>
     /// The platform's files, which <c>std:fs</c> reaches through the heap (<see cref="WebLingoHeap.FileSystem"/>, section
@@ -236,6 +238,16 @@ public interface IWebLingoRootSource
 {
     /// <summary>Adds the arrays whose values are roots now.</summary>
     void AddRootArrays(List<WebLingoValue[]> arrays);
+}
+
+/// <summary>
+/// A root source that copies its active frame values into a reusable list (used by a flat register-stack VM so calls
+/// allocate no per-frame arrays and touch no reference-counted array fields during execution).
+/// </summary>
+public interface IWebLingoValueRootSource
+{
+    /// <summary>Appends the active root values to <paramref name="roots"/>.</summary>
+    void CopyRoots(List<WebLingoValue> roots);
 }
 
 /// <summary>

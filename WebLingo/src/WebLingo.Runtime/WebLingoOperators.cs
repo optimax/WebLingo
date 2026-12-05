@@ -371,13 +371,25 @@ public static class WebLingoOperators
     /// </summary>
     public static int CompareStrings(string left, string right)
     {
-        var (i, j) = (0, 0);
-        while (i < left.Length && j < right.Length)
+        var leftLen = left.Length;
+        var rightLen = right.Length;
+        var min = leftLen < rightLen ? leftLen : rightLen;
+        for (var i = 0; i < min; i++)
         {
-            var (a, b) = (ScalarAt(left, ref i), ScalarAt(right, ref j));
-            if (a != b) return a < b ? -1 : 1;
+            var ca = left[i];
+            var cb = right[i];
+            if (ca != cb)
+            {
+                if (ca < '\uD800' && cb < '\uD800') return ca < cb ? -1 : 1;
+                var start = i > 0 && char.IsHighSurrogate(left[i - 1]) ? i - 1 : i;
+                var la = start;
+                var lb = start;
+                var a = ScalarAt(left, ref la);
+                var b = ScalarAt(right, ref lb);
+                return a < b ? -1 : 1;
+            }
         }
-        return i < left.Length ? 1 : j < right.Length ? -1 : 0;
+        return leftLen < rightLen ? -1 : leftLen > rightLen ? 1 : 0;
     }
 
     private static int ScalarAt(string text, ref int at)

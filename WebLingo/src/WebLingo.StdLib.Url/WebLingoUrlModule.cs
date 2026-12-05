@@ -18,7 +18,7 @@ public sealed class WebLingoUrlModule : IWebLingoNativeModule
     {
         result = WebLingoValue.Null;
         if (args[0].Kind != WebLingoValueKind.String
-            || !Uri.TryCreate(heap.GetString(args[0]), UriKind.Absolute, out var uri))
+            || !Uri.TryCreate(heap.GetString(args[0]), UriKind.Absolute, out var uri) || uri is null)
         {
             error = new WebLingoArgument("parse", 0, 1, "the URL", "an absolute URL string").Wrong(args[0], heap);
             return false;
@@ -58,7 +58,7 @@ public sealed class WebLingoUrlModule : IWebLingoNativeModule
             return false;
         }
         if (args[1].Kind != WebLingoValueKind.String
-            || !Uri.TryCreate(basis, heap.GetString(args[1]), out var target))
+            || !Uri.TryCreate(basis, heap.GetString(args[1]), out var target) || target is null)
         {
             error = new WebLingoArgument("resolve", 1, 2, "the relative URL", "a URL reference string").Wrong(args[1], heap);
             return false;
@@ -87,8 +87,8 @@ public sealed class WebLingoUrlModule : IWebLingoNativeModule
                 var field = fields[i];
                 var split = field.IndexOf('=');
                 if (split < 0) split = field.Length;
-                var name = WebUtility.UrlDecode(field[..split]);
-                var value = split == field.Length ? "" : WebUtility.UrlDecode(field[(split + 1)..]);
+                var name = WebUtility.UrlDecode(field[..split]) ?? "";
+                var value = split == field.Length ? "" : WebUtility.UrlDecode(field[(split + 1)..]) ?? "";
                 if (!heap.TryAllocateString(name, out pair[0], out error)
                     || !heap.TryAllocateString(value, out pair[1], out error)
                     || !heap.TryAllocateArray(pair, 0, pair.Length, out pairs[i], out error))

@@ -24,6 +24,14 @@ public abstract class WebLingoCalls
 
     public int ArgumentCount { get; protected set; }
 
+    /// <summary>Inline arguments for 1- or 2-argument calls so the VM avoids copying or retaining <see cref="Values"/>.</summary>
+    public WebLingoValue Arg0 { get; protected set; }
+
+    public WebLingoValue Arg1 { get; protected set; }
+
+    /// <summary>Whether <see cref="Arg0"/>/<see cref="Arg1"/> hold the call's arguments directly.</summary>
+    public bool HasInlineArgs { get; protected set; }
+
     /// <summary>
     /// Goes on: true when it is done, its result in <paramref name="result"/>; false when it waits for a call,
     /// <paramref name="calls"/> true, or when it cannot go on, <paramref name="error"/> saying why.

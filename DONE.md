@@ -6915,3 +6915,10 @@ administration lists them, "Mail sent", `/admin/sent`, the latest first, 50 to a
 `tests/mail-tests.wlg`, and by `ForumTests` on SQLite, SQL Server, MySQL and PostgreSQL, all passing; the solution's
 Release build has no warnings. Not tried: Linux, which CI tries on a push. A forum's database made before needs
 `setup.wlg` run again to gain the table, the IIS forum's among them, which has none of this until it is copied there.
+
+
+## [DONE] Unify Managed and Native, Part 1: Dual-Build Core, Runtime, VM, and Standard Library Modules
+
+`Documents/unifying-managed-and-native.md`, section 4, Part 1: add MIT `#if !NATIVE_CSHARP` lifetime shim (`WebLingo.Core/NativeLifetimeShim.cs`), enable `<AllowUnsafeBlocks>true</AllowUnsafeBlocks>` in `Directory.Build.props`, port explicit lifetime ownership and `Perf 1–10` VM/heap optimizations (`WebLingoHeap.cs`, `WebLingoVirtualMachine.cs`, `WebLingoVirtualMachine.Threaded.cs`), and add `#if NATIVE_CSHARP`-guarded `WebLingoNativeModuleEntry.cs` and 22 `NativeModuleEntry.cs` shims across `WebLingo.StdLib*` and `WebLingo.Windows.Com`.
+
+Done (2026-12-05): ported from `WebLingo.Native` (MIT License) with `#if !NATIVE_CSHARP` zero-overhead lifetime shim in `WebLingo.Core/NativeLifetimeShim.cs`, `#if NATIVE_CSHARP` guards on `WebLingoHeap`'s native static regex cache and all 23 `NativeModuleEntry.cs` shims so CLR assemblies remain free of locks and P/Invoke. Verified on Windows: `WebLingo.slnx` Release build `0 warnings / 0 errors`, `WebLingo.Architecture.Tests` (96/96), `Bytecode` (75/75), `Language` (272/272), `Compiler` (62/62), `Runtime` (97/97), and `VM` (308/308) all passed. Not tried: Linux and macOS (CI on push).

@@ -60,7 +60,10 @@ public static class WebLingoHtmlEscaping
             escaped.Append(text, from, i - from).Append(entity);
             from = i + 1;
         }
-        return escaped is null ? text : escaped.Append(text, from, text.Length - from).ToString();
+        if (escaped is null) return text;
+        var result = escaped.Append(text, from, text.Length - from).ToString();
+        escaped.Free();
+        return result;
     }
 
     /// <summary>
@@ -140,7 +143,10 @@ public static class WebLingoHtmlEscaping
             AppendUtf8(built, scalar);
             written = i + 1;
         }
-        return built is null ? text : built.Append(text, written, text.Length - written).ToString();
+        if (built is null) return text;
+        var result = built.Append(text, written, text.Length - written).ToString();
+        built.Free();
+        return result;
     }
 
     /// <summary>A Unicode scalar value as UTF-8, each byte percent-encoded.</summary>
@@ -186,7 +192,9 @@ public static class WebLingoHtmlEscaping
             AppendSource(built, text, start, i);
             start = i + 1;
         }
-        return built.ToString();
+        var result = built.ToString();
+        built.Free();
+        return result;
     }
 
     private static void AppendSource(StringBuilder built, string text, int left, int right)
@@ -244,7 +252,10 @@ public static class WebLingoHtmlEscaping
             built.Append(text, written, i - written).Append(replacement);
             written = i + 1;
         }
-        return built is null ? text : built.Append(text, written, text.Length - written).ToString();
+        if (built is null) return text;
+        var result = built.Append(text, written, text.Length - written).ToString();
+        built.Free();
+        return result;
     }
 
     /// <summary>
@@ -256,25 +267,32 @@ public static class WebLingoHtmlEscaping
     {
         var decoded = DecodeStyle(text);
         var name = new StringBuilder(decoded.Length);
-        for (var i = 0; i < decoded.Length; i++)
+        try
         {
-            var c = decoded[i];
-            switch (c)
+            for (var i = 0; i < decoded.Length; i++)
             {
-                case '\0' or '"' or '\'' or '(' or ')' or '/' or ';' or '@' or '[' or '\\' or ']' or '`' or '{' or '}' or '<' or '>':
-                    return Unsafe;
-                case '-' when i != 0 && decoded[i - 1] == '-':
-                    return Unsafe;
-                default:
-                    if (c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-') name.Append(char.ToLowerInvariant(c));
-                    break;
+                var c = decoded[i];
+                switch (c)
+                {
+                    case '\0' or '"' or '\'' or '(' or ')' or '/' or ';' or '@' or '[' or '\\' or ']' or '`' or '{' or '}' or '<' or '>':
+                        return Unsafe;
+                    case '-' when i != 0 && decoded[i - 1] == '-':
+                        return Unsafe;
+                    default:
+                        if (c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-') name.Append(char.ToLowerInvariant(c));
+                        break;
+                }
             }
+            var names = name.ToString();
+            return names.Contains("expression", StringComparison.Ordinal) || names.Contains("mozbinding", StringComparison.Ordinal)
+                || names.Contains("moz-binding", StringComparison.Ordinal)
+                ? Unsafe
+                : decoded;
         }
-        var names = name.ToString();
-        return names.Contains("expression", StringComparison.Ordinal) || names.Contains("mozbinding", StringComparison.Ordinal)
-            || names.Contains("moz-binding", StringComparison.Ordinal)
-            ? Unsafe
-            : decoded;
+        finally
+        {
+            name.Free();
+        }
     }
 
     /// <summary>CSS's escapes decoded: <c>\</c> and one to six hexadecimal digits, a space after them taken with them, or any other character.</summary>
@@ -301,7 +319,9 @@ public static class WebLingoHtmlEscaping
             decoded.Append(value is 0 or > 0x10FFFF or (>= 0xD800 and <= 0xDFFF) ? "\uFFFD" : char.ConvertFromUtf32(value));
             i = j - 1;
         }
-        return decoded.ToString();
+        var result = decoded.ToString();
+        decoded.Free();
+        return result;
     }
 
     /// <summary>
@@ -333,7 +353,10 @@ public static class WebLingoHtmlEscaping
                 built.Append(' ');
             }
         }
-        return built is null ? text : built.Append(text, written, text.Length - written).ToString();
+        if (built is null) return text;
+        var result = built.Append(text, written, text.Length - written).ToString();
+        built.Free();
+        return result;
     }
 
     /// <summary>Text with each character <paramref name="replacement"/> gives a replacement for replaced, the same string if none is.</summary>
@@ -348,6 +371,9 @@ public static class WebLingoHtmlEscaping
             built.Append(text, written, i - written).Append(replaced);
             written = i + 1;
         }
-        return built is null ? text : built.Append(text, written, text.Length - written).ToString();
+        if (built is null) return text;
+        var result = built.Append(text, written, text.Length - written).ToString();
+        built.Free();
+        return result;
     }
 }

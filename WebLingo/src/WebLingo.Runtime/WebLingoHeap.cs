@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using WebLingo.Core;
 namespace WebLingo.Runtime;
 
@@ -29,14 +30,53 @@ public sealed class WebLingoHeap
     /// goes", cause 1): 32K units, two million instances of two fields made and dropped spending 13 ms in .NET's
     /// collections where 1M units spent 286, in place of 1M (23 November 2026).
     /// </summary>
+#if NATIVE_CSHARP
+    public const long FirstCollectionAt = 64 * 1024;
+#else
     public const long FirstCollectionAt = 32 * 1024;
+#endif
     /// <summary>What every object counts, beyond its content, so that many small objects are bounded too.</summary>
     public const int ObjectOverhead = 16;
 
     private readonly long _maxUnits;
     private readonly TimeSpan _regexTimeout;
-    private readonly List<object?> _objects = [];
-    private readonly Stack<int> _free = new();
+    private WebLingoHeapNode?[] _nodes = new WebLingoHeapNode?[64];
+    private string?[] _strings = new string?[64];
+    private byte[]?[] _bytes = new byte[]?[64];
+    private byte[] _slotKinds = new byte[64];
+    private int[] _scalarCounts = new int[64];
+    private int[] _closureFunc = new int[64];
+    private Cell?[] _closureCell0 = new Cell?[64];
+    private readonly char[] _intBuffer = new char[24];
+    private int _objectCount;
+    private int[] _freeStack = new int[64];
+    private int _freeCount;
+    private bool[] _marked = [];
+    private int[] _pending = new int[256];
+    private readonly List<WebLingoValue[]> _frameArrays = [];
+    private readonly List<WebLingoValue> _scheduledRoots = [];
+    private readonly List<LayoutDescriptor> _layoutDescriptors = [];
+    private readonly Dictionary<string, int> _nameIds = new(StringComparer.Ordinal);
+    private int _nextNameId = 1;
+    private int _nextDefinitionId = 1;
+    private const int MaxInstancePool = 4096;
+    private const int MaxMapPool = 1024;
+    private const int MaxArrayPool = 1024;
+    private const int MaxCellPool = 4096;
+    private const int MaxClosurePool = 4096;
+    private const int MaxBoundPool = 1024;
+    private InstanceObject?[] _instancePool = new InstanceObject?[256];
+    private int _instancePoolCount;
+    private MapObject?[] _mapPool = new MapObject?[64];
+    private int _mapPoolCount;
+    private ArrayObject?[] _arrayPool = new ArrayObject?[64];
+    private int _arrayPoolCount;
+    private Cell?[] _cellPool = new Cell?[256];
+    private int _cellPoolCount;
+    private Closure?[] _closurePool = new Closure?[256];
+    private int _closurePoolCount;
+    private BoundMethodObject?[] _boundPool = new BoundMethodObject?[64];
+    private int _boundPoolCount;
     private readonly List<WebLingoValue[]> _roots = [];
     private long _nextCollectionAt = FirstCollectionAt;
 
@@ -52,7 +92,7 @@ public sealed class WebLingoHeap
 
     /// <summary>The units the live and the not yet collected objects take.</summary>
     public long Units { get; private set; }
-    public int ObjectCount => _objects.Count - _free.Count;
+    public int ObjectCount => _objectCount - _freeCount;
     public int CollectionCount { get; private set; }
 
     /// <summary>Registers values the collector must keep, and everything they refer to, until they are removed.</summary>
@@ -96,6 +136,9 @@ public sealed class WebLingoHeap
 
     /// <summary>The frames a VM runs, whose registers and closures are roots, which it gives when the heap collects.</summary>
     public IWebLingoRootSource? Frames { get; set; }
+
+    /// <summary>Active flat-stack VM frame roots copied directly into a reusable scratch list on collection.</summary>
+    public IWebLingoValueRootSource? ValueFrames { get; set; }
 
     /// <summary>Where the execution's text goes (<see cref="WebLingoExecutionContext.Output"/>), for native functions (section 3.9).</summary>
     public IWebLingoTextOutput? Output { get; set; }
@@ -190,9 +233,10 @@ public sealed class WebLingoHeap
     public List<(WebLingoValue Task, object Frame)> WaitingTasks()
     {
         var waiting = new List<(WebLingoValue, object)>();
-        for (var i = 0; i < _objects.Count; i++)
+        for (var i = 0; i < _objectCount; i++)
         {
-            if (_objects[i] is WebLingoTask { Frame: { } frame }) waiting.Add((WebLingoValue.FromHandle(WebLingoValueKind.Task, i), frame));
+            if (_slotKinds[i] == (byte)WebLingoValueKind.Task && _nodes[i] is WebLingoTask { Frame: { } frame })
+                waiting.Add((WebLingoValue.FromHandle(WebLingoValueKind.Task, i), frame));
         }
         return waiting;
     }
@@ -200,17 +244,18 @@ public sealed class WebLingoHeap
     /// <summary>A task taken out of every task's waiters, so that no task's end resumes it.</summary>
     public void Withdraw(WebLingoValue task)
     {
-        for (var i = 0; i < _objects.Count; i++)
+        for (var i = 0; i < _objectCount; i++)
         {
-            if (_objects[i] is WebLingoTask { Waiters.Count: > 0 } awaited) awaited.Waiters.Remove(task);
+            if (_slotKinds[i] == (byte)WebLingoValueKind.Task && _nodes[i] is WebLingoTask { Waiters.Count: > 0 } awaited)
+                awaited.Waiters.Remove(task);
         }
     }
 
     public bool TryFindStuckTask(out WebLingoValue task, out WebLingoValue waiter)
     {
-        for (var i = 0; i < _objects.Count; i++)
+        for (var i = 0; i < _objectCount; i++)
         {
-            if (_objects[i] is WebLingoTask { ByHand: true, State: WebLingoTaskState.Pending } found && found.Waiters.Count > 0)
+            if (_slotKinds[i] == (byte)WebLingoValueKind.Task && _nodes[i] is WebLingoTask { ByHand: true, State: WebLingoTaskState.Pending } found && found.Waiters.Count > 0)
             {
                 (task, waiter) = (WebLingoValue.FromHandle(WebLingoValueKind.Task, i), found.Waiters[0]);
                 return true;
@@ -290,6 +335,7 @@ public sealed class WebLingoHeap
     /// </summary>
     private readonly HashSet<string> _placed = new(StringComparer.Ordinal);
     private bool _placesShadowed;
+    private bool _staticShadowsPlace;
 
     private void Shadows(string name)
     {
@@ -298,20 +344,154 @@ public sealed class WebLingoHeap
         if (_placed.Contains(name)) _placesShadowed = true;
     }
 
+    private void ShadowsStatic(string name)
+    {
+        if (_placed.Count > 0 && _placed.Contains(name)) _staticShadowsPlace = true;
+    }
+
     /// <summary>
     /// Gives a class made from a definition the places of its instances' fields, before its members, which it is being
     /// given until <see cref="Made"/>: those of <paramref name="layout"/>, where its base's are their first, else its base's
     /// (specification, section 9, "M0.21 parts", part 2).
     /// </summary>
+    /// <summary>Returns a per-heap stable positive integer ID for a member name (used for zero-RC field lookups).</summary>
+    public int InternNameId(string name)
+    {
+        if (_nameIds.TryGetValue(name, out var id)) return id;
+        id = _nextNameId++;
+        _nameIds.Add(name, id);
+        return id;
+    }
+
     public void GiveFields(WebLingoValue classValue, string[] layout, object? definition = null)
     {
         var target = Get<ClassObject>(classValue, WebLingoValueKind.Class);
+        var defId = definition is not null ? _nextDefinitionId++ : 0;
         target.Making = true;
         target.Definition = definition;
+        target.DefinitionId = defId;
         target.DeclaredLayout = layout;
         target.Layout = LayoutOver(target, layout);
         target.LayoutDefinition = ReferenceEquals(target.Layout, layout) ? definition : null;
+        target.LayoutDefinitionId = ReferenceEquals(target.Layout, layout) ? defId : 0;
+        target.LayoutInfo = MakeLayoutDescriptor(target.Layout, target.LayoutDefinition, target.LayoutDefinitionId);
+        target.PlaceSafe = false;
         foreach (var name in target.Layout) _placed.Add(name);
+    }
+
+    private LayoutDescriptor MakeLayoutDescriptor(string[] layout, object? definition, int definitionId)
+    {
+        if (layout.Length == 0 && definition is null && definitionId == 0) return s_emptyLayout;
+        var nameIds = layout.Length == 0 ? [] : new int[layout.Length];
+        for (var i = 0; i < layout.Length; i++) nameIds[i] = InternNameId(layout[i]);
+        var descriptor = new LayoutDescriptor(layout, nameIds, definition, definitionId);
+        _layoutDescriptors.Add(descriptor);
+        return descriptor;
+    }
+
+    /// <summary>Zero-RC integer-ID field lookup for a cached <c>GetMember</c> site.</summary>
+    public bool TryGetPlaceOfById(WebLingoValue instance, int definitionId, int place, out WebLingoValue value)
+    {
+        var fields = (InstanceObject)_nodes[instance.Handle]!;
+        if (fields.LayoutInfo.DefinitionId == definitionId) return fields.TryGetPlaceDirect(place, out value);
+        value = WebLingoValue.Null;
+        return false;
+    }
+
+    /// <summary>Zero-RC integer-ID field write for a cached <c>SetMember</c> site.</summary>
+    public bool TrySetPlaceOfById(WebLingoValue instance, int definitionId, int place, WebLingoValue value)
+    {
+        if (_placesShadowed) return false;
+        var fields = (InstanceObject)_nodes[instance.Handle]!;
+        if (fields.LayoutInfo.DefinitionId != definitionId) return false;
+        var canInit = !_staticShadowsPlace && _natives is null && fields.ClassObject is { PlaceSafe: true }
+            && Units + 1 <= _nextCollectionAt && Units + 1 <= _maxUnits;
+        if (!fields.TrySetOrInitPlaceDirect(place, value, canInit, out var initialized)) return false;
+        if (initialized) Units++;
+        return true;
+    }
+
+    /// <summary>Zero-RC integer-ID field lookup for <c>GetField</c> (<c>this.name</c>).</summary>
+    public bool TryGetPlaceById(WebLingoValue instance, int place, int nameId, out WebLingoValue value) =>
+        ((InstanceObject)_nodes[instance.Handle]!).TryGetPlaceById(place, nameId, out value);
+
+    /// <summary>Zero-RC integer-ID field write for <c>SetField</c> (<c>this.name = value</c>).</summary>
+    public bool TrySetPlaceById(WebLingoValue instance, int place, int nameId, WebLingoValue value)
+    {
+        if (_placesShadowed) return false;
+        var fields = (InstanceObject)_nodes[instance.Handle]!;
+        var canInit = !_staticShadowsPlace && _natives is null && fields.ClassObject is { PlaceSafe: true }
+            && Units + 1 <= _nextCollectionAt && Units + 1 <= _maxUnits;
+        if (!fields.TrySetOrInitPlaceById(place, nameId, value, canInit, out var initialized)) return false;
+        if (initialized) Units++;
+        return true;
+    }
+
+    /// <summary>Records an instance's assigned field place and integer layout definition ID for inline caching.</summary>
+    public int AssignedPlaceOfById(WebLingoValue instance, string name, out int definitionId)
+    {
+        definitionId = 0;
+        if (instance.Kind != WebLingoValueKind.Instance || _nodes[instance.Handle] is not InstanceObject fields) return -1;
+        var id = fields.LayoutInfo.DefinitionId;
+        if (id == 0) return -1;
+        var place = fields.AssignedPlaceOf(name);
+        if (place >= 0) definitionId = id;
+        return place;
+    }
+
+    /// <summary>Zero-RC integer-ID cached method lookup for <c>CallMethod</c>.</summary>
+    public bool TryGetDeclaredMethodById(WebLingoValue instance, int definitionId, int depth, int index, out WebLingoValue method)
+    {
+        method = WebLingoValue.Null;
+        var fields = (InstanceObject)_nodes[instance.Handle]!;
+        if (fields.OtherCount != 0) return false;
+        var current = fields.ClassObject ?? Get<ClassObject>(fields.Class, WebLingoValueKind.Class);
+        if (current.DefinitionId != definitionId) return false;
+        if (depth == 0)
+        {
+            if (current.Changed || current.Making || (uint)index >= (uint)current.Declared.Count) return false;
+            method = current.Declared[index];
+            return true;
+        }
+        for (var i = 0; ; i++)
+        {
+            if (current.Changed || current.Making) return false;
+            if (i == depth) break;
+            if (current.Base.Kind != WebLingoValueKind.Class) return false;
+            current = Get<ClassObject>(current.Base, WebLingoValueKind.Class);
+        }
+        if ((uint)index >= (uint)current.Declared.Count) return false;
+        method = current.Declared[index];
+        return true;
+    }
+
+    /// <summary>Finds a declared method's integer definition ID, base depth, and declared index for inline caching.</summary>
+    public bool TryFindDeclaredMethodById(WebLingoValue instance, string name, WebLingoValue method, out int definitionId, out int depth,
+        out int index)
+    {
+        (definitionId, depth, index) = (0, 0, -1);
+        if (instance.Kind != WebLingoValueKind.Instance || _nodes[instance.Handle] is not InstanceObject { OtherCount: 0 } fields
+            || fields.HasPlace(name))
+        {
+            return false;
+        }
+        var current = fields.ClassObject ?? Get<ClassObject>(fields.Class, WebLingoValueKind.Class);
+        var madeId = current.DefinitionId;
+        if (madeId == 0) return false;
+        for (; ; depth++)
+        {
+            if (current.Changed || current.Making || current.DefinitionId == 0) return false;
+            if (current.OwnMethods.TryGetValue(name, out var own))
+            {
+                if (own != method) return false;
+                index = current.Declared.IndexOf(method);
+                if (index < 0) return false;
+                definitionId = madeId;
+                return true;
+            }
+            if (current.Base.Kind != WebLingoValueKind.Class) return false;
+            current = Get<ClassObject>(current.Base, WebLingoValueKind.Class);
+        }
     }
 
     /// <summary>
@@ -321,7 +501,7 @@ public sealed class WebLingoHeap
     /// </summary>
     public bool TryGetPlaceOf(WebLingoValue instance, object definition, int place, string name, out WebLingoValue value)
     {
-        if (_objects[instance.Handle] is InstanceObject fields && ReferenceEquals(fields.Definition, definition))
+        if (_nodes[instance.Handle] is InstanceObject fields && ReferenceEquals(fields.Definition, definition))
         {
             return fields.TryGetPlace(place, name, out value);
         }
@@ -330,9 +510,20 @@ public sealed class WebLingoHeap
     }
 
     /// <summary>The cache's field assigned at its place, as <see cref="TrySetPlace"/> assigns it, where the instance's places are the definition's.</summary>
-    public bool TrySetPlaceOf(WebLingoValue instance, object definition, int place, string name, WebLingoValue value) =>
-        !_placesShadowed && _objects[instance.Handle] is InstanceObject fields && ReferenceEquals(fields.Definition, definition)
-        && fields.TrySetPlace(place, name, value);
+    public bool TrySetPlaceOf(WebLingoValue instance, object definition, int place, string name, WebLingoValue value)
+    {
+        if (_placesShadowed || _nodes[instance.Handle] is not InstanceObject fields || !ReferenceEquals(fields.Definition, definition))
+            return false;
+        if (fields.TrySetPlace(place, name, value)) return true;
+        if (!_staticShadowsPlace && _natives is null && fields.ClassObject is { PlaceSafe: true }
+            && Units + 1 <= _nextCollectionAt && Units + 1 <= _maxUnits
+            && fields.TryInitPlace(place, name, value))
+        {
+            Units++;
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Where an instance has assigned a field of its places, for a member's cache to remember, and the definition its
@@ -341,7 +532,7 @@ public sealed class WebLingoHeap
     public int AssignedPlaceOf(WebLingoValue instance, string name, out object? definition)
     {
         definition = null;
-        if (instance.Kind != WebLingoValueKind.Instance || _objects[instance.Handle] is not InstanceObject { Definition: { } made } fields)
+        if (instance.Kind != WebLingoValueKind.Instance || _nodes[instance.Handle] is not InstanceObject { Definition: { } made } fields)
         {
             return -1;
         }
@@ -359,8 +550,8 @@ public sealed class WebLingoHeap
     public bool TryGetDeclaredMethod(WebLingoValue instance, object definition, int depth, int index, out WebLingoValue method)
     {
         method = WebLingoValue.Null;
-        if (_objects[instance.Handle] is not InstanceObject { OtherCount: 0 } fields) return false;
-        var current = Get<ClassObject>(fields.Class, WebLingoValueKind.Class);
+        if (_nodes[instance.Handle] is not InstanceObject { OtherCount: 0 } fields) return false;
+        var current = fields.ClassObject ?? Get<ClassObject>(fields.Class, WebLingoValueKind.Class);
         if (!ReferenceEquals(current.Definition, definition)) return false;
         for (var i = 0; ; i++)
         {
@@ -384,12 +575,12 @@ public sealed class WebLingoHeap
         out int index)
     {
         (definition, depth, index) = (null, 0, -1);
-        if (instance.Kind != WebLingoValueKind.Instance || _objects[instance.Handle] is not InstanceObject { OtherCount: 0 } fields
+        if (instance.Kind != WebLingoValueKind.Instance || _nodes[instance.Handle] is not InstanceObject { OtherCount: 0 } fields
             || fields.HasPlace(name))
         {
             return false;
         }
-        var current = Get<ClassObject>(fields.Class, WebLingoValueKind.Class);
+        var current = fields.ClassObject ?? Get<ClassObject>(fields.Class, WebLingoValueKind.Class);
         if (current.Definition is not { } made) return false;
         for (; ; depth++)
         {
@@ -408,7 +599,42 @@ public sealed class WebLingoHeap
     }
 
     /// <summary>A class made from a definition, given its members: a method given it from now on may shadow a field.</summary>
-    public void Made(WebLingoValue classValue) => Get<ClassObject>(classValue, WebLingoValueKind.Class).Making = false;
+    public void Made(WebLingoValue classValue)
+    {
+        var target = Get<ClassObject>(classValue, WebLingoValueKind.Class);
+        target.Making = false;
+        target.PlaceSafe = ComputePlaceSafe(target);
+    }
+
+    private bool ComputePlaceSafe(ClassObject target)
+    {
+        var layout = target.Layout;
+        if (layout.Length == 0 || target.Changed) return false;
+        for (var i = 0; i < layout.Length; i++)
+        {
+            var n = layout[i];
+            if (n.Length > 2 && n[0] == '_' && n[1] == '_') return false;
+        }
+        for (var current = target; ;)
+        {
+            if (current.Changed) return false;
+            for (var i = 0; i < layout.Length; i++)
+            {
+                var n = layout[i];
+                if (current.StaticFields.Count > 0 && current.StaticFields.ContainsKey(n)) return false;
+                if (current.OwnMethods.Count > 0
+                    && (current.OwnMethods.ContainsKey(n)
+                        || current.OwnMethods.ContainsKey("get:" + n)
+                        || current.OwnMethods.ContainsKey("set:" + n)))
+                {
+                    return false;
+                }
+            }
+            if (current.Base.Kind != WebLingoValueKind.Class) break;
+            current = Get<ClassObject>(current.Base, WebLingoValueKind.Class);
+        }
+        return true;
+    }
 
     /// <summary>The places a class's instances have: those its definition gave it, where its base's are their first, else its base's.</summary>
     private string[] LayoutOver(ClassObject target, string[]? declared)
@@ -429,18 +655,29 @@ public sealed class WebLingoHeap
     /// </summary>
     public bool TryGetPlace(WebLingoValue instance, int place, string name, out WebLingoValue value)
     {
-        if (_objects[instance.Handle] is InstanceObject fields) return fields.TryGetPlace(place, name, out value);
+        if (_nodes[instance.Handle] is InstanceObject fields) return fields.TryGetPlace(place, name, out value);
         value = WebLingoValue.Null;
         return false;
     }
 
     /// <summary>
     /// <c>SetField</c>'s field: an instance's at its place, where the instance has <paramref name="name"/> there and has
-    /// assigned it already, and no class made has been given a method or a property of such a field's name since; false
-    /// otherwise, the VM assigning it by its name then, as any other.
+    /// assigned it already (or is initializing a safe declared place without static/setter collisions), and no class made
+    /// has been given a method or a property of such a field's name since; false otherwise.
     /// </summary>
-    public bool TrySetPlace(WebLingoValue instance, int place, string name, WebLingoValue value) =>
-        !_placesShadowed && _objects[instance.Handle] is InstanceObject fields && fields.TrySetPlace(place, name, value);
+    public bool TrySetPlace(WebLingoValue instance, int place, string name, WebLingoValue value)
+    {
+        if (_placesShadowed || _nodes[instance.Handle] is not InstanceObject fields) return false;
+        if (fields.TrySetPlace(place, name, value)) return true;
+        if (!_staticShadowsPlace && _natives is null && fields.ClassObject is { PlaceSafe: true }
+            && Units + 1 <= _nextCollectionAt && Units + 1 <= _maxUnits
+            && fields.TryInitPlace(place, name, value))
+        {
+            Units++;
+            return true;
+        }
+        return false;
+    }
 
     private void MethodsChanged(ClassObject target, WebLingoValue classValue)
     {
@@ -778,7 +1015,8 @@ public sealed class WebLingoHeap
     public bool TryHoldAnew(WebLingoValue source, WebLingoValue value, out WebLingoValue result, out WebLingoRuntimeError? error)
     {
         var from = Get<InstanceObject>(source, WebLingoValueKind.Instance);
-        var made = new InstanceObject(from.Class, from.Layout) { Holds = true, Value = value, Definition = from.Definition };
+        var made = RentInstance(from.Class, from.ClassObject, from.LayoutInfo, holds: true);
+        made.Value = value;
         for (var i = 0; i < from.Count; i++)
         {
             var (name, field) = from.At(i);
@@ -862,6 +1100,7 @@ public sealed class WebLingoHeap
         target.StaticMethods.Remove(name);
         target.ClassMethods?.Remove(name);
         target.StaticFields.TryAdd(name, value);
+        ShadowsStatic(name);
         return TryGrow(target, before, out error);
     }
 
@@ -903,17 +1142,320 @@ public sealed class WebLingoHeap
         _roots.RemoveAt(_roots.Count - 1);
     }
 
-    public bool TryAllocateString(string text, out WebLingoValue value, out WebLingoRuntimeError? error) =>
-        TryAllocate(text, WebLingoValueKind.String, text.Length, out value, out error);
+    public bool TryAllocateString(string text, out WebLingoValue value, out WebLingoRuntimeError? error)
+    {
+        var units = text.Length + ObjectOverhead;
+        if (Units + units > _nextCollectionAt || Units + units > _maxUnits) Collect(null, WebLingoValue.Null, WebLingoValue.Null);
+        if (Units + units > _maxUnits)
+        {
+            value = WebLingoValue.Null;
+            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BudgetExceeded,
+                $"A string of {text.Length} characters does not fit in the memory this execution may use.");
+            return false;
+        }
+        var handle = AllocateSlot(WebLingoValueKind.String);
+        _strings[handle] = text;
+        _scalarCounts[handle] = -1;
+        Units += units;
+        value = WebLingoValue.FromHandle(WebLingoValueKind.String, handle);
+        error = null;
+        return true;
+    }
+
+    /// <summary>Formats <paramref name="number"/> as a base-10 ASCII string directly into the heap with O(1) scalar count.</summary>
+    public bool TryAllocateInt64String(long number, out WebLingoValue value, out WebLingoRuntimeError? error)
+    {
+        var pos = FormatInt64Into(_intBuffer, number);
+        var len = 24 - pos;
+        var units = (long)len + ObjectOverhead;
+        if (Units + units > _nextCollectionAt || Units + units > _maxUnits) Collect(null, WebLingoValue.Null, WebLingoValue.Null);
+        if (Units + units > _maxUnits)
+        {
+            value = WebLingoValue.Null;
+            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BudgetExceeded,
+                $"A string of {len} characters does not fit in the memory this execution may use.");
+            return false;
+        }
+        var text = new string(_intBuffer, pos, len);
+        var handle = AllocateSlot(WebLingoValueKind.String);
+        _strings[handle] = text;
+        _scalarCounts[handle] = len;
+        Units += units;
+        value = WebLingoValue.FromHandle(WebLingoValueKind.String, handle);
+        error = null;
+        return true;
+    }
+
+    /// <summary>Formats <paramref name="number"/> right-aligned into a 24-char buffer, returning the start index.</summary>
+    internal static int FormatInt64Into(char[] buf, long number)
+    {
+        var pos = 24;
+        if (number == 0)
+        {
+            buf[--pos] = '0';
+            return pos;
+        }
+        var negative = number < 0;
+        var u = negative ? unchecked((ulong)(0L - number)) : (ulong)number;
+        while (u >= 100)
+        {
+            var q = u / 100;
+            var r = (int)(u - q * 100);
+            u = q;
+            buf[--pos] = (char)('0' + (r % 10));
+            buf[--pos] = (char)('0' + (r / 10));
+        }
+        if (u >= 10)
+        {
+            var r = (int)u;
+            buf[--pos] = (char)('0' + (r % 10));
+            buf[--pos] = (char)('0' + (r / 10));
+        }
+        else
+        {
+            buf[--pos] = (char)('0' + (int)u);
+        }
+        if (negative) buf[--pos] = '-';
+        return pos;
+    }
+
+    /// <summary>Concatenates two heap strings directly, propagating O(1) BMP/ASCII scalar counts.</summary>
+    public bool TryAllocateStringConcat(WebLingoValue left, WebLingoValue right, out WebLingoValue value, out WebLingoRuntimeError? error)
+    {
+        var a = _strings[left.Handle]!;
+        var b = _strings[right.Handle]!;
+        var totalLen = a.Length + b.Length;
+        var units = (long)totalLen + ObjectOverhead;
+        if (Units + units > _nextCollectionAt || Units + units > _maxUnits)
+        {
+            Collect(null, left, right);
+            a = _strings[left.Handle]!;
+            b = _strings[right.Handle]!;
+        }
+        if (Units + units > _maxUnits)
+        {
+            value = WebLingoValue.Null;
+            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BudgetExceeded,
+                $"A string of {totalLen} characters does not fit in the memory this execution may use.");
+            return false;
+        }
+        var combined = a + b;
+        var handle = AllocateSlot(WebLingoValueKind.String);
+        _strings[handle] = combined;
+        _scalarCounts[handle] = _scalarCounts[left.Handle] == a.Length && _scalarCounts[right.Handle] == b.Length ? totalLen : -1;
+        Units += units;
+        value = WebLingoValue.FromHandle(WebLingoValueKind.String, handle);
+        error = null;
+        return true;
+    }
+
+    /// <summary>Ordinal equality of two heap strings.</summary>
+    public bool StringEquals(WebLingoValue left, WebLingoValue right) =>
+        left.Handle == right.Handle || string.Equals(_strings[left.Handle]!, _strings[right.Handle]!, StringComparison.Ordinal);
+
+    /// <summary>Unicode scalar-value ordering of two heap strings.</summary>
+    public int CompareStrings(WebLingoValue left, WebLingoValue right) =>
+        left.Handle == right.Handle ? 0 : WebLingoOperators.CompareStrings(_strings[left.Handle]!, _strings[right.Handle]!);
+
+    /// <summary>Ordinal substring check on two heap strings without cross-DLL StringComparison dispatch.</summary>
+    public bool StringContains(WebLingoValue haystack, WebLingoValue needle)
+    {
+        var s = _strings[haystack.Handle]!;
+        var sub = _strings[needle.Handle]!;
+        var subLen = sub.Length;
+        if (subLen == 0) return true;
+        var limit = s.Length - subLen;
+        if (limit < 0) return false;
+        var first = sub[0];
+        if (subLen == 1)
+        {
+            for (var i = 0; i <= limit; i++)
+                if (s[i] == first) return true;
+            return false;
+        }
+        var second = sub[1];
+        for (var i = 0; i <= limit; i++)
+        {
+            if (s[i] == first && s[i + 1] == second)
+            {
+                var match = true;
+                for (var j = 2; j < subLen; j++)
+                {
+                    if (s[i + j] != sub[j]) { match = false; break; }
+                }
+                if (match) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Returns the number of elements in a heap array.</summary>
+    public int ArrayCount(WebLingoValue array) => Get<ArrayObject>(array, WebLingoValueKind.Array).Length;
+
+    /// <summary>Copies an array's elements into <paramref name="destination"/> without materializing a <see cref="List{T}"/>.</summary>
+    public void CopyArrayTo(WebLingoValue array, WebLingoValue[] destination, int destinationIndex)
+    {
+        var arr = Get<ArrayObject>(array, WebLingoValueKind.Array);
+        if (arr.List is null)
+        {
+            if (arr.Count > 0) Array.Copy(arr.Items!, 0, destination, destinationIndex, arr.Count);
+        }
+        else
+        {
+            arr.List.CopyTo(destination, destinationIndex);
+        }
+    }
+
+    /// <summary>Unchecked fast array element count for callers that already verified <c>Array</c> kind.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int ArrayCountFast(WebLingoValue array)
+    {
+        var arr = (ArrayObject)_nodes[array.Handle]!;
+        return arr.List is null ? arr.Count : ArrayCountListSlow(arr);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ArrayCountListSlow(ArrayObject arr) => arr.List!.Count;
+
+    /// <summary>Unchecked fast map entry count for callers that already verified <c>Map</c> kind.</summary>
+    public int MapCountFast(WebLingoValue map) => ((MapObject)_nodes[map.Handle]!).Count;
+
+    /// <summary>Unchecked fast string scalar count for callers that already verified <c>String</c> kind.</summary>
+    public long ScalarCountFast(WebLingoValue value)
+    {
+        var handle = value.Handle;
+        var count = _scalarCounts[handle];
+        if (count >= 0) return count;
+        return _scalarCounts[handle] = (int)WebLingoMembers.ScalarCount(_strings[handle]!);
+    }
+
+    /// <summary>Fast in-bounds array read for plain arrays without List indirection or WebLingoMembers dispatch.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetArrayIndex(WebLingoValue array, long index, out WebLingoValue value)
+    {
+        var arr = (ArrayObject)_nodes[array.Handle]!;
+        if (arr.List is null)
+        {
+            if ((ulong)index < (ulong)arr.Count)
+            {
+                value = arr.Items![(int)index];
+                return true;
+            }
+            value = WebLingoValue.Null;
+            return false;
+        }
+        return TryGetArrayIndexListSlow(arr, index, out value);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryGetArrayIndexListSlow(ArrayObject arr, long index, out WebLingoValue value)
+    {
+        if ((ulong)index < (ulong)arr.List!.Count)
+        {
+            value = arr.List[(int)index];
+            return true;
+        }
+        value = WebLingoValue.Null;
+        return false;
+    }
+
+    /// <summary>Fast in-bounds array write for plain arrays without List indirection or WebLingoMembers dispatch.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TrySetArrayIndex(WebLingoValue array, long index, WebLingoValue value)
+    {
+        var arr = (ArrayObject)_nodes[array.Handle]!;
+        if (arr.List is null)
+        {
+            if ((ulong)index < (ulong)arr.Count)
+            {
+                arr.Items![(int)index] = value;
+                return true;
+            }
+            return false;
+        }
+        return TrySetArrayIndexListSlow(arr, index, value);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TrySetArrayIndexListSlow(ArrayObject arr, long index, WebLingoValue value)
+    {
+        if ((ulong)index < (ulong)arr.List!.Count)
+        {
+            arr.List[(int)index] = value;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Fast push for plain arrays without List indirection or WebLingoMembers dispatch.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryPushArray(WebLingoValue array, WebLingoValue value, out WebLingoRuntimeError? error)
+    {
+        if (Units + 1 <= _nextCollectionAt && Units + 1 <= _maxUnits)
+        {
+            var arr = (ArrayObject)_nodes[array.Handle]!;
+            if (arr.List is null)
+            {
+                arr.AddDirect(value);
+                Units++;
+                error = null;
+                return true;
+            }
+        }
+        return TryAddToArray(array, value, out error);
+    }
+
+    /// <summary>Fast string-key lookup for plain maps with last-key cache (zero re-hash after Map.has).</summary>
+    public bool TryGetMapString(WebLingoValue map, WebLingoValue key, out WebLingoValue value)
+    {
+        var entries = (MapObject)_nodes[map.Handle]!;
+        var keyHandle = key.Handle;
+        if (entries.TryGetLastHit(keyHandle, CollectionCount, out value)) return true;
+        return entries.TryGetStringCached(_strings[keyHandle]!, keyHandle, CollectionCount, out value);
+    }
+
+    /// <summary>Fast string-key write for plain maps without WebLingoMembers dispatch or double hashing.</summary>
+    public bool TrySetMapString(WebLingoValue map, WebLingoValue key, WebLingoValue value, out WebLingoRuntimeError? error)
+    {
+        var entries = (MapObject)_nodes[map.Handle]!;
+        var keyHandle = key.Handle;
+        var text = _strings[keyHandle]!;
+        if (entries.TryUpdateString(text, value, out var hash))
+        {
+            error = null;
+            return true;
+        }
+        if (Units + 1 <= _nextCollectionAt && Units + 1 <= _maxUnits)
+        {
+            entries.AddNewStringWithHash(text, key, value, hash);
+            Units++;
+            error = null;
+            return true;
+        }
+        if (!TryReserve(1, key, value, out error)) return false;
+        entries.AddNewStringWithHash(_strings[key.Handle]!, key, value, hash);
+        Units++;
+        return true;
+    }
+
+    /// <summary>Returns whether a map contains the given string key, priming its last-key cache for an immediate read.</summary>
+    public bool MapHasString(WebLingoValue map, WebLingoValue key)
+    {
+        var entries = (MapObject)_nodes[map.Handle]!;
+        var keyHandle = key.Handle;
+        return entries.TryGetStringCached(_strings[keyHandle]!, keyHandle, CollectionCount, out _);
+    }
 
     /// <summary>The text of a string value of this heap.</summary>
-    public string GetString(WebLingoValue value) => Get<string>(value, WebLingoValueKind.String);
+    public string GetString(WebLingoValue value)
+    {
+        if (value.Kind != WebLingoValueKind.String) throw new ArgumentException($"The value is not a {WebLingoValueKind.String}.", nameof(value));
+        return _strings[value.Handle] ?? throw new InvalidOperationException("The object was collected while in use.");
+    }
 
-    // Each string's count of Unicode scalar values, by its handle, -1 until it is first counted; and, for a string with a
-    // surrogate pair, where each of its scalar values starts, made the first time a position in it is asked for: so that
-    // a string's length, its indexing and its slices take constant time after the first (the task "Indexing a String in
-    // Constant Time"). A string without a surrogate pair, most strings, needs no table, each scalar value one UTF-16 unit.
-    private readonly List<int> _scalars = [];
+    // Each string's count of Unicode scalar values is kept in _scalarCounts[handle] (-1 until counted, or set at
+    // allocation time for known ASCII/BMP strings); and, for a string with a surrogate pair, where each of its scalar
+    // values starts, made the first time a position in it is asked for.
     private Dictionary<int, int[]>? _starts;
 
     /// <summary>
@@ -922,12 +1464,12 @@ public sealed class WebLingoHeap
     /// </summary>
     public long ScalarCount(WebLingoValue value)
     {
-        var text = GetString(value);
+        if (value.Kind != WebLingoValueKind.String) throw new ArgumentException($"The value is not a {WebLingoValueKind.String}.", nameof(value));
         var handle = value.Handle;
-        while (_scalars.Count <= handle) _scalars.Add(-1);
-        var count = _scalars[handle];
-        if (count < 0) _scalars[handle] = count = (int)WebLingoMembers.ScalarCount(text);
-        return count;
+        var count = _scalarCounts[handle];
+        if (count >= 0) return count;
+        var text = _strings[handle] ?? throw new InvalidOperationException("The object was collected while in use.");
+        return _scalarCounts[handle] = (int)WebLingoMembers.ScalarCount(text);
     }
 
     /// <summary>
@@ -982,8 +1524,24 @@ public sealed class WebLingoHeap
     /// New bytes (section 3.2, "Bytes"), holding <paramref name="data"/>, which the heap keeps and nothing may change after:
     /// immutable, as a string is. They take a unit for every eight bytes.
     /// </summary>
-    public bool TryAllocateBytes(byte[] data, out WebLingoValue value, out WebLingoRuntimeError? error) =>
-        TryAllocate(data, WebLingoValueKind.Bytes, ByteContentUnits(data.Length), out value, out error);
+    public bool TryAllocateBytes(byte[] data, out WebLingoValue value, out WebLingoRuntimeError? error)
+    {
+        var units = ByteContentUnits(data.Length) + ObjectOverhead;
+        if (Units + units > _nextCollectionAt || Units + units > _maxUnits) Collect(null, WebLingoValue.Null, WebLingoValue.Null);
+        if (Units + units > _maxUnits)
+        {
+            value = WebLingoValue.Null;
+            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BudgetExceeded,
+                $"{data.Length} bytes do not fit in the memory this execution may use.");
+            return false;
+        }
+        var handle = AllocateSlot(WebLingoValueKind.Bytes);
+        _bytes[handle] = data;
+        Units += units;
+        value = WebLingoValue.FromHandle(WebLingoValueKind.Bytes, handle);
+        error = null;
+        return true;
+    }
 
     /// <summary>Checks whether bytes of this length can be allocated, collecting if necessary, without allocating them.</summary>
     public bool TryFitBytes(int length, out WebLingoRuntimeError? error) =>
@@ -1059,6 +1617,12 @@ public sealed class WebLingoHeap
     /// <c>x</c> and <c>n</c>, each once, its culture the invariant one, never compiled to CLR code; WL3001 for a pattern
     /// or a flag that is not one.
     /// </summary>
+#if NATIVE_CSHARP
+    private static readonly object s_regexCacheGate = new();
+    private static readonly Dictionary<(string Pattern, int Options, long TimeoutTicks), System.Text.RegularExpressions.Regex> s_regexCache = new();
+    private const int MaxCachedRegexes = 256;
+#endif
+
     public bool TryAllocateRegex(string pattern, string flags, out WebLingoValue result, out WebLingoRuntimeError? error)
     {
         result = WebLingoValue.Null;
@@ -1082,18 +1646,45 @@ public sealed class WebLingoHeap
             }
             options |= option;
         }
-        System.Text.RegularExpressions.Regex regex;
-        try
+        System.Text.RegularExpressions.Regex? regex = null;
+        var cached = false;
+#if NATIVE_CSHARP
+        var key = (pattern, (int)options, _regexTimeout.Ticks);
+        lock (s_regexCacheGate)
         {
-            regex = new System.Text.RegularExpressions.Regex(pattern, options, _regexTimeout);
+            cached = s_regexCache.TryGetValue(key, out regex);
         }
-        catch (ArgumentException exception)
+#endif
+        if (!cached)
         {
-            error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation,
-                $"/{pattern}/ is not a regular expression: {exception.Message}");
-            return false;
+            try
+            {
+                regex = new System.Text.RegularExpressions.Regex(pattern, options, _regexTimeout);
+            }
+            catch (ArgumentException exception)
+            {
+                error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation,
+                    $"/{pattern}/ is not a regular expression: {exception.Message}");
+                return false;
+            }
+#if NATIVE_CSHARP
+            lock (s_regexCacheGate)
+            {
+                if (s_regexCache.TryGetValue(key, out var existing))
+                {
+                    regex.Free();
+                    regex = existing;
+                    cached = true;
+                }
+                else if (s_regexCache.Count < MaxCachedRegexes)
+                {
+                    s_regexCache[key] = regex;
+                    cached = true;
+                }
+            }
+#endif
         }
-        return TryAllocate(new RegexObject(regex, pattern, flags), WebLingoValueKind.Regex, pattern.Length + flags.Length, out result, out error);
+        return TryAllocate(new RegexObject(regex!, pattern, flags, cached), WebLingoValueKind.Regex, pattern.Length + flags.Length, out result, out error);
     }
 
     /// <summary>A regular expression's engine, and the pattern and the flags it was made of.</summary>
@@ -1124,15 +1715,16 @@ public sealed class WebLingoHeap
         return TryAllocateRegex(GetString(pattern), count == 2 ? GetString(flags) : "", out result, out error);
     }
 
-    private sealed class RegexObject(System.Text.RegularExpressions.Regex regex, string pattern, string flags)
+    private sealed class RegexObject(System.Text.RegularExpressions.Regex regex, string pattern, string flags, bool cached) : WebLingoHeapNode
     {
         public System.Text.RegularExpressions.Regex Regex { get; } = regex;
         public string Pattern { get; } = pattern;
         public string Flags { get; } = flags;
+        public bool Cached { get; } = cached;
     }
 
     /// <summary>A <c>BytesBuilder</c>'s buffer, of which its first <see cref="Count"/> bytes are its own.</summary>
-    private sealed class BytesBuilderObject
+    private sealed class BytesBuilderObject : WebLingoHeapNode
     {
         public const int FirstCapacity = 64;
         public byte[] Buffer = new byte[FirstCapacity];
@@ -1140,17 +1732,21 @@ public sealed class WebLingoHeap
     }
 
     /// <summary>A decimal, which the heap holds as an object of its own.</summary>
-    private sealed class DecimalObject(decimal value)
+    private sealed class DecimalObject(decimal value) : WebLingoHeapNode
     {
         public decimal Value { get; } = value;
     }
 
     /// <summary>The bytes a bytes value of this heap holds, which nothing may change.</summary>
-    public byte[] GetBytes(WebLingoValue value) => Get<byte[]>(value, WebLingoValueKind.Bytes);
+    public byte[] GetBytes(WebLingoValue value)
+    {
+        if (value.Kind != WebLingoValueKind.Bytes) throw new ArgumentException($"The value is not a {WebLingoValueKind.Bytes}.", nameof(value));
+        return _bytes[value.Handle] ?? throw new InvalidOperationException("The object was collected while in use.");
+    }
 
     /// <summary>A new cell, holding <paramref name="value"/> if <paramref name="hasValue"/>, else nothing yet.</summary>
     public bool TryAllocateCell(WebLingoValue value, bool hasValue, out WebLingoValue cell, out WebLingoRuntimeError? error) =>
-        TryAllocate(new Cell { Value = value, HasValue = hasValue }, WebLingoValueKind.Cell, 0, out cell, out error);
+        TryAllocate(RentCell(value, hasValue), WebLingoValueKind.Cell, 0, out cell, out error);
 
     /// <summary>The cell's value; false if it has none yet, which a hoisted function can meet (section 3.5).</summary>
     public bool TryReadCell(WebLingoValue cell, out WebLingoValue value)
@@ -1168,8 +1764,16 @@ public sealed class WebLingoHeap
     }
 
     /// <summary>A closure of the module's function <paramref name="function"/>, sharing the given cells.</summary>
-    public bool TryAllocateClosure(int function, WebLingoValue[] cells, out WebLingoValue closure, out WebLingoRuntimeError? error) =>
-        TryAllocate(new Closure(function, cells), WebLingoValueKind.Function, cells.Length, out closure, out error);
+    public bool TryAllocateClosure(int function, WebLingoValue[] cells, out WebLingoValue closure, out WebLingoRuntimeError? error)
+    {
+        if (!TryAllocate(RentClosure(function, cells), WebLingoValueKind.Function, cells.Length, out closure, out error)) return false;
+        var handle = closure.Handle;
+        _closureFunc[handle] = function;
+        _closureCell0[handle] = cells.Length > 0 && cells[0].Kind == WebLingoValueKind.Cell
+            ? _nodes[cells[0].Handle] as Cell
+            : null;
+        return true;
+    }
 
     /// <summary>A closure's function index and captured cells.</summary>
     public (int Function, WebLingoValue[] Cells) GetClosure(WebLingoValue value)
@@ -1178,23 +1782,80 @@ public sealed class WebLingoHeap
         return (closure.Function, closure.Cells);
     }
 
+    /// <summary>A closure's function index without touching its captured cells array.</summary>
+    public int GetClosureFunction(WebLingoValue value) => Get<Closure>(value, WebLingoValueKind.Function).Function;
+
+    /// <summary>Unchecked O(1) closure function index for callers that already verified <c>Function</c> kind.</summary>
+    public int GetClosureFunctionFast(WebLingoValue value) => _closureFunc[value.Handle];
+
+    /// <summary>A closure's captured cell at <paramref name="index"/> without copying its cells array.</summary>
+    public WebLingoValue GetClosureCell(WebLingoValue closure, int index) =>
+        Get<Closure>(closure, WebLingoValueKind.Function).Cells[index];
+
+    /// <summary>Reads a cell captured by <paramref name="closure"/> at <paramref name="index"/> without copying its cells array.</summary>
+    public bool TryReadClosureCell(WebLingoValue closure, int index, out WebLingoValue value)
+    {
+        var target = Get<Closure>(closure, WebLingoValueKind.Function);
+        return TryReadCell(target.Cells[index], out value);
+    }
+
+    /// <summary>Unchecked O(1) capture read bypassing <c>Closure</c>/<c>Cells[]</c> indirection for capture 0.</summary>
+    public bool TryReadClosureCellFast(WebLingoValue closure, int index, out WebLingoValue value)
+    {
+        if (index == 0)
+        {
+            var c0 = _closureCell0[closure.Handle];
+            if (c0 is not null)
+            {
+                value = c0.Value;
+                return c0.HasValue;
+            }
+        }
+        return TryReadClosureCell(closure, index, out value);
+    }
+
+    /// <summary>Writes a cell captured by <paramref name="closure"/> at <paramref name="index"/> without copying its cells array.</summary>
+    public void WriteClosureCell(WebLingoValue closure, int index, WebLingoValue value)
+    {
+        var target = Get<Closure>(closure, WebLingoValueKind.Function);
+        WriteCell(target.Cells[index], value);
+    }
+
+    /// <summary>Unchecked O(1) capture write bypassing <c>Closure</c>/<c>Cells[]</c> indirection for capture 0.</summary>
+    public void WriteClosureCellFast(WebLingoValue closure, int index, WebLingoValue value)
+    {
+        if (index == 0)
+        {
+            var c0 = _closureCell0[closure.Handle];
+            if (c0 is not null)
+            {
+                c0.Value = value;
+                c0.HasValue = true;
+                return;
+            }
+        }
+        WriteClosureCell(closure, index, value);
+    }
+
     /// <summary>A new array of the <paramref name="count"/> values from <paramref name="values"/>[<paramref name="first"/>] on.</summary>
     public bool TryAllocateArray(WebLingoValue[] values, int first, int count, out WebLingoValue array, out WebLingoRuntimeError? error)
     {
-        var elements = new List<WebLingoValue>(count);
-        for (var i = 0; i < count; i++) elements.Add(values[first + i]);
-        return TryAllocate(new ArrayObject(elements), WebLingoValueKind.Array, count, out array, out error);
+        var made = RentArray(null, count);
+        if (count > 0) Array.Copy(values, first, made.Items!, 0, count);
+        made.Count = count;
+        return TryAllocate(made, WebLingoValueKind.Array, count, out array, out error);
     }
 
     /// <summary>An array's elements, which its owner may read and replace, but grows only by <see cref="TryAddToArray"/>.</summary>
-    public List<WebLingoValue> GetArray(WebLingoValue value) => Get<ArrayObject>(value, WebLingoValueKind.Array).Elements;
+    public List<WebLingoValue> GetArray(WebLingoValue value) => Get<ArrayObject>(value, WebLingoValueKind.Array).MaterializeList();
 
     /// <summary>Adds a value at the end of an array: one more unit, within the budget (WL3003).</summary>
     public bool TryAddToArray(WebLingoValue array, WebLingoValue value, out WebLingoRuntimeError? error)
     {
-        var elements = GetArray(array);
+        var arr = Get<ArrayObject>(array, WebLingoValueKind.Array);
         if (!TryReserve(1, value, WebLingoValue.Null, out error)) return false;
-        elements.Add(value);
+        if (arr.List is null) arr.AddDirect(value);
+        else arr.List.Add(value);
         Units++;
         return true;
     }
@@ -1222,9 +1883,16 @@ public sealed class WebLingoHeap
 
     public WebLingoValue RemoveLastOfArray(WebLingoValue array)
     {
-        var elements = GetArray(array);
-        var last = elements[^1];
-        elements.RemoveAt(elements.Count - 1);
+        var arr = Get<ArrayObject>(array, WebLingoValueKind.Array);
+        if (arr.List is null)
+        {
+            var lastDirect = arr.Items![--arr.Count];
+            arr.Items[arr.Count] = default;
+            Units--;
+            return lastDirect;
+        }
+        var last = arr.List[^1];
+        arr.List.RemoveAt(arr.List.Count - 1);
         Units--;
         return last;
     }
@@ -1235,15 +1903,23 @@ public sealed class WebLingoHeap
     /// </summary>
     public bool TryAllocateMap(WebLingoValue[] values, int first, int count, out WebLingoValue map, out WebLingoRuntimeError? error)
     {
-        var entries = new MapObject();
+        var entries = RentMap(null);
         for (var i = 0; i < count; i++)
         {
-            if (!TryKey(values[first + 2 * i], out var key, out error))
+            var keyVal = values[first + 2 * i];
+            var val = values[first + 2 * i + 1];
+            if (keyVal.Kind == WebLingoValueKind.String)
             {
+                entries.SetString(GetString(keyVal), keyVal, val);
+                continue;
+            }
+            if (!TryKey(keyVal, out var key, out error))
+            {
+                RecycleMap(entries);
                 map = WebLingoValue.Null;
                 return false;
             }
-            entries.Set(key, values[first + 2 * i], values[first + 2 * i + 1]);
+            entries.Set(key, keyVal, val);
         }
         return TryAllocate(entries, WebLingoValueKind.Map, entries.Count, out map, out error);
     }
@@ -1308,7 +1984,10 @@ public sealed class WebLingoHeap
         {
             target.Changed = true; // A base given anew: its methods are no longer its definition's alone.
             target.LayoutDefinition = ReferenceEquals(target.Layout, target.DeclaredLayout) ? target.Definition : null;
+            target.LayoutDefinitionId = ReferenceEquals(target.Layout, target.DeclaredLayout) ? target.DefinitionId : 0;
         }
+        target.LayoutInfo = MakeLayoutDescriptor(target.Layout, target.LayoutDefinition, target.LayoutDefinitionId);
+        target.PlaceSafe = false;
         baseObject.HasSubclasses = true;
         Regather(target);
     }
@@ -1359,6 +2038,7 @@ public sealed class WebLingoHeap
             if (target.StaticMethods.Remove(name))
             {
                 target.StaticFields[name] = value;
+                ShadowsStatic(name);
                 return true;
             }
             current = target.Base;
@@ -1376,6 +2056,7 @@ public sealed class WebLingoHeap
         var before = Size(target);
         target.StaticMethods.Remove(name);
         target.StaticFields[name] = value;
+        ShadowsStatic(name);
         (target.Constants ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
         var grown = Size(target) - before;
         if (!TryReserve(grown, out error)) return false;
@@ -1692,6 +2373,44 @@ public sealed class WebLingoHeap
     }
 
     /// <summary>A new instance of a class, without fields yet.</summary>
+    /// <summary>
+    /// Single-lookup <c>new Class(...)</c> fast path: checks plain-value classes, allocates the instance, and resolves
+    /// the constructor in one class lookup instead of three.
+    /// </summary>
+    public bool TryAllocateClassInstance(WebLingoValue classValue, int argCount, out WebLingoValue instance,
+        out WebLingoValue constructor, out bool isPlainValue, out WebLingoRuntimeError? error)
+    {
+        var classObject = (ClassObject)_nodes[classValue.Handle]!;
+        if (classObject.IsValueClass && !(classObject.Holds == WebLingoValueKind.Function && argCount == 0))
+        {
+            instance = WebLingoValue.Null;
+            constructor = WebLingoValue.Null;
+            isPlainValue = true;
+            error = null;
+            return true;
+        }
+        isPlainValue = false;
+        if (!classObject.Sealed && classObject.Makes == WebLingoValueKind.Instance)
+        {
+            constructor = classObject.DefaultConstructor ? ConstructorFor(classValue) : classObject.Constructor;
+            var inst = RentInstance(classValue, classObject, classObject.LayoutInfo, holds: classObject.Holds != WebLingoValueKind.Null);
+            if (Units + ObjectOverhead <= _nextCollectionAt && Units + ObjectOverhead <= _maxUnits)
+            {
+                var handle = AllocateSlot(WebLingoValueKind.Instance);
+                _nodes[handle] = inst;
+                Units += ObjectOverhead;
+                instance = WebLingoValue.FromHandle(WebLingoValueKind.Instance, handle);
+                error = null;
+                return true;
+            }
+            return TryAllocate(inst, WebLingoValueKind.Instance, 0, out instance, out error);
+        }
+        constructor = WebLingoValue.Null;
+        if (!TryAllocateInstance(classValue, out instance, out error)) return false;
+        constructor = ConstructorFor(classValue);
+        return true;
+    }
+
     public bool TryAllocateInstance(WebLingoValue classValue, out WebLingoValue instance, out WebLingoRuntimeError? error)
     {
         var classObject = Get<ClassObject>(classValue, WebLingoValueKind.Class);
@@ -1704,23 +2423,20 @@ public sealed class WebLingoHeap
         // A class extending Array, Map, Set, Module or Task makes a value of that kind, with an instance's fields; Array,
         // Map and Set themselves, a plain one; any other class, an instance alone, made once.
         var own = classObject.IsCollectionClass || classObject.Makes is not (WebLingoValueKind.Array or WebLingoValueKind.Map
-            or WebLingoValueKind.Set or WebLingoValueKind.Module or WebLingoValueKind.Task) ? null : new InstanceObject(classValue, classObject.Layout);
-        if (own is not null) own.Definition = classObject.LayoutDefinition;
+            or WebLingoValueKind.Set or WebLingoValueKind.Module or WebLingoValueKind.Task)
+            ? null : RentInstance(classValue, classObject, classObject.LayoutInfo, holds: false);
         return classObject.Makes switch
         {
             WebLingoValueKind.Array =>
-                TryAllocate(new ArrayObject([]) { Instance = own }, WebLingoValueKind.Array, 0, out instance, out error, own is not null),
+                TryAllocate(RentArray(own, 0), WebLingoValueKind.Array, 0, out instance, out error, own is not null),
             WebLingoValueKind.Map or WebLingoValueKind.Set =>
-                TryAllocate(new MapObject { Instance = own }, classObject.Makes, 0, out instance, out error, own is not null),
+                TryAllocate(RentMap(own), classObject.Makes, 0, out instance, out error, own is not null),
             WebLingoValueKind.Class => TryAllocateMetaclassInstance(classValue, out instance, out error),
             WebLingoValueKind.Module =>
                 TryAllocate(new ModuleObject("") { Instance = own }, WebLingoValueKind.Module, 0, out instance, out error, own is not null),
             WebLingoValueKind.Task =>
                 TryAllocate(new WebLingoTask { ByHand = true, Instance = own }, WebLingoValueKind.Task, 2, out instance, out error, own is not null),
-            _ => TryAllocate(new InstanceObject(classValue, classObject.Layout)
-                {
-                    Holds = classObject.Holds != WebLingoValueKind.Null, Definition = classObject.LayoutDefinition
-                },
+            _ => TryAllocate(RentInstance(classValue, classObject, classObject.LayoutInfo, holds: classObject.Holds != WebLingoValueKind.Null),
                 WebLingoValueKind.Instance, 0, out instance, out error)
         };
     }
@@ -1749,7 +2465,7 @@ public sealed class WebLingoHeap
     /// <summary>Marks an instance as a native class's own: false for any other value, or one another native class marked.</summary>
     internal bool TryMarkNative(WebLingoValue value, object nativeClass)
     {
-        if (value.Kind != WebLingoValueKind.Instance || _objects[value.Handle] is not InstanceObject) return false;
+        if (value.Kind != WebLingoValueKind.Instance || _nodes[value.Handle] is not InstanceObject) return false;
         _natives ??= [];
         if (_natives.TryGetValue(value.Handle, out var native)) return ReferenceEquals(native.Class, nativeClass);
         _natives.Add(value.Handle, new NativeState(nativeClass));
@@ -1791,6 +2507,99 @@ public sealed class WebLingoHeap
     {
         if (_natives is null) return;
         foreach (var native in _natives.Values) DisposeHostObject(native);
+    }
+
+    private bool _released;
+
+    /// <summary>
+    /// Releases all remaining host objects, frees every live VM heap object, and frees this heap's own internal
+    /// collections once an execution has ended.
+    /// </summary>
+    public void ReleaseAll()
+    {
+        if (_released) return;
+        _released = true;
+        if (_natives is not null)
+        {
+            var nativeList = new List<NativeState>(_natives.Count);
+            foreach (var native in _natives.Values)
+            {
+                DisposeHostObject(native);
+                nativeList.Add(native);
+            }
+            _natives.Free();
+            _natives = null;
+            for (var i = 0; i < nativeList.Count; i++) nativeList[i].Free();
+            nativeList.Free();
+        }
+        for (var handle = 0; handle < _objectCount; handle++)
+        {
+            if (_slotKinds[handle] != 0) SweepSlot(handle, releaseOnly: true);
+        }
+        Array.Clear(_closureCell0, 0, _objectCount);
+        for (var i = 0; i < _instancePoolCount; i++)
+        {
+            var inst = _instancePool[i]!;
+            _instancePool[i] = null;
+            FreeInstanceObject(inst);
+        }
+        _instancePoolCount = 0;
+        for (var i = 0; i < _mapPoolCount; i++)
+        {
+            var map = _mapPool[i]!;
+            _mapPool[i] = null;
+            map.FreeInternal();
+            map.Free();
+        }
+        _mapPoolCount = 0;
+        for (var i = 0; i < _arrayPoolCount; i++)
+        {
+            var arr = _arrayPool[i]!;
+            _arrayPool[i] = null;
+            arr.FreeInternal();
+            arr.Free();
+        }
+        _arrayPoolCount = 0;
+        for (var i = 0; i < _cellPoolCount; i++)
+        {
+            var cell = _cellPool[i]!;
+            _cellPool[i] = null;
+            cell.Free();
+        }
+        _cellPoolCount = 0;
+        for (var i = 0; i < _closurePoolCount; i++)
+        {
+            var closure = _closurePool[i]!;
+            _closurePool[i] = null;
+            closure.Free();
+        }
+        _closurePoolCount = 0;
+        for (var i = 0; i < _boundPoolCount; i++)
+        {
+            var bound = _boundPool[i]!;
+            _boundPool[i] = null;
+            bound.Free();
+        }
+        _boundPoolCount = 0;
+        for (var i = 0; i < _layoutDescriptors.Count; i++) _layoutDescriptors[i].Free();
+        _layoutDescriptors.Free();
+        _frameArrays.Free();
+        _scheduledRoots.Free();
+        _roots.Free();
+        _listRoots.Free();
+        _lastingRoots.Free();
+        if (_nativeClassValues is not null)
+        {
+            _nativeClassValues.Free();
+            _nativeClassValues = null;
+        }
+        _placed.Free();
+        _nameIds.Free();
+        if (_starts is not null)
+        {
+            _starts.Free();
+            _starts = null;
+        }
     }
 
     /// <summary>
@@ -1869,7 +2678,7 @@ public sealed class WebLingoHeap
     /// </summary>
     public bool TryAllocateBoundMethod(WebLingoValue instance, WebLingoValue closure, out WebLingoValue bound, out WebLingoRuntimeError? error,
         bool disposes = false) =>
-        TryAllocate(new BoundMethodObject(instance, closure, disposes), WebLingoValueKind.BoundMethod, 2, out bound, out error);
+        TryAllocate(RentBoundMethod(instance, closure, disposes), WebLingoValueKind.BoundMethod, 2, out bound, out error);
 
     /// <summary>Whether a bound method is an instance's <c>dispose</c>, whose call disposes it (section 3.7).</summary>
     public bool IsDisposal(WebLingoValue bound) => Get<BoundMethodObject>(bound, WebLingoValueKind.BoundMethod).Disposes;
@@ -1883,15 +2692,22 @@ public sealed class WebLingoHeap
     /// <summary>A new set of the <paramref name="count"/> values from <paramref name="values"/>[<paramref name="first"/>] on.</summary>
     public bool TryAllocateSet(WebLingoValue[] values, int first, int count, out WebLingoValue set, out WebLingoRuntimeError? error)
     {
-        var entries = new MapObject();
+        var entries = RentMap(null);
         for (var i = 0; i < count; i++)
         {
-            if (!TryKey(values[first + i], out var key, out error, inSet: true))
+            var val = values[first + i];
+            if (val.Kind == WebLingoValueKind.String)
             {
+                entries.SetString(GetString(val), val, WebLingoValue.Null);
+                continue;
+            }
+            if (!TryKey(val, out var key, out error, inSet: true))
+            {
+                RecycleMap(entries);
                 set = WebLingoValue.Null;
                 return false;
             }
-            entries.Set(key, values[first + i], WebLingoValue.Null);
+            entries.Set(key, val, WebLingoValue.Null);
         }
         return TryAllocate(entries, WebLingoValueKind.Set, entries.Count, out set, out error);
     }
@@ -1901,6 +2717,16 @@ public sealed class WebLingoHeap
     {
         added = false;
         var entries = Get<MapObject>(set, WebLingoValueKind.Set);
+        if (value.Kind == WebLingoValueKind.String)
+        {
+            var text = GetString(value);
+            if (entries.TryGetString(text, out _)) { error = null; return true; }
+            if (!TryReserve(1, value, WebLingoValue.Null, out error)) return false;
+            entries.AddNewString(text, value, WebLingoValue.Null);
+            Units++;
+            added = true;
+            return true;
+        }
         if (!TryKey(value, out var key, out error, inSet: true)) return false;
         if (entries.TryGet(key, out _)) return true;
         if (!TryReserve(1, value, WebLingoValue.Null, out error)) return false;
@@ -1913,6 +2739,12 @@ public sealed class WebLingoHeap
     /// <summary>Whether a set holds a value; WL3001 if the value cannot be in a set.</summary>
     public bool TryFindInSet(WebLingoValue set, WebLingoValue value, out bool found, out WebLingoRuntimeError? error)
     {
+        if (value.Kind == WebLingoValueKind.String)
+        {
+            found = Get<MapObject>(set, WebLingoValueKind.Set).TryGetString(GetString(value), out _);
+            error = null;
+            return true;
+        }
         found = false;
         if (!TryKey(value, out var key, out error, inSet: true)) return false;
         found = Get<MapObject>(set, WebLingoValueKind.Set).TryGet(key, out _);
@@ -1922,6 +2754,13 @@ public sealed class WebLingoHeap
     /// <summary>Removes a value from a set, giving whether it was there.</summary>
     public bool TryRemoveFromSet(WebLingoValue set, WebLingoValue value, out bool removed, out WebLingoRuntimeError? error)
     {
+        if (value.Kind == WebLingoValueKind.String)
+        {
+            removed = Get<MapObject>(set, WebLingoValueKind.Set).RemoveString(GetString(value));
+            if (removed) Units--;
+            error = null;
+            return true;
+        }
         removed = false;
         if (!TryKey(value, out var key, out error, inSet: true)) return false;
         removed = Get<MapObject>(set, WebLingoValueKind.Set).Remove(key);
@@ -1938,6 +2777,12 @@ public sealed class WebLingoHeap
     /// <summary>The map's value for the key: false if it has none; WL3001 if the value cannot be a key.</summary>
     public bool TryFindInMap(WebLingoValue map, WebLingoValue key, out WebLingoValue value, out bool found, out WebLingoRuntimeError? error)
     {
+        if (key.Kind == WebLingoValueKind.String)
+        {
+            found = Get<MapObject>(map, WebLingoValueKind.Map).TryGetString(GetString(key), out value);
+            error = null;
+            return true;
+        }
         value = WebLingoValue.Null;
         found = false;
         if (!TryKey(key, out var mapKey, out error)) return false;
@@ -1949,6 +2794,19 @@ public sealed class WebLingoHeap
     public bool TrySetInMap(WebLingoValue map, WebLingoValue key, WebLingoValue value, out WebLingoRuntimeError? error)
     {
         var entries = Get<MapObject>(map, WebLingoValueKind.Map);
+        if (key.Kind == WebLingoValueKind.String)
+        {
+            var text = GetString(key);
+            if (entries.TryUpdateString(text, value, out var hash))
+            {
+                error = null;
+                return true;
+            }
+            if (!TryReserve(1, key, value, out error)) return false;
+            entries.AddNewStringWithHash(GetString(key), key, value, hash);
+            Units++;
+            return true;
+        }
         if (!TryKey(key, out var mapKey, out error)) return false;
         if (entries.TryGet(mapKey, out _))
         {
@@ -1964,6 +2822,13 @@ public sealed class WebLingoHeap
     /// <summary>Removes the key's entry, giving whether there was one.</summary>
     public bool TryRemoveFromMap(WebLingoValue map, WebLingoValue key, out bool removed, out WebLingoRuntimeError? error)
     {
+        if (key.Kind == WebLingoValueKind.String)
+        {
+            removed = Get<MapObject>(map, WebLingoValueKind.Map).RemoveString(GetString(key));
+            if (removed) Units--;
+            error = null;
+            return true;
+        }
         removed = false;
         if (!TryKey(key, out var mapKey, out error)) return false;
         removed = Get<MapObject>(map, WebLingoValueKind.Map).Remove(mapKey);
@@ -2019,131 +2884,501 @@ public sealed class WebLingoHeap
     /// kept too, so that what a caller has just made, which no root holds yet, is not freed while it is stored (until
     /// 23 November 2026, it was, and its handle given to the next object made).
     /// </summary>
-    private void Collect(object? making, WebLingoValue kept, WebLingoValue alsoKept)
+    private void Collect(WebLingoHeapNode? making, WebLingoValue kept, WebLingoValue alsoKept)
     {
-        var marked = new bool[_objects.Count];
-        var pending = new Stack<int>();
-        Mark(kept, marked, pending);
-        Mark(alsoKept, marked, pending);
-        if (making is not null) MarkWithin(making, marked, pending);
-        foreach (var roots in _roots)
+        var count = _objectCount;
+        if (_marked.Length < count) _marked = new bool[Math.Max(count, _marked.Length * 2)];
+        else Array.Clear(_marked, 0, count);
+        var marked = _marked;
+        var pendingTop = 0;
+        Mark(kept, marked, ref pendingTop);
+        Mark(alsoKept, marked, ref pendingTop);
+        if (making is not null) MarkWithin(making, marked, ref pendingTop);
+        for (var r = 0; r < _roots.Count; r++)
         {
-            foreach (var value in roots) Mark(value, marked, pending);
+            var roots = _roots[r];
+            for (var i = 0; i < roots.Length; i++) Mark(roots[i], marked, ref pendingTop);
         }
-        foreach (var roots in _listRoots)
+        for (var r = 0; r < _listRoots.Count; r++)
         {
-            foreach (var value in roots) Mark(value, marked, pending);
+            var roots = _listRoots[r];
+            for (var i = 0; i < roots.Count; i++) Mark(roots[i], marked, ref pendingTop);
         }
-        foreach (var roots in _lastingRoots)
+        for (var r = 0; r < _lastingRoots.Count; r++)
         {
-            foreach (var value in roots) Mark(value, marked, pending);
+            var roots = _lastingRoots[r];
+            for (var i = 0; i < roots.Length; i++) Mark(roots[i], marked, ref pendingTop);
         }
         if (_nativeClassValues is not null)
         {
-            foreach (var value in _nativeClassValues.Values) Mark(value, marked, pending);
+            foreach (var value in _nativeClassValues.Values) Mark(value, marked, ref pendingTop);
         }
         if (Scheduler is not null)
         {
-            var scheduled = new List<WebLingoValue>();
-            Scheduler.CopyRoots(scheduled);
-            foreach (var value in scheduled) Mark(value, marked, pending);
+            _scheduledRoots.Clear();
+            Scheduler.CopyRoots(_scheduledRoots);
+            for (var i = 0; i < _scheduledRoots.Count; i++) Mark(_scheduledRoots[i], marked, ref pendingTop);
+            _scheduledRoots.Clear();
         }
         if (Frames is not null)
         {
-            var arrays = new List<WebLingoValue[]>();
-            Frames.AddRootArrays(arrays);
-            foreach (var roots in arrays)
+            _frameArrays.Clear();
+            Frames.AddRootArrays(_frameArrays);
+            for (var r = 0; r < _frameArrays.Count; r++)
             {
-                foreach (var value in roots) Mark(value, marked, pending);
+                var roots = _frameArrays[r];
+                for (var i = 0; i < roots.Length; i++) Mark(roots[i], marked, ref pendingTop);
             }
+            _frameArrays.Clear();
         }
-        while (pending.Count > 0) MarkWithin(_objects[pending.Pop()], marked, pending);
-        for (var handle = 0; handle < _objects.Count; handle++)
+        if (ValueFrames is not null)
         {
-            if (marked[handle] || _objects[handle] is not { } item) continue;
-            if (_natives is { Count: > 0 } && _natives.Remove(handle, out var native)) DisposeHostObject(native);
-            Units -= SizeOf(item);
-            if (item is string && handle < _scalars.Count)
+            _scheduledRoots.Clear();
+            ValueFrames.CopyRoots(_scheduledRoots);
+            for (var i = 0; i < _scheduledRoots.Count; i++) Mark(_scheduledRoots[i], marked, ref pendingTop);
+            _scheduledRoots.Clear();
+        }
+        while (pendingTop > 0)
+        {
+            var h = _pending[--pendingTop];
+            var node = _nodes[h];
+            if (node is not null) MarkWithin(node, marked, ref pendingTop);
+        }
+        for (var handle = 0; handle < count; handle++)
+        {
+            var kind = _slotKinds[handle];
+            if (marked[handle] || kind == 0) continue;
+            if (kind == (byte)WebLingoValueKind.String)
             {
-                _scalars[handle] = -1;
+                Units -= ObjectOverhead + _strings[handle]!.Length;
+                _slotKinds[handle] = 0;
+                _strings[handle] = null;
+                _scalarCounts[handle] = -1;
                 if (_starts is { Count: > 0 } && _starts.Remove(handle, out var starts)) Units -= starts.Length * 2L;
+                PushFree(handle);
+                continue;
             }
-            _objects[handle] = null;
-            _free.Push(handle);
+            if (kind == (byte)WebLingoValueKind.Instance)
+            {
+                var inst = (InstanceObject)_nodes[handle]!;
+                _slotKinds[handle] = 0;
+                _nodes[handle] = null;
+                if (_natives is { Count: > 0 } && _natives.Remove(handle, out var native))
+                {
+                    DisposeHostObject(native);
+                    native.Free();
+                }
+                Units -= ObjectOverhead + inst.Count;
+                RecycleInstance(inst);
+                PushFree(handle);
+                continue;
+            }
+            if (_natives is { Count: > 0 } && _natives.Remove(handle, out var otherNative))
+            {
+                DisposeHostObject(otherNative);
+                otherNative.Free();
+            }
+            Units -= SizeOfSlot(handle, kind);
+            SweepSlot(handle, releaseOnly: false);
+            PushFree(handle);
         }
         _nextCollectionAt = Math.Max(FirstCollectionAt, Units * 2);
         CollectionCount++;
     }
 
+    private void PushFree(int handle)
+    {
+        if (_freeCount == _freeStack.Length) Array.Resize(ref _freeStack, _freeStack.Length * 2);
+        _freeStack[_freeCount++] = handle;
+    }
+
+    /// <summary>
+    /// Clears slot <paramref name="handle"/> and either recycles its heap node into the per-heap pool or frees it.
+    /// </summary>
+    private void SweepSlot(int handle, bool releaseOnly)
+    {
+        var kind = _slotKinds[handle];
+        _slotKinds[handle] = 0;
+        if (kind == (byte)WebLingoValueKind.String)
+        {
+            _strings[handle] = null;
+            _scalarCounts[handle] = -1;
+            return;
+        }
+        if (kind == (byte)WebLingoValueKind.Bytes)
+        {
+            _bytes[handle] = null;
+            return;
+        }
+        var item = _nodes[handle];
+        _nodes[handle] = null;
+        if (item is null) return;
+        switch ((WebLingoValueKind)kind)
+        {
+            case WebLingoValueKind.Instance:
+            {
+                var instance = (InstanceObject)item;
+                if (releaseOnly) FreeInstanceObject(instance);
+                else RecycleInstance(instance);
+                return;
+            }
+            case WebLingoValueKind.Map:
+            case WebLingoValueKind.Set:
+            {
+                var map = (MapObject)item;
+                if (map.Instance is { } mapInst)
+                {
+                    map.Instance = null;
+                    if (releaseOnly) FreeInstanceObject(mapInst);
+                    else RecycleInstance(mapInst);
+                }
+                if (releaseOnly)
+                {
+                    map.FreeInternal();
+                    map.Free();
+                }
+                else RecycleMap(map);
+                return;
+            }
+            case WebLingoValueKind.Array:
+            {
+                var array = (ArrayObject)item;
+                if (array.Instance is { } arrayInst)
+                {
+                    array.Instance = null;
+                    if (releaseOnly) FreeInstanceObject(arrayInst);
+                    else RecycleInstance(arrayInst);
+                }
+                if (releaseOnly)
+                {
+                    array.FreeInternal();
+                    array.Free();
+                }
+                else RecycleArray(array);
+                return;
+            }
+            case WebLingoValueKind.Cell:
+            {
+                var cell = (Cell)item;
+                if (releaseOnly) cell.Free();
+                else RecycleCell(cell);
+                return;
+            }
+            case WebLingoValueKind.Function:
+            {
+                _closureFunc[handle] = 0;
+                _closureCell0[handle] = null;
+                var closure = (Closure)item;
+                if (releaseOnly) closure.Free();
+                else RecycleClosure(closure);
+                return;
+            }
+            case WebLingoValueKind.BoundMethod:
+            {
+                var bound = (BoundMethodObject)item;
+                if (releaseOnly) bound.Free();
+                else RecycleBoundMethod(bound);
+                return;
+            }
+            case WebLingoValueKind.Decimal:
+                ((DecimalObject)item).Free();
+                return;
+            case WebLingoValueKind.BytesBuilder:
+                ((BytesBuilderObject)item).Free();
+                return;
+            case WebLingoValueKind.Regex:
+            {
+                var regex = (RegexObject)item;
+                if (!regex.Cached) regex.Regex.Free();
+                regex.Free();
+                return;
+            }
+            case WebLingoValueKind.Module:
+            {
+                var module = (ModuleObject)item;
+                module.Exports.Free();
+                if (module.Instance is { } modInst)
+                {
+                    module.Instance = null;
+                    if (releaseOnly) FreeInstanceObject(modInst);
+                    else RecycleInstance(modInst);
+                }
+                module.Free();
+                return;
+            }
+            case WebLingoValueKind.Class:
+            {
+                var classObject = (ClassObject)item;
+                classObject.Methods.Free();
+                classObject.OwnMethods.Free();
+                classObject.StaticMethods.Free();
+                classObject.StaticFields.Free();
+                classObject.Declared.Free();
+                if (classObject.Constants is { } constants) constants.Free();
+                if (classObject.Getters is { } getters) getters.Free();
+                if (classObject.Setters is { } setters) setters.Free();
+                if (classObject.ClassMethods is { } classMethods) classMethods.Free();
+                classObject.Free();
+                return;
+            }
+            case WebLingoValueKind.Task:
+            {
+                var task = (WebLingoTask)item;
+                var taskInstObj = task.Instance;
+                task.Instance = null;
+                if (taskInstObj is InstanceObject taskInst)
+                {
+                    taskInstObj = null;
+                    if (releaseOnly) FreeInstanceObject(taskInst);
+                    else RecycleInstance(taskInst);
+                }
+                task.Waiters.Free();
+                if (task.Joins is { } joins) joins.Free();
+                task.Free();
+                return;
+            }
+        }
+    }
+
+    private static void FreeInstanceObject(InstanceObject instance)
+    {
+        instance.FreeInternal();
+        instance.Free();
+    }
+
+    private InstanceObject RentInstance(WebLingoValue classValue, ClassObject? classObject, LayoutDescriptor layout, bool holds)
+    {
+        if (_instancePoolCount > 0)
+        {
+            var inst = _instancePool[--_instancePoolCount]!;
+            _instancePool[_instancePoolCount] = null;
+            inst.Reset(classValue, classObject, layout, holds);
+            return inst;
+        }
+        return new InstanceObject(classValue, classObject, layout, holds);
+    }
+
+    private void RecycleInstance(InstanceObject inst)
+    {
+        if (_instancePoolCount >= MaxInstancePool)
+        {
+            FreeInstanceObject(inst);
+            return;
+        }
+        inst.ClearForPool();
+        if (_instancePoolCount == _instancePool.Length) Array.Resize(ref _instancePool, Math.Min(MaxInstancePool, _instancePool.Length * 2));
+        _instancePool[_instancePoolCount++] = inst;
+    }
+
+    private MapObject RentMap(InstanceObject? own)
+    {
+        if (_mapPoolCount > 0)
+        {
+            var map = _mapPool[--_mapPoolCount]!;
+            _mapPool[_mapPoolCount] = null;
+            map.Instance = own;
+            return map;
+        }
+        return new MapObject { Instance = own };
+    }
+
+    private void RecycleMap(MapObject map)
+    {
+        if (_mapPoolCount >= MaxMapPool || !map.TryClearForPool())
+        {
+            map.FreeInternal();
+            map.Free();
+            return;
+        }
+        if (_mapPoolCount == _mapPool.Length) Array.Resize(ref _mapPool, Math.Min(MaxMapPool, _mapPool.Length * 2));
+        _mapPool[_mapPoolCount++] = map;
+    }
+
+    private ArrayObject RentArray(InstanceObject? own, int capacity)
+    {
+        if (_arrayPoolCount > 0)
+        {
+            var arr = _arrayPool[--_arrayPoolCount]!;
+            _arrayPool[_arrayPoolCount] = null;
+            arr.Instance = own;
+            arr.Count = 0;
+            if (arr.Items!.Length < capacity) arr.Items = new WebLingoValue[capacity];
+            return arr;
+        }
+        return new ArrayObject(capacity, own);
+    }
+
+    private void RecycleArray(ArrayObject arr)
+    {
+        if (_arrayPoolCount >= MaxArrayPool || arr.List is not null || arr.Items!.Length > 1024)
+        {
+            arr.FreeInternal();
+            arr.Free();
+            return;
+        }
+        arr.Count = 0;
+        arr.Instance = null;
+        if (_arrayPoolCount == _arrayPool.Length) Array.Resize(ref _arrayPool, Math.Min(MaxArrayPool, _arrayPool.Length * 2));
+        _arrayPool[_arrayPoolCount++] = arr;
+    }
+
+    private Cell RentCell(WebLingoValue value, bool hasValue)
+    {
+        if (_cellPoolCount > 0)
+        {
+            var cell = _cellPool[--_cellPoolCount]!;
+            _cellPool[_cellPoolCount] = null;
+            cell.Value = value;
+            cell.HasValue = hasValue;
+            return cell;
+        }
+        return new Cell { Value = value, HasValue = hasValue };
+    }
+
+    private void RecycleCell(Cell cell)
+    {
+        if (_cellPoolCount >= MaxCellPool)
+        {
+            cell.Free();
+            return;
+        }
+        cell.Value = default;
+        cell.HasValue = false;
+        if (_cellPoolCount == _cellPool.Length) Array.Resize(ref _cellPool, Math.Min(MaxCellPool, _cellPool.Length * 2));
+        _cellPool[_cellPoolCount++] = cell;
+    }
+
+    private Closure RentClosure(int function, WebLingoValue[] cells)
+    {
+        if (_closurePoolCount > 0)
+        {
+            var closure = _closurePool[--_closurePoolCount]!;
+            _closurePool[_closurePoolCount] = null;
+            closure.Function = function;
+            closure.Cells = cells;
+            return closure;
+        }
+        return new Closure(function, cells);
+    }
+
+    private void RecycleClosure(Closure closure)
+    {
+        if (_closurePoolCount >= MaxClosurePool)
+        {
+            closure.Free();
+            return;
+        }
+        closure.Cells = [];
+        if (_closurePoolCount == _closurePool.Length) Array.Resize(ref _closurePool, Math.Min(MaxClosurePool, _closurePool.Length * 2));
+        _closurePool[_closurePoolCount++] = closure;
+    }
+
+    private BoundMethodObject RentBoundMethod(WebLingoValue instance, WebLingoValue closure, bool disposes)
+    {
+        if (_boundPoolCount > 0)
+        {
+            var bound = _boundPool[--_boundPoolCount]!;
+            _boundPool[_boundPoolCount] = null;
+            bound.Instance = instance;
+            bound.Closure = closure;
+            bound.Disposes = disposes;
+            return bound;
+        }
+        return new BoundMethodObject(instance, closure, disposes);
+    }
+
+    private void RecycleBoundMethod(BoundMethodObject bound)
+    {
+        if (_boundPoolCount >= MaxBoundPool)
+        {
+            bound.Free();
+            return;
+        }
+        bound.Instance = default;
+        bound.Closure = default;
+        bound.Disposes = false;
+        if (_boundPoolCount == _boundPool.Length) Array.Resize(ref _boundPool, Math.Min(MaxBoundPool, _boundPool.Length * 2));
+        _boundPool[_boundPoolCount++] = bound;
+    }
+
     /// <summary>Marks what an object refers to.</summary>
-    private static void MarkWithin(object? item, bool[] marked, Stack<int> pending)
+    private void MarkWithin(WebLingoHeapNode item, bool[] marked, ref int pendingTop)
     {
         switch (item)
         {
             case Closure closure:
-                foreach (var cell in closure.Cells) Mark(cell, marked, pending);
+                foreach (var cell in closure.Cells) Mark(cell, marked, ref pendingTop);
                 break;
             case Cell cell:
-                Mark(cell.Value, marked, pending);
+                Mark(cell.Value, marked, ref pendingTop);
                 break;
             case ArrayObject array:
-                foreach (var element in array.Elements) Mark(element, marked, pending);
-                MarkFields(array.Instance, marked, pending);
+                if (array.List is null)
+                {
+                    var arrayCount = array.Count;
+                    for (var i = 0; i < arrayCount; i++) Mark(array.Items![i], marked, ref pendingTop);
+                }
+                else
+                {
+                    foreach (var element in array.List) Mark(element, marked, ref pendingTop);
+                }
+                MarkFields(array.Instance, marked, ref pendingTop);
                 break;
             case ClassObject classObject:
-                Mark(classObject.Base, marked, pending);
-                Mark(classObject.Metaclass, marked, pending);
-                Mark(classObject.Constructor, marked, pending);
-                foreach (var method in classObject.Methods.Values) Mark(method, marked, pending);
-                foreach (var method in classObject.OwnMethods.Values) Mark(method, marked, pending);
-                foreach (var method in classObject.DisposeChain) Mark(method, marked, pending);
-                foreach (var method in classObject.StaticMethods.Values) Mark(method, marked, pending);
-                foreach (var field in classObject.StaticFields.Values) Mark(field, marked, pending);
+                Mark(classObject.Base, marked, ref pendingTop);
+                Mark(classObject.Metaclass, marked, ref pendingTop);
+                Mark(classObject.Constructor, marked, ref pendingTop);
+                foreach (var method in classObject.Methods.Values) Mark(method, marked, ref pendingTop);
+                foreach (var method in classObject.OwnMethods.Values) Mark(method, marked, ref pendingTop);
+                foreach (var method in classObject.DisposeChain) Mark(method, marked, ref pendingTop);
+                foreach (var method in classObject.StaticMethods.Values) Mark(method, marked, ref pendingTop);
+                foreach (var field in classObject.StaticFields.Values) Mark(field, marked, ref pendingTop);
                 break;
             case ModuleObject module:
-                foreach (var cell in module.Exports.Values) Mark(cell, marked, pending);
-                MarkFields(module.Instance, marked, pending);
+                foreach (var cell in module.Exports.Values) Mark(cell, marked, ref pendingTop);
+                MarkFields(module.Instance, marked, ref pendingTop);
                 break;
             case InstanceObject instance:
-                Mark(instance.Class, marked, pending);
-                Mark(instance.Value, marked, pending);
-                for (var i = 0; i < instance.Count; i++) Mark(instance.At(i).Value, marked, pending);
+                Mark(instance.Class, marked, ref pendingTop);
+                Mark(instance.Value, marked, ref pendingTop);
+                MarkInstancePlaces(instance, marked, ref pendingTop);
+                for (var i = 0; i < instance.OtherCount; i++) Mark(instance.OtherAt(i), marked, ref pendingTop);
                 break;
             case WebLingoTask task:
-                MarkFields(task.Instance as InstanceObject, marked, pending);
-                Mark(task.Result, marked, pending);
-                Mark(task.Exception, marked, pending);
-                Mark(task.Results, marked, pending);
+                MarkFields(task.Instance as InstanceObject, marked, ref pendingTop);
+                Mark(task.Result, marked, ref pendingTop);
+                Mark(task.Exception, marked, ref pendingTop);
+                Mark(task.Results, marked, ref pendingTop);
                 if (task.Joins is not null)
                 {
-                    foreach (var (combinator, _) in task.Joins) Mark(combinator, marked, pending);
+                    foreach (var (combinator, _) in task.Joins) Mark(combinator, marked, ref pendingTop);
                 }
-                foreach (var waiter in task.Waiters) Mark(waiter, marked, pending);
+                foreach (var waiter in task.Waiters) Mark(waiter, marked, ref pendingTop);
                 if (task.FrameRoots is not null)
                 {
                     foreach (var roots in task.FrameRoots)
                     {
-                        foreach (var value in roots) Mark(value, marked, pending);
+                        foreach (var value in roots) Mark(value, marked, ref pendingTop);
                     }
                 }
                 break;
             case BoundMethodObject bound:
-                Mark(bound.Instance, marked, pending);
-                Mark(bound.Closure, marked, pending);
+                Mark(bound.Instance, marked, ref pendingTop);
+                Mark(bound.Closure, marked, ref pendingTop);
                 break;
             case MapObject map: // A set's too, whose values are its keys.
                 for (var i = 0; i < map.Count; i++)
                 {
                     var (key, value) = map.At(i);
-                    Mark(key, marked, pending);
-                    Mark(value, marked, pending);
+                    Mark(key, marked, ref pendingTop);
+                    Mark(value, marked, ref pendingTop);
                 }
-                MarkFields(map.Instance, marked, pending);
+                MarkFields(map.Instance, marked, ref pendingTop);
                 break;
         }
     }
 
-    private static void Mark(WebLingoValue value, bool[] marked, Stack<int> pending)
+    private void Mark(WebLingoValue value, bool[] marked, ref int pendingTop)
     {
         if (value.Kind is not (WebLingoValueKind.String or WebLingoValueKind.Bytes or WebLingoValueKind.Decimal or WebLingoValueKind.Regex
             or WebLingoValueKind.BytesBuilder
@@ -2153,39 +3388,85 @@ public sealed class WebLingoHeap
         {
             return;
         }
-        if (marked[value.Handle]) return;
-        marked[value.Handle] = true;
-        pending.Push(value.Handle);
+        var handle = value.Handle;
+        if (marked[handle]) return;
+        marked[handle] = true;
+        if (value.Kind is WebLingoValueKind.String or WebLingoValueKind.Bytes) return;
+        if (pendingTop == _pending.Length) Array.Resize(ref _pending, _pending.Length * 2);
+        _pending[pendingTop++] = handle;
     }
 
     /// <summary>A collection's class and fields, if a class extending Array, Map or Set made it.</summary>
-    private static void MarkFields(InstanceObject? fields, bool[] marked, Stack<int> pending)
+    private void MarkFields(InstanceObject? fields, bool[] marked, ref int pendingTop)
     {
         if (fields is null) return;
-        Mark(fields.Class, marked, pending);
-        foreach (var value in fields.Places) Mark(value, marked, pending); // A place not assigned, missing, refers to nothing.
-        for (var i = 0; i < fields.OtherCount; i++) Mark(fields.OtherAt(i), marked, pending);
+        Mark(fields.Class, marked, ref pendingTop);
+        MarkInstancePlaces(fields, marked, ref pendingTop);
+        for (var i = 0; i < fields.OtherCount; i++) Mark(fields.OtherAt(i), marked, ref pendingTop);
     }
 
-    private static long SizeOf(object item) => ObjectOverhead + item switch
+    private void MarkInstancePlaces(InstanceObject instance, bool[] marked, ref int pendingTop)
     {
-        string text => text.Length,
-        // What each was charged when it was made, so that the collector gives it all back (until 18 November 2026, only
-        // the overhead of bytes, decimals and regular expressions was).
-        byte[] data => (data.Length + 7) / 8,
-        DecimalObject => 2,
-        RegexObject regex => regex.Pattern.Length + regex.Flags.Length,
-        BytesBuilderObject builder => (builder.Buffer.Length + 7) / 8,
-        Closure closure => closure.Cells.Length,
-        ArrayObject array => array.Elements.Count + (array.Instance?.Count ?? 0),
-        MapObject map => map.Count + (map.Instance?.Count ?? 0),
-        ClassObject classObject => Size(classObject),
-        InstanceObject instance => instance.Count,
-        BoundMethodObject => 2,
-        WebLingoTask task => 2 + ((task.Instance as InstanceObject)?.Count ?? 0),
-        ModuleObject module => module.Exports.Count + (module.Instance?.Count ?? 0),
-        _ => 0
-    };
+        var count = instance.PlaceCount;
+        if (count == 0) return;
+        Mark(instance.Place0, marked, ref pendingTop);
+        if (count == 1) return;
+        Mark(instance.Place1, marked, ref pendingTop);
+        if (count == 2) return;
+        Mark(instance.Place2, marked, ref pendingTop);
+        if (count == 3) return;
+        Mark(instance.Place3, marked, ref pendingTop);
+        if (count <= 4) return;
+        var extra = instance.OverflowPlaces!;
+        var extraCount = count - 4;
+        for (var i = 0; i < extraCount; i++) Mark(extra[i], marked, ref pendingTop);
+    }
+
+    private long SizeOfSlot(int handle, byte kind)
+    {
+        switch ((WebLingoValueKind)kind)
+        {
+            case WebLingoValueKind.String: return ObjectOverhead + _strings[handle]!.Length;
+            case WebLingoValueKind.Bytes: return ObjectOverhead + (_bytes[handle]!.Length + 7) / 8;
+            case WebLingoValueKind.Instance: return ObjectOverhead + ((InstanceObject)_nodes[handle]!).Count;
+            case WebLingoValueKind.Cell: return ObjectOverhead;
+            case WebLingoValueKind.Function: return ObjectOverhead + ((Closure)_nodes[handle]!).Cells.Length;
+            case WebLingoValueKind.Array:
+            {
+                var array = (ArrayObject)_nodes[handle]!;
+                return ObjectOverhead + array.Length + (array.Instance?.Count ?? 0);
+            }
+            case WebLingoValueKind.Map:
+            case WebLingoValueKind.Set:
+            {
+                var map = (MapObject)_nodes[handle]!;
+                return ObjectOverhead + map.Count + (map.Instance?.Count ?? 0);
+            }
+            case WebLingoValueKind.BoundMethod: return ObjectOverhead + 2;
+            case WebLingoValueKind.Decimal: return ObjectOverhead + 2;
+            case WebLingoValueKind.Regex:
+            {
+                var regex = (RegexObject)_nodes[handle]!;
+                return ObjectOverhead + regex.Pattern.Length + regex.Flags.Length;
+            }
+            case WebLingoValueKind.BytesBuilder:
+                return ObjectOverhead + (((BytesBuilderObject)_nodes[handle]!).Buffer.Length + 7) / 8;
+            case WebLingoValueKind.Class:
+                return ObjectOverhead + Size((ClassObject)_nodes[handle]!);
+            case WebLingoValueKind.Task:
+            {
+                var task = (WebLingoTask)_nodes[handle]!;
+                return ObjectOverhead + 2 + ((task.Instance as InstanceObject)?.Count ?? 0);
+            }
+            case WebLingoValueKind.Module:
+            {
+                var module = (ModuleObject)_nodes[handle]!;
+                return ObjectOverhead + module.Exports.Count + (module.Instance?.Count ?? 0);
+            }
+            default:
+                return ObjectOverhead;
+        }
+    }
 
     /// <summary>Makes room for <paramref name="units"/> more, collecting first if the next collection is due.</summary>
     /// <summary>
@@ -2220,7 +3501,33 @@ public sealed class WebLingoHeap
         return true;
     }
 
-    private bool TryAllocate(object item, WebLingoValueKind kind, long content, out WebLingoValue value, out WebLingoRuntimeError? error,
+    private int AllocateSlot(WebLingoValueKind kind)
+    {
+        int handle;
+        if (_freeCount > 0)
+        {
+            handle = _freeStack[--_freeCount];
+        }
+        else
+        {
+            handle = _objectCount++;
+            if (handle >= _slotKinds.Length)
+            {
+                var next = _slotKinds.Length * 2;
+                Array.Resize(ref _nodes, next);
+                Array.Resize(ref _strings, next);
+                Array.Resize(ref _bytes, next);
+                Array.Resize(ref _slotKinds, next);
+                Array.Resize(ref _scalarCounts, next);
+                Array.Resize(ref _closureFunc, next);
+                Array.Resize(ref _closureCell0, next);
+            }
+        }
+        _slotKinds[handle] = (byte)kind;
+        return handle;
+    }
+
+    private bool TryAllocate(WebLingoHeapNode item, WebLingoValueKind kind, long content, out WebLingoValue value, out WebLingoRuntimeError? error,
         bool hasClass = false)
     {
         var units = content + ObjectOverhead;
@@ -2229,61 +3536,113 @@ public sealed class WebLingoHeap
         {
             value = WebLingoValue.Null;
             error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.BudgetExceeded,
-                item switch
-                {
-                    string text => $"A string of {text.Length} characters does not fit in the memory this execution may use.",
-                    byte[] data => $"{data.Length} bytes do not fit in the memory this execution may use.",
-                    _ => "The program has used all the memory this execution may use."
-                });
+                "The program has used all the memory this execution may use.");
             return false;
         }
-        int handle;
-        if (_free.Count > 0)
-        {
-            handle = _free.Pop();
-            _objects[handle] = item;
-        }
-        else
-        {
-            handle = _objects.Count;
-            _objects.Add(item);
-        }
+        var handle = AllocateSlot(kind);
+        _nodes[handle] = item;
         Units += units;
         value = WebLingoValue.FromHandle(kind, handle, hasClass);
         error = null;
         return true;
     }
 
-    private T Get<T>(WebLingoValue value, WebLingoValueKind kind) where T : class
+    private T Get<T>(WebLingoValue value, WebLingoValueKind kind) where T : WebLingoHeapNode
     {
         if (value.Kind != kind) throw new ArgumentException($"The value is not a {kind}.", nameof(value));
-        return _objects[value.Handle] as T ?? throw new InvalidOperationException("The object was collected while in use.");
+        return _nodes[value.Handle] as T ?? throw new InvalidOperationException("The object was collected while in use.");
     }
 
-    private sealed class Cell
+    private sealed class Cell : WebLingoHeapNode
     {
         public WebLingoValue Value;
         public bool HasValue;
     }
 
-    private sealed record Closure(int Function, WebLingoValue[] Cells);
-
-    private sealed record ArrayObject(List<WebLingoValue> Elements)
+    private sealed class Closure(int function, WebLingoValue[] cells) : WebLingoHeapNode
     {
-        /// <summary>Its class and fields, if a class extending Array made it (section 3.7).</summary>
-        public InstanceObject? Instance { get; init; }
+        public int Function = function;
+        public WebLingoValue[] Cells = cells;
     }
+
+    private sealed class ArrayObject : WebLingoHeapNode
+    {
+        public WebLingoValue[]? Items;
+        public int Count;
+        public List<WebLingoValue>? List;
+        /// <summary>Its class and fields, if a class extending Array made it (section 3.7).</summary>
+        public InstanceObject? Instance { get; set; }
+
+        public ArrayObject(int capacity, InstanceObject? instance)
+        {
+            Items = capacity > 0 ? new WebLingoValue[capacity] : [];
+            Instance = instance;
+        }
+
+        public int Length => List is null ? Count : List.Count;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void AddDirect(WebLingoValue value)
+        {
+            if (Count == Items!.Length) GrowDirect();
+            Items![Count++] = value;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void GrowDirect()
+        {
+            var nextLen = Items!.Length == 0 ? 4 : Items.Length * 2;
+            Array.Resize(ref Items, nextLen);
+        }
+
+        public List<WebLingoValue> MaterializeList()
+        {
+            if (List is not null) return List;
+            var list = new List<WebLingoValue>(Count);
+            for (var i = 0; i < Count; i++) list.Add(Items![i]);
+            Items = null;
+            Count = 0;
+            return List = list;
+        }
+
+        public void FreeInternal()
+        {
+            if (List is not null)
+            {
+                List.Free();
+                List = null;
+            }
+            Items = null;
+            Count = 0;
+        }
+    }
+
+    private sealed class LayoutDescriptor(string[] names, int[] nameIds, object? definition, int definitionId)
+    {
+        public readonly string[] Names = names;
+        public readonly int[] NameIds = nameIds;
+        public readonly object? Definition = definition;
+        public readonly int DefinitionId = definitionId;
+        public readonly int PlaceCount = names.Length;
+        public readonly int NameId0 = nameIds.Length > 0 ? nameIds[0] : 0;
+        public readonly int NameId1 = nameIds.Length > 1 ? nameIds[1] : 0;
+        public readonly int NameId2 = nameIds.Length > 2 ? nameIds[2] : 0;
+        public readonly int NameId3 = nameIds.Length > 3 ? nameIds[3] : 0;
+    }
+
+    private static readonly LayoutDescriptor s_emptyLayout = new([], [], null, 0);
 
     /// <summary>
     /// A class: <see cref="Methods"/> are those its instances have, its base's with its own in their place, gathered
     /// from <see cref="OwnMethods"/>, those it declares and those extensions gave it, as of <see cref="Version"/>.
     /// </summary>
-    private sealed record ClassObject(string Name, WebLingoValue Constructor, Dictionary<string, WebLingoValue> Methods)
+    private sealed class ClassObject(string name, WebLingoValue constructor, Dictionary<string, WebLingoValue> methods) : WebLingoHeapNode
     {
         /// <summary>Its constructor's closure, which <c>setMethod("constructor", f)</c> may give it while the program runs.</summary>
-        public WebLingoValue Constructor { get; set; } = Constructor;
+        public WebLingoValue Constructor { get; set; } = constructor;
         /// <summary>Its name, empty for an unnamed class, which <c>__className</c> may change while the program runs.</summary>
-        public string Name { get; set; } = Name;
+        public string Name { get; set; } = name;
+        public Dictionary<string, WebLingoValue> Methods { get; } = methods;
         public WebLingoValue Base { get; set; }
         public Dictionary<string, WebLingoValue> OwnMethods { get; init; } = new(StringComparer.Ordinal);
         public int Version { get; set; }
@@ -2351,7 +3710,11 @@ public sealed class WebLingoHeap
         /// or been given a base anew, since (specification, section 9, "M0.21 parts", part 3).
         /// </summary>
         public object? Definition { get; set; }
+        public int DefinitionId { get; set; }
         public object? LayoutDefinition { get; set; }
+        public int LayoutDefinitionId { get; set; }
+        public LayoutDescriptor LayoutInfo { get; set; } = s_emptyLayout;
+        public bool PlaceSafe { get; set; }
         public List<WebLingoValue> Declared { get; } = [];
         public bool Changed { get; set; }
     }
@@ -2364,83 +3727,285 @@ public sealed class WebLingoHeap
     /// A module's instance: its name, and its exports' cells, by name (section 3.9); and, for a module a class extending
     /// <c>Module</c> made, that class and its fields (section 3.7, "No sealed classes").
     /// </summary>
-    private sealed class ModuleObject(string name)
+    private sealed class ModuleObject(string name) : WebLingoHeapNode
     {
         public string Name { get; set; } = name;
         public Dictionary<string, WebLingoValue> Exports { get; } = new(StringComparer.Ordinal);
-        public InstanceObject? Instance { get; init; }
+        public InstanceObject? Instance { get; set; }
     }
 
-    private sealed record BoundMethodObject(WebLingoValue Instance, WebLingoValue Closure, bool Disposes);
+    private sealed class BoundMethodObject(WebLingoValue instance, WebLingoValue closure, bool disposes) : WebLingoHeapNode
+    {
+        public WebLingoValue Instance = instance;
+        public WebLingoValue Closure = closure;
+        public bool Disposes = disposes;
+    }
 
     /// <summary>
     /// An instance: its class, and its fields, by name, in no defined order. Those its class has places for, its layout's,
     /// each in its place, missing until it is assigned (specification, section 9, "M0.21 parts", part 2); any other in an
     /// array, in the order they were first assigned, searched in order, with a dictionary of their positions only once it
-    /// has more than <see cref="FieldsSearched"/>, so that an instance of a few such fields is two .NET objects, and
-    /// allocates nothing more until its first (the specification, section 5.6, "Where the time goes").
+    /// has more than <see cref="FieldsSearched"/>. Pooled inside <see cref="WebLingoHeap"/> to avoid per-object OS heap churn.
     /// </summary>
-    private sealed class InstanceObject(WebLingoValue classValue, string[] layout)
+    private sealed class InstanceObject : WebLingoHeapNode
     {
         /// <summary>How many fields an instance searches in order before it keeps their positions in a dictionary.</summary>
         private const int FieldsSearched = 8;
 
-        private (string Name, WebLingoValue Value)[] _fields = [];
+        private (string Name, WebLingoValue Value)[]? _fields;
         private int _count;
         private Dictionary<string, int>? _positions;
-        /// <summary>How many of its places it has assigned.</summary>
         private int _placed;
+        private WebLingoValue _class;
+        private ClassObject? _classObj;
+        private LayoutDescriptor _layout;
+        private WebLingoValue _place0;
+        private WebLingoValue _place1;
+        private WebLingoValue _place2;
+        private WebLingoValue _place3;
+        private WebLingoValue[]? _overflowPlaces;
+        private int _placeCount;
 
-        public WebLingoValue Class { get; } = classValue;
+        public InstanceObject(WebLingoValue classValue, ClassObject? classObject, LayoutDescriptor layout, bool holds)
+        {
+            _class = classValue;
+            _classObj = classObject;
+            _layout = layout;
+            Holds = holds;
+            var count = layout.PlaceCount;
+            _placeCount = count;
+            if (count > 0)
+            {
+                _place0 = WebLingoValue.Missing;
+                if (count > 1) _place1 = WebLingoValue.Missing;
+                if (count > 2) _place2 = WebLingoValue.Missing;
+                if (count > 3) _place3 = WebLingoValue.Missing;
+                if (count > 4)
+                {
+                    var extra = count - 4;
+                    _overflowPlaces = new WebLingoValue[extra];
+                    for (var i = 0; i < extra; i++) _overflowPlaces[i] = WebLingoValue.Missing;
+                }
+            }
+        }
+
+        public void Reset(WebLingoValue classValue, ClassObject? classObject, LayoutDescriptor layout, bool holds)
+        {
+            _class = classValue;
+            _classObj = classObject;
+            _layout = layout;
+            Holds = holds;
+            Value = default;
+            Disposed = false;
+            _placed = 0;
+            _count = 0;
+            var count = layout.PlaceCount;
+            _placeCount = count;
+            if (count > 0)
+            {
+                _place0 = WebLingoValue.Missing;
+                if (count > 1) _place1 = WebLingoValue.Missing;
+                if (count > 2) _place2 = WebLingoValue.Missing;
+                if (count > 3) _place3 = WebLingoValue.Missing;
+                if (count > 4)
+                {
+                    var extra = count - 4;
+                    if (_overflowPlaces is null || _overflowPlaces.Length < extra) _overflowPlaces = new WebLingoValue[extra];
+                    for (var i = 0; i < extra; i++) _overflowPlaces[i] = WebLingoValue.Missing;
+                }
+            }
+        }
+
+        public void ClearForPool()
+        {
+            _classObj = null;
+            _layout = s_emptyLayout;
+            Value = default;
+            if (_count > 0 && _fields is not null) Array.Clear(_fields, 0, _count);
+            _count = 0;
+            _placed = 0;
+            _placeCount = 0;
+            if (_positions is not null)
+            {
+                _positions.Free();
+                _positions = null;
+            }
+        }
+
+        public WebLingoValue Class => _class;
+        public ClassObject? ClassObject => _classObj;
+        public LayoutDescriptor LayoutInfo => _layout;
+        public int PlaceCount => _placeCount;
+        public WebLingoValue Place0 => _place0;
+        public WebLingoValue Place1 => _place1;
+        public WebLingoValue Place2 => _place2;
+        public WebLingoValue Place3 => _place3;
+        public WebLingoValue[]? OverflowPlaces => _overflowPlaces;
         /// <summary>Its class's places, by the names of their fields, as they were when it was made.</summary>
-        public string[] Layout { get; } = layout;
+        public string[] Layout => _layout.Names;
         /// <summary>The definition its places are, where they are one's, as a member's cache knows them; else null.</summary>
-        public object? Definition { get; set; }
+        public object? Definition => _layout.Definition;
+
+        private WebLingoValue GetPlaceSlot(int place) => place switch
+        {
+            0 => _place0,
+            1 => _place1,
+            2 => _place2,
+            3 => _place3,
+            _ => _overflowPlaces![place - 4]
+        };
+
+        private void SetPlaceSlot(int place, WebLingoValue value)
+        {
+            switch (place)
+            {
+                case 0: _place0 = value; return;
+                case 1: _place1 = value; return;
+                case 2: _place2 = value; return;
+                case 3: _place3 = value; return;
+                default: _overflowPlaces![place - 4] = value; return;
+            }
+        }
 
         /// <summary>Whether a field of that name has a place.</summary>
-        public bool HasPlace(string name) => Layout.Length > 0 && PlaceOf(name) >= 0;
+        public bool HasPlace(string name) => _placeCount > 0 && PlaceOf(name) >= 0;
 
         /// <summary>A field's place, where it has one and has assigned it; else -1.</summary>
         public int AssignedPlaceOf(string name)
         {
-            if (Layout.Length == 0) return -1;
+            if (_placeCount == 0) return -1;
             var place = PlaceOf(name);
-            return place >= 0 && _places[place].Kind != WebLingoValueKind.Missing ? place : -1;
-        }
-        private readonly WebLingoValue[] _places = MissingPlaces(layout.Length);
-
-        private static WebLingoValue[] MissingPlaces(int count)
-        {
-            if (count == 0) return [];
-            var places = new WebLingoValue[count];
-            for (var i = 0; i < count; i++) places[i] = WebLingoValue.Missing;
-            return places;
+            return place >= 0 && GetPlaceSlot(place).Kind != WebLingoValueKind.Missing ? place : -1;
         }
 
         public int Count => _placed + _count;
-
-        /// <summary>Its places, a missing value where it has not assigned one; and its other fields, for the collector.</summary>
-        public ReadOnlySpan<WebLingoValue> Places => _places;
         public int OtherCount => _count;
-        public WebLingoValue OtherAt(int position) => _fields[position].Value;
+        public WebLingoValue OtherAt(int position) => _fields![position].Value;
 
         /// <summary>A field's place in its layout, or -1: its name compared first by reference, then by its characters.</summary>
         private int PlaceOf(string name)
         {
-            var layout = Layout;
-            for (var i = 0; i < layout.Length; i++)
+            var layout = _layout.Names;
+            for (var i = 0; i < _placeCount; i++)
             {
                 if (ReferenceEquals(layout[i], name) || string.Equals(layout[i], name, StringComparison.Ordinal)) return i;
             }
             return -1;
         }
 
+        public bool TryGetPlaceDirect(int place, out WebLingoValue value)
+        {
+            if ((uint)place < (uint)_placeCount)
+            {
+                value = place switch
+                {
+                    0 => _place0,
+                    1 => _place1,
+                    2 => _place2,
+                    3 => _place3,
+                    _ => _overflowPlaces![place - 4]
+                };
+                return value.Kind != WebLingoValueKind.Missing;
+            }
+            value = WebLingoValue.Null;
+            return false;
+        }
+
+        public bool TrySetOrInitPlaceDirect(int place, WebLingoValue value, bool canInit, out bool initialized)
+        {
+            initialized = false;
+            if ((uint)place >= (uint)_placeCount) return false;
+            switch (place)
+            {
+                case 0:
+                    if (_place0.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place0 = value;
+                    return true;
+                case 1:
+                    if (_place1.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place1 = value;
+                    return true;
+                case 2:
+                    if (_place2.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place2 = value;
+                    return true;
+                case 3:
+                    if (_place3.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place3 = value;
+                    return true;
+                default:
+                    if (_overflowPlaces![place - 4].Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _overflowPlaces[place - 4] = value;
+                    return true;
+            }
+        }
+
+        public bool TryGetPlaceById(int place, int nameId, out WebLingoValue value)
+        {
+            if ((uint)place < (uint)_placeCount)
+            {
+                switch (place)
+                {
+                    case 0:
+                        if (_layout.NameId0 == nameId) { value = _place0; return value.Kind != WebLingoValueKind.Missing; }
+                        break;
+                    case 1:
+                        if (_layout.NameId1 == nameId) { value = _place1; return value.Kind != WebLingoValueKind.Missing; }
+                        break;
+                    case 2:
+                        if (_layout.NameId2 == nameId) { value = _place2; return value.Kind != WebLingoValueKind.Missing; }
+                        break;
+                    case 3:
+                        if (_layout.NameId3 == nameId) { value = _place3; return value.Kind != WebLingoValueKind.Missing; }
+                        break;
+                    default:
+                        if (_layout.NameIds[place] == nameId) { value = _overflowPlaces![place - 4]; return value.Kind != WebLingoValueKind.Missing; }
+                        break;
+                }
+            }
+            value = WebLingoValue.Null;
+            return false;
+        }
+
+        public bool TrySetOrInitPlaceById(int place, int nameId, WebLingoValue value, bool canInit, out bool initialized)
+        {
+            initialized = false;
+            if ((uint)place >= (uint)_placeCount) return false;
+            switch (place)
+            {
+                case 0:
+                    if (_layout.NameId0 != nameId) return false;
+                    if (_place0.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place0 = value;
+                    return true;
+                case 1:
+                    if (_layout.NameId1 != nameId) return false;
+                    if (_place1.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place1 = value;
+                    return true;
+                case 2:
+                    if (_layout.NameId2 != nameId) return false;
+                    if (_place2.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place2 = value;
+                    return true;
+                case 3:
+                    if (_layout.NameId3 != nameId) return false;
+                    if (_place3.Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _place3 = value;
+                    return true;
+                default:
+                    if (_layout.NameIds[place] != nameId) return false;
+                    if (_overflowPlaces![place - 4].Kind == WebLingoValueKind.Missing) { if (!canInit) return false; _placed++; initialized = true; }
+                    _overflowPlaces[place - 4] = value;
+                    return true;
+            }
+        }
+
         public bool TryGetPlace(int place, string name, out WebLingoValue value)
         {
-            var layout = Layout;
-            if ((uint)place < (uint)layout.Length && ReferenceEquals(layout[place], name))
+            if ((uint)place < (uint)_placeCount && ReferenceEquals(_layout.Names[place], name))
             {
-                value = _places[place];
+                value = GetPlaceSlot(place);
                 return value.Kind != WebLingoValueKind.Missing;
             }
             value = WebLingoValue.Null;
@@ -2449,17 +4014,29 @@ public sealed class WebLingoHeap
 
         public bool TrySetPlace(int place, string name, WebLingoValue value)
         {
-            var layout = Layout;
-            if ((uint)place >= (uint)layout.Length || !ReferenceEquals(layout[place], name)
-                || _places[place].Kind == WebLingoValueKind.Missing)
+            if ((uint)place >= (uint)_placeCount || !ReferenceEquals(_layout.Names[place], name)
+                || GetPlaceSlot(place).Kind == WebLingoValueKind.Missing)
             {
                 return false;
             }
-            _places[place] = value;
+            SetPlaceSlot(place, value);
             return true;
         }
+
+        public bool TryInitPlace(int place, string name, WebLingoValue value)
+        {
+            if ((uint)place >= (uint)_placeCount || !ReferenceEquals(_layout.Names[place], name)
+                || GetPlaceSlot(place).Kind != WebLingoValueKind.Missing)
+            {
+                return false;
+            }
+            SetPlaceSlot(place, value);
+            _placed++;
+            return true;
+        }
+
         /// <summary>Whether it holds a value, as an instance of a class extending a kind of value does, and which (section 3.7).</summary>
-        public bool Holds { get; init; }
+        public bool Holds { get; set; }
         public WebLingoValue Value { get; set; }
         /// <summary>Whether its disposal has begun, which runs at most once (section 3.7).</summary>
         public bool Disposed { get; set; }
@@ -2471,7 +4048,7 @@ public sealed class WebLingoHeap
         private int Find(string name)
         {
             if (_positions is not null) return _positions.TryGetValue(name, out var position) ? position : -1;
-            var fields = _fields;
+            if (_fields is not { } fields) return -1;
             for (var i = 0; i < _count; i++)
             {
                 if (ReferenceEquals(fields[i].Name, name) || string.Equals(fields[i].Name, name, StringComparison.Ordinal)) return i;
@@ -2481,9 +4058,9 @@ public sealed class WebLingoHeap
 
         public bool TryGet(string name, out WebLingoValue value)
         {
-            if (Layout.Length > 0 && PlaceOf(name) is >= 0 and var place)
+            if (_placeCount > 0 && PlaceOf(name) is >= 0 and var place)
             {
-                value = _places[place];
+                value = GetPlaceSlot(place);
                 if (value.Kind != WebLingoValueKind.Missing) return true;
                 value = WebLingoValue.Null;
                 return false;
@@ -2491,7 +4068,7 @@ public sealed class WebLingoHeap
             var position = Find(name);
             if (position >= 0)
             {
-                value = _fields[position].Value;
+                value = _fields![position].Value;
                 return true;
             }
             value = WebLingoValue.Null;
@@ -2500,19 +4077,20 @@ public sealed class WebLingoHeap
 
         public void Set(string name, WebLingoValue value)
         {
-            if (Layout.Length > 0 && PlaceOf(name) is >= 0 and var place)
+            if (_placeCount > 0 && PlaceOf(name) is >= 0 and var place)
             {
-                if (_places[place].Kind == WebLingoValueKind.Missing) _placed++;
-                _places[place] = value;
+                if (GetPlaceSlot(place).Kind == WebLingoValueKind.Missing) _placed++;
+                SetPlaceSlot(place, value);
                 return;
             }
             var position = Find(name);
             if (position >= 0)
             {
-                _fields[position] = (name, value);
+                _fields![position] = (name, value);
                 return;
             }
-            if (_count == _fields.Length) Array.Resize(ref _fields, Math.Max(4, _count * 2));
+            if (_fields is null) _fields = new (string, WebLingoValue)[4];
+            else if (_count == _fields.Length) Array.Resize(ref _fields, _count * 2);
             _fields[_count] = (name, value);
             if (_positions is not null) _positions.Add(name, _count);
             else if (_count == FieldsSearched)
@@ -2526,13 +4104,23 @@ public sealed class WebLingoHeap
         /// <summary>Its field at a position from 0 to its count − 1: its places assigned, in their order, then its others.</summary>
         public (string Name, WebLingoValue Value) At(int position)
         {
-            if (position >= _placed) return _fields[position - _placed];
-            for (var i = 0; i < _places.Length; i++)
+            if (position >= _placed) return _fields![position - _placed];
+            for (var i = 0; i < _placeCount; i++)
             {
-                if (_places[i].Kind == WebLingoValueKind.Missing) continue;
-                if (position-- == 0) return (Layout[i], _places[i]);
+                var val = GetPlaceSlot(i);
+                if (val.Kind == WebLingoValueKind.Missing) continue;
+                if (position-- == 0) return (_layout.Names[i], val);
             }
             throw new ArgumentOutOfRangeException(nameof(position));
+        }
+
+        public void FreeInternal()
+        {
+            if (_positions is not null)
+            {
+                _positions.Free();
+                _positions = null;
+            }
         }
     }
 
@@ -2541,28 +4129,266 @@ public sealed class WebLingoHeap
 
     /// <summary>
     /// A map's or a set's entries, in an array that a removal fills from its end, so that an entry is found by its key and
-    /// visited by its position, in no defined order (section 3.6): searched in order, with a hash table of their positions
-    /// only once it has more than <see cref="EntriesSearched"/>, so that a map of a few entries is two .NET objects, and
-    /// allocates nothing more until its first (the specification, section 5.6, "Where the time goes").
+    /// visited by its position, in no defined order (section 3.6): searched in order, with a dedicated ordinal string
+    /// dictionary for string keys and a secondary dictionary for non-string keys once it exceeds <see cref="EntriesSearched"/>.
     /// </summary>
-    private sealed class MapObject
+    private sealed class MapObject : WebLingoHeapNode
     {
         /// <summary>How many entries a map searches in order before it keeps their positions in a hash table.</summary>
         private const int EntriesSearched = 8;
 
         private (MapKey Key, WebLingoValue KeyValue, WebLingoValue Value)[] _entries = [];
         private int _count;
-        private Dictionary<MapKey, int>? _positions;
+        private bool _indexed;
+        private int[]? _strBuckets;
+        private int[]? _strNext;
+        private uint[]? _strHashes;
+        private string?[]? _strTexts;
+        private int _strCount;
+        private int _lastKeyHandle = -1;
+        private int _lastPos = -1;
+        private int _lastGen = -1;
+        private Dictionary<MapKey, int>? _otherPositions;
 
         /// <summary>Its class and fields, if a class extending Map or Set made it (section 3.7).</summary>
-        public InstanceObject? Instance { get; init; }
+        public InstanceObject? Instance { get; set; }
 
         public int Count => _count;
+
+        public bool TryClearForPool()
+        {
+            if (_entries.Length > 256 || _indexed) return false;
+            if (_count > 0) Array.Clear(_entries, 0, _count);
+            _count = 0;
+            _lastKeyHandle = -1;
+            _lastPos = -1;
+            _lastGen = -1;
+            Instance = null;
+            return true;
+        }
+
+        private static uint HashString(string s)
+        {
+            var h = 2166136261u;
+            var len = s.Length;
+            for (var i = 0; i < len; i++) h = (h ^ s[i]) * 16777619u;
+            return h;
+        }
+
+        private static bool SameString(string a, string b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            var len = a.Length;
+            if (len != b.Length) return false;
+            for (var i = 0; i < len; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        private void EnsureStringTableCapacity(int requiredEntries)
+        {
+            if (_strNext is null || _strNext.Length < requiredEntries)
+            {
+                var nextLen = Math.Max(16, _entries.Length);
+                while (nextLen < requiredEntries) nextLen *= 2;
+                Array.Resize(ref _strNext, nextLen);
+                Array.Resize(ref _strHashes, nextLen);
+                Array.Resize(ref _strTexts, nextLen);
+            }
+            if (_strBuckets is null)
+            {
+                var bLen = 16;
+                while (bLen < requiredEntries * 2) bLen *= 2;
+                _strBuckets = new int[bLen];
+                for (var i = 0; i < bLen; i++) _strBuckets[i] = -1;
+            }
+            else if ((_strCount + 1) * 4 > _strBuckets.Length * 3)
+            {
+                RehashStrings(_strBuckets.Length * 2);
+            }
+        }
+
+        private void RehashStrings(int newBucketCount)
+        {
+            var buckets = new int[newBucketCount];
+            for (var i = 0; i < newBucketCount; i++) buckets[i] = -1;
+            var mask = (uint)(newBucketCount - 1);
+            for (var i = 0; i < _count; i++)
+            {
+                if (_entries[i].Key.Kind != WebLingoValueKind.String) continue;
+                var b = (int)(_strHashes![i] & mask);
+                _strNext![i] = buckets[b];
+                buckets[b] = i;
+            }
+            _strBuckets = buckets;
+        }
+
+        private void LinkStringEntry(int entryIndex, string text, uint hash)
+        {
+            EnsureStringTableCapacity(entryIndex + 1);
+            var bucket = (int)(hash & (uint)(_strBuckets!.Length - 1));
+            _strHashes![entryIndex] = hash;
+            _strTexts![entryIndex] = text;
+            _strNext![entryIndex] = _strBuckets[bucket];
+            _strBuckets[bucket] = entryIndex;
+            _strCount++;
+        }
+
+        private void UnlinkStringEntry(int entryIndex, uint hash)
+        {
+            if (_strBuckets is null) return;
+            var bucket = (int)(hash & (uint)(_strBuckets.Length - 1));
+            var prev = -1;
+            var cur = _strBuckets[bucket];
+            while (cur >= 0)
+            {
+                if (cur == entryIndex)
+                {
+                    if (prev < 0) _strBuckets[bucket] = _strNext![cur];
+                    else _strNext![prev] = _strNext[cur];
+                    _strCount--;
+                    return;
+                }
+                prev = cur;
+                cur = _strNext![cur];
+            }
+        }
+
+        private void PromoteToIndexed()
+        {
+            _indexed = true;
+            _strCount = 0;
+            for (var i = 0; i < _count; i++)
+            {
+                var k = _entries[i].Key;
+                if (k.Kind == WebLingoValueKind.String)
+                {
+                    var text = k.Text!;
+                    LinkStringEntry(i, text, HashString(text));
+                }
+                else
+                {
+                    (_otherPositions ??= new Dictionary<MapKey, int>()).Add(k, i);
+                }
+            }
+        }
+
+        private int FindString(string text, out uint hash)
+        {
+            if (_indexed)
+            {
+                hash = HashString(text);
+                if (_strBuckets is null) return -1;
+                var mask = (uint)(_strBuckets.Length - 1);
+                for (var i = _strBuckets[(int)(hash & mask)]; i >= 0; i = _strNext![i])
+                {
+                    if (_strHashes![i] == hash && SameString(_strTexts![i]!, text)) return i;
+                }
+                return -1;
+            }
+            hash = 0;
+            for (var i = 0; i < _count; i++)
+            {
+                if (_entries[i].Key.Kind == WebLingoValueKind.String && SameString(_entries[i].Key.Text!, text))
+                    return i;
+            }
+            return -1;
+        }
+
+        public bool TryGetLastHit(int keyHandle, int generation, out WebLingoValue value)
+        {
+            if (keyHandle == _lastKeyHandle && generation == _lastGen)
+            {
+                value = _entries[_lastPos].Value;
+                return true;
+            }
+            value = WebLingoValue.Null;
+            return false;
+        }
+
+        public bool TryGetStringCached(string text, int keyHandle, int generation, out WebLingoValue value)
+        {
+            var position = FindString(text, out _);
+            if (position >= 0)
+            {
+                _lastKeyHandle = keyHandle;
+                _lastPos = position;
+                _lastGen = generation;
+                value = _entries[position].Value;
+                return true;
+            }
+            value = WebLingoValue.Null;
+            return false;
+        }
+
+        public bool TryGetString(string text, out WebLingoValue value)
+        {
+            var position = FindString(text, out _);
+            if (position >= 0)
+            {
+                value = _entries[position].Value;
+                return true;
+            }
+            value = WebLingoValue.Null;
+            return false;
+        }
+
+        public bool TryUpdateString(string text, WebLingoValue value, out uint hash)
+        {
+            var position = FindString(text, out hash);
+            if (position < 0) return false;
+            _entries[position].Value = value;
+            return true;
+        }
+
+        public void AddNewStringWithHash(string text, WebLingoValue keyValue, WebLingoValue value, uint hash)
+        {
+            if (_count == _entries.Length) Array.Resize(ref _entries, Math.Max(4, _count * 2));
+            var idx = _count;
+            _entries[idx] = (new MapKey(WebLingoValueKind.String, 0, text), keyValue, value);
+            if (_indexed)
+            {
+                LinkStringEntry(idx, text, hash);
+                _count++;
+            }
+            else
+            {
+                _count++;
+                if (_count > EntriesSearched) PromoteToIndexed();
+            }
+        }
+
+        public void AddNewString(string text, WebLingoValue keyValue, WebLingoValue value) =>
+            AddNewStringWithHash(text, keyValue, value, _indexed ? HashString(text) : 0);
+
+        public void SetString(string text, WebLingoValue keyValue, WebLingoValue value)
+        {
+            var position = FindString(text, out var hash);
+            if (position >= 0)
+            {
+                _entries[position].Value = value;
+                return;
+            }
+            AddNewStringWithHash(text, keyValue, value, hash);
+        }
+
+        public bool RemoveString(string text)
+        {
+            var position = FindString(text, out var hash);
+            if (position < 0) return false;
+            if (_indexed) UnlinkStringEntry(position, hash);
+            RemoveAtSwap(position);
+            return true;
+        }
 
         /// <summary>An entry's position, or -1: a key compared as the hash table compares it, by its kind, bits and text.</summary>
         private int Find(MapKey key)
         {
-            if (_positions is not null) return _positions.TryGetValue(key, out var position) ? position : -1;
+            if (key.Kind == WebLingoValueKind.String) return FindString(key.Text!, out _);
+            if (_indexed)
+            {
+                return _otherPositions is not null && _otherPositions.TryGetValue(key, out var position) ? position : -1;
+            }
             var entries = _entries;
             for (var i = 0; i < _count; i++)
             {
@@ -2587,6 +4413,11 @@ public sealed class WebLingoHeap
 
         public void Set(MapKey key, WebLingoValue keyValue, WebLingoValue value)
         {
+            if (key.Kind == WebLingoValueKind.String)
+            {
+                SetString(key.Text!, keyValue, value);
+                return;
+            }
             var position = Find(key);
             if (position >= 0)
             {
@@ -2595,31 +4426,82 @@ public sealed class WebLingoHeap
             }
             if (_count == _entries.Length) Array.Resize(ref _entries, Math.Max(4, _count * 2));
             _entries[_count] = (key, keyValue, value);
-            if (_positions is not null) _positions.Add(key, _count);
-            else if (_count == EntriesSearched)
+            if (_indexed)
             {
-                _positions = new Dictionary<MapKey, int>(_count + 1);
-                for (var i = 0; i <= _count; i++) _positions.Add(_entries[i].Key, i);
+                (_otherPositions ??= new Dictionary<MapKey, int>()).Add(key, _count);
+                _count++;
             }
-            _count++;
+            else
+            {
+                _count++;
+                if (_count > EntriesSearched) PromoteToIndexed();
+            }
         }
 
         public bool Remove(MapKey key)
         {
+            if (key.Kind == WebLingoValueKind.String) return RemoveString(key.Text!);
             var position = Find(key);
             if (position < 0) return false;
-            _positions?.Remove(key);
-            var last = _count - 1;
-            if (position != last)
-            {
-                _entries[position] = _entries[last];
-                if (_positions is not null) _positions[_entries[position].Key] = position;
-            }
-            _entries[last] = default; // So that nothing stays reachable through it.
-            _count--;
+            _otherPositions?.Remove(key);
+            RemoveAtSwap(position);
             return true;
         }
 
+        private void RemoveAtSwap(int position)
+        {
+            _lastKeyHandle = -1;
+            _lastPos = -1;
+            _lastGen = -1;
+            var last = _count - 1;
+            if (position != last)
+            {
+                if (_indexed)
+                {
+                    var moved = _entries[last].Key;
+                    if (moved.Kind == WebLingoValueKind.String)
+                    {
+                        var movedHash = _strHashes![last];
+                        var movedText = _strTexts![last]!;
+                        UnlinkStringEntry(last, movedHash);
+                        _entries[position] = _entries[last];
+                        LinkStringEntry(position, movedText, movedHash);
+                    }
+                    else
+                    {
+                        _entries[position] = _entries[last];
+                        if (_strTexts is not null) _strTexts[position] = null;
+                        _otherPositions![moved] = position;
+                    }
+                }
+                else
+                {
+                    _entries[position] = _entries[last];
+                }
+            }
+            if (_strTexts is not null && last < _strTexts.Length) _strTexts[last] = null;
+            _entries[last] = default; // So that nothing stays reachable through it.
+            _count--;
+        }
+
         public (WebLingoValue Key, WebLingoValue Value) At(int position) => (_entries[position].KeyValue, _entries[position].Value);
+
+        public void FreeInternal()
+        {
+            _strBuckets = null;
+            _strNext = null;
+            _strHashes = null;
+            _strTexts = null;
+            _strCount = 0;
+            _lastKeyHandle = -1;
+            _lastPos = -1;
+            _lastGen = -1;
+            if (_otherPositions is not null)
+            {
+                _otherPositions.Free();
+                _otherPositions = null;
+            }
+            _indexed = false;
+        }
     }
 }

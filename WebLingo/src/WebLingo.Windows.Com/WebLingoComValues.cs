@@ -215,7 +215,7 @@ internal sealed unsafe class WebLingoComValues(WebLingoNativeClass objects)
         if (type == Variant) return TryRead(pointer, heap, out value, out error);
         var copy = stackalloc byte[VariantSize];
         new Span<byte>(copy, VariantSize).Clear();
-        if (type == DecimalType) Buffer.MemoryCopy(pointer, copy, 16, 16);
+        if (type == DecimalType) new ReadOnlySpan<byte>(pointer, 16).CopyTo(new Span<byte>(copy, 16));
         else *(long*)(copy + 8) = (type & ArrayFlag) != 0 ? *(nint*)pointer : *(long*)pointer;
         Type(copy) = type;
         return TryRead(copy, heap, out value, out error); // Not cleared: what it points to is the object's.

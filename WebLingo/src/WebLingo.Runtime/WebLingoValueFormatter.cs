@@ -57,9 +57,32 @@ public static class WebLingoValueFormatter
         // A date and time's text (section 3.2, "Dates and times"): its class's name, a colon, and ISO 8601's.
         WebLingoValueKind.DateTime => "DateTime:" + WebLingoMembers.IsoText(value),
         WebLingoValueKind.Boolean => value.AsBoolean ? "true" : "false",
-        WebLingoValueKind.Int64 => value.AsInt64.ToString(CultureInfo.InvariantCulture),
+        WebLingoValueKind.Int64 => FormatInt64(value.AsInt64),
         _ => FormatBinary64(value.AsBinary64)
     };
+
+    /// <summary>Formats an int64 in invariant base-10 digits without culture lookup overhead.</summary>
+    public static string FormatInt64(long number)
+    {
+        if ((ulong)number < (ulong)s_smallInts.Length) return s_smallInts[(int)number];
+        var buf = new char[24];
+        var pos = WebLingoHeap.FormatInt64Into(buf, number);
+        return new string(buf, pos, 24 - pos);
+    }
+
+    private static readonly string[] s_smallInts = MakeSmallInts();
+
+    private static string[] MakeSmallInts()
+    {
+        var table = new string[256];
+        var buf = new char[24];
+        for (var i = 0; i < table.Length; i++)
+        {
+            var pos = WebLingoHeap.FormatInt64Into(buf, i);
+            table[i] = new string(buf, pos, 24 - pos);
+        }
+        return table;
+    }
 
     /// <summary>A value described in a message: its kind, and the value itself where that helps.</summary>
     public static string Describe(WebLingoValue value) => value.Kind switch

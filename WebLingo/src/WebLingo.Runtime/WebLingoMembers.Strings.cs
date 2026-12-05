@@ -224,7 +224,9 @@ public static partial class WebLingoMembers
                 if (!heap.TryMakeRoom((long)Math.Min((decimal)text.Length * times, long.MaxValue), out error)) return false;
                 var repeated = new StringBuilder((int)(text.Length * times));
                 for (var i = 0L; i < times; i++) repeated.Append(text);
-                return heap.TryAllocateString(repeated.ToString(), out result, out error);
+                var repeatedText = repeated.ToString();
+                repeated.Free();
+                return heap.TryAllocateString(repeatedText, out result, out error);
             }
             case WebLingoMember.PadStart or WebLingoMember.PadEnd:
             {
@@ -247,7 +249,9 @@ public static partial class WebLingoMembers
                     padding.Append(pad, i, length);
                     i = (i + length) % pad.Length;
                 }
-                return heap.TryAllocateString(member == WebLingoMember.PadStart ? padding + text : text + padding, out result, out error);
+                var padded = member == WebLingoMember.PadStart ? padding + text : text + padding;
+                padding.Free();
+                return heap.TryAllocateString(padded, out result, out error);
             }
             case WebLingoMember.Match or WebLingoMember.MatchAll:
             {
@@ -327,6 +331,7 @@ public static partial class WebLingoMembers
         finally
         {
             heap.RemoveLastRoots(made);
+            made.Free();
         }
     }
 

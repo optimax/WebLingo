@@ -27,39 +27,60 @@ internal static class WebLingoClassTables
                 return $"Class {i} ('{info.Name}'): its constructor, function {info.Constructor}, is not a method.";
             }
             var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var method in info.Methods)
+            try
             {
-                if (string.IsNullOrEmpty(method.Name) || !names.Add(method.Name))
+                foreach (var method in info.Methods)
                 {
-                    return $"Class {i} ('{info.Name}'): a method has no name, or one it shares.";
+                    if (string.IsNullOrEmpty(method.Name) || !names.Add(method.Name))
+                    {
+                        return $"Class {i} ('{info.Name}'): a method has no name, or one it shares.";
+                    }
+                    if (!isMethod(method.Function)) return $"Class {i} ('{info.Name}'): '{method.Name}', function {method.Function}, is not a method.";
                 }
-                if (!isMethod(method.Function)) return $"Class {i} ('{info.Name}'): '{method.Name}', function {method.Function}, is not a method.";
+            }
+            finally
+            {
+                names.Free();
             }
             if (info.StaticMethods is null || info.StaticFields is null) return $"Class {i} ('{info.Name}') has no static members.";
             if (info.Fields is null || info.Fields.Count > MaxFields) return $"Class {i} ('{info.Name}') has no table of its fields' places, or more than {MaxFields}.";
             var fields = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var field in info.Fields)
+            try
             {
-                if (string.IsNullOrEmpty(field) || !fields.Add(field)) return $"Class {i} ('{info.Name}'): a field has no name, or one it shares.";
+                foreach (var field in info.Fields)
+                {
+                    if (string.IsNullOrEmpty(field) || !fields.Add(field)) return $"Class {i} ('{info.Name}'): a field has no name, or one it shares.";
+                }
+            }
+            finally
+            {
+                fields.Free();
             }
             var statics = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var field in info.StaticFields)
+            try
             {
-                if (string.IsNullOrEmpty(field) || !statics.Add(field))
+                foreach (var field in info.StaticFields)
                 {
-                    return $"Class {i} ('{info.Name}'): a static field has no name, or one it shares.";
+                    if (string.IsNullOrEmpty(field) || !statics.Add(field))
+                    {
+                        return $"Class {i} ('{info.Name}'): a static field has no name, or one it shares.";
+                    }
+                }
+                foreach (var method in info.StaticMethods)
+                {
+                    if (string.IsNullOrEmpty(method.Name) || !statics.Add(method.Name))
+                    {
+                        return $"Class {i} ('{info.Name}'): a static method has no name, or one it shares.";
+                    }
+                    if (kind(method.Function) == -1)
+                    {
+                        return $"Class {i} ('{info.Name}'): static '{method.Name}', function {method.Function}, is not a function.";
+                    }
                 }
             }
-            foreach (var method in info.StaticMethods)
+            finally
             {
-                if (string.IsNullOrEmpty(method.Name) || !statics.Add(method.Name))
-                {
-                    return $"Class {i} ('{info.Name}'): a static method has no name, or one it shares.";
-                }
-                if (kind(method.Function) == -1)
-                {
-                    return $"Class {i} ('{info.Name}'): static '{method.Name}', function {method.Function}, is not a function.";
-                }
+                statics.Free();
             }
         }
         return null;

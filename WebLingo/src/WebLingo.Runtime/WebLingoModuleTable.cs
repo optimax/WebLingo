@@ -145,4 +145,12 @@ public sealed class WebLingoModuleTable
         }
         return true;
     }
+
+    /// <summary>Frees this module table's internal lists once its execution has ended.</summary>
+    public void FreeInternal()
+    {
+        _instances.Free();
+        _variants.Free();
+        _roots.Free();
+    }
 }

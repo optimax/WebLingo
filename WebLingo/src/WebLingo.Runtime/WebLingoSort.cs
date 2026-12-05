@@ -14,6 +14,7 @@ public sealed class WebLingoSort : WebLingoCalls
     private enum Waits { Nothing, Comparison, Operator }
 
     private readonly int _n;
+    private readonly WebLingoValue[] _values;
     private readonly WebLingoValue _compare;
     private long _width = 1;
     private int _from;
@@ -30,11 +31,27 @@ public sealed class WebLingoSort : WebLingoCalls
     public WebLingoSort(List<WebLingoValue> elements, WebLingoValue compare) : base(2 * elements.Count + 3)
     {
         _n = elements.Count;
-        elements.CopyTo(Values, 0);
+        _values = Values;
+        elements.CopyTo(_values, 0);
         _compare = compare;
         _to = _n;
         FirstArgument = 2 * _n + 1;
         ArgumentCount = 2;
+        HasInlineArgs = true;
+        Begin(0);
+    }
+
+    /// <summary>The work of sorting a heap array directly without materializing its <see cref="List{T}"/>.</summary>
+    public WebLingoSort(WebLingoHeap heap, WebLingoValue array, WebLingoValue compare) : base(2 * heap.ArrayCount(array) + 3)
+    {
+        _n = heap.ArrayCount(array);
+        _values = Values;
+        heap.CopyArrayTo(array, _values, 0);
+        _compare = compare;
+        _to = _n;
+        FirstArgument = 2 * _n + 1;
+        ArgumentCount = 2;
+        HasInlineArgs = true;
         Begin(0);
     }
 
@@ -44,7 +61,6 @@ public sealed class WebLingoSort : WebLingoCalls
         result = WebLingoValue.Null;
         error = null;
         if (_waits != Waits.Nothing && !TryTake(heap, out calls, out error)) return false;
-        var values = Values;
         while (_width < _n)
         {
             while (_k < _high)
@@ -60,8 +76,8 @@ public sealed class WebLingoSort : WebLingoCalls
                 }
                 else
                 {
-                    var x = values[_from + _j];
-                    var y = values[_from + _i];
+                    var x = _values[_from + _j];
+                    var y = _values[_from + _i];
                     if (_compare.Kind != WebLingoValueKind.Null)
                     {
                         Call(_compare, WebLingoValue.Missing, x, y, Waits.Comparison);
@@ -82,10 +98,67 @@ public sealed class WebLingoSort : WebLingoCalls
             _width *= 2;
             Begin(0);
         }
-        return heap.TryAllocateArray(values, _from, _n, out result, out error);
+        return heap.TryAllocateArray(_values, _from, _n, out result, out error);
     }
 
     public override void Supply(WebLingoValue returned) => _returned = returned;
+
+    /// <summary>Whether this sort uses a user-supplied comparator function.</summary>
+    public bool HasCompare => _compare.Kind != WebLingoValueKind.Null;
+
+    /// <summary>
+    /// Fast non-virtual comparator step for the VM's in-frame sort loop: consumes an Int64 comparison result, merges
+    /// runs until the next comparison is needed, and returns true with the next two arguments. Returns false when the
+    /// sort completes or encounters a non-Int64 comparator return (falling back to <see cref="TryGoOn"/>).
+    /// </summary>
+    public bool TryStepFast(WebLingoValue returned, out WebLingoValue nextX, out WebLingoValue nextY)
+    {
+        if (_waits != Waits.Comparison || returned.Kind != WebLingoValueKind.Int64)
+        {
+            nextX = WebLingoValue.Null;
+            nextY = WebLingoValue.Null;
+            return false;
+        }
+        Place(returned.AsInt64 < 0);
+        while (_width < _n)
+        {
+            while (_k < _high)
+            {
+                if (_j >= _high)
+                {
+                    _values[_to + _k] = _values[_from + _i];
+                    _i++;
+                    _k++;
+                }
+                else if (_i >= _middle)
+                {
+                    _values[_to + _k] = _values[_from + _j];
+                    _j++;
+                    _k++;
+                }
+                else
+                {
+                    nextX = _values[_from + _j];
+                    nextY = _values[_from + _i];
+                    _values[2 * _n + 1] = nextX;
+                    _values[2 * _n + 2] = nextY;
+                    return true;
+                }
+            }
+            if (_high < _n)
+            {
+                Begin(_high);
+                continue;
+            }
+            (_from, _to) = (_to, _from);
+            _width *= 2;
+            Begin(0);
+        }
+        _waits = Waits.Nothing;
+        nextX = WebLingoValue.Null;
+        nextY = WebLingoValue.Null;
+        return false;
+    }
 
     /// <summary>The two runs from <paramref name="low"/>, each of the width or what is left, to be merged.</summary>
     private void Begin(int low)
@@ -100,15 +173,14 @@ public sealed class WebLingoSort : WebLingoCalls
     /// <summary>The next element merged: the right run's, or the left's, which a tie keeps first.</summary>
     private void Place(bool right)
     {
-        var values = Values;
         if (right)
         {
-            values[_to + _k] = values[_from + _j];
+            _values[_to + _k] = _values[_from + _j];
             _j++;
         }
         else
         {
-            values[_to + _k] = values[_from + _i];
+            _values[_to + _k] = _values[_from + _i];
             _i++;
         }
         _k++;
@@ -180,9 +252,11 @@ public sealed class WebLingoSort : WebLingoCalls
     {
         Callee = callee;
         Self = self;
-        Values[2 * _n] = callee;
-        Values[2 * _n + 1] = x;
-        Values[2 * _n + 2] = y;
+        Arg0 = x;
+        Arg1 = y;
+        _values[2 * _n] = callee;
+        _values[2 * _n + 1] = x;
+        _values[2 * _n + 2] = y;
         _waits = waits;
     }
 }

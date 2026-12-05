@@ -44,31 +44,38 @@ public sealed class WebLingoBytecodeVerifier : IWebLingoBytecodeVerifier
             return Fail("The entry point takes no parameters and captures nothing.");
         }
         var methods = new List<WebLingoFunction?>();
-        foreach (var function in module.Functions) methods.Add(function);
-        if (WebLingoClassTables.Check(module.Classes,
-                index => index >= 0 && index < methods.Count && methods[index] is { } function ? (function.HasThis ? 1 : 0) : -1)
-            is { } classError)
+        try
         {
-            return Fail(classError);
+            foreach (var function in module.Functions) methods.Add(function);
+            if (WebLingoClassTables.Check(module.Classes,
+                    index => index >= 0 && index < methods.Count && methods[index] is { } function ? (function.HasThis ? 1 : 0) : -1)
+                is { } classError)
+            {
+                return Fail(classError);
+            }
+            if (module.ErrorClass < -1 || module.ErrorClass >= module.Classes.Count)
+            {
+                return Fail($"The module's Error class, {module.ErrorClass}, is not -1 or one of its classes.");
+            }
+            if (module.ObjectClass < -1 || module.ObjectClass >= module.Classes.Count)
+            {
+                return Fail($"The module's Object class, {module.ObjectClass}, is not -1 or one of its classes.");
+            }
+            if (WebLingoClassTables.CheckRoles(module.Classes.Count, module.ValueClasses, module.ErrorClasses) is { } rolesError)
+            {
+                return Fail(rolesError);
+            }
+            if (WebLingoClassTables.CheckUnits(module.Units,
+                    (index, parameters) => index >= 0 && index < methods.Count
+                        && methods[index] is { IsAsync: true, HasThis: false } unit && unit.ParameterCount == parameters)
+                is { } unitsError)
+            {
+                return Fail(unitsError);
+            }
         }
-        if (module.ErrorClass < -1 || module.ErrorClass >= module.Classes.Count)
+        finally
         {
-            return Fail($"The module's Error class, {module.ErrorClass}, is not -1 or one of its classes.");
-        }
-        if (module.ObjectClass < -1 || module.ObjectClass >= module.Classes.Count)
-        {
-            return Fail($"The module's Object class, {module.ObjectClass}, is not -1 or one of its classes.");
-        }
-        if (WebLingoClassTables.CheckRoles(module.Classes.Count, module.ValueClasses, module.ErrorClasses) is { } rolesError)
-        {
-            return Fail(rolesError);
-        }
-        if (WebLingoClassTables.CheckUnits(module.Units,
-                (index, parameters) => index >= 0 && index < methods.Count
-                    && methods[index] is { IsAsync: true, HasThis: false } unit && unit.ParameterCount == parameters)
-            is { } unitsError)
-        {
-            return Fail(unitsError);
+            methods.Free();
         }
         var result = VerifyFunction(module, module.EntryPoint);
         for (var i = 0; i < module.Functions.Count && result.IsValid; i++)
@@ -267,15 +274,23 @@ public sealed class WebLingoBytecodeVerifier : IWebLingoBytecodeVerifier
                     : Register(function, a, "destination") ?? Index(b, module.Classes.Count, "class")
                       ?? (d is 0 or 1 ? null : $"its D is {d}, not 0 or 1.") ?? (d == 1 ? Register(function, c, "base") : Unused(c));
                 if (operandError is not null) return operandError;
-                foreach (var member in WebLingoClassTables.Functions(module.Classes[b]))
+                var classFunctions = WebLingoClassTables.Functions(module.Classes[b]);
+                try
                 {
-                    foreach (var capture in module.Functions[member].Captures)
+                    foreach (var member in classFunctions)
                     {
-                        var error = capture.FromLocal
-                            ? Register(function, capture.Index, "captured")
-                            : Index(capture.Index, function.Captures.Count, "capture");
-                        if (error is not null) return $"function {member}'s capture: {error}";
+                        foreach (var capture in module.Functions[member].Captures)
+                        {
+                            var error = capture.FromLocal
+                                ? Register(function, capture.Index, "captured")
+                                : Index(capture.Index, function.Captures.Count, "capture");
+                            if (error is not null) return $"function {member}'s capture: {error}";
+                        }
                     }
+                }
+                finally
+                {
+                    classFunctions.Free();
                 }
                 return null;
             }
@@ -456,67 +471,75 @@ public sealed class WebLingoBytecodeVerifier : IWebLingoBytecodeVerifier
         for (var parameter = 0; parameter < function.ParameterCount; parameter++) Set(entry, parameter); // Arguments.
         var atBlockStart = new Dictionary<int, ulong[]> { [0] = entry };
         var pending = new Stack<int>();
-        pending.Push(0);
-        var steps = 0L;
-        while (pending.Count > 0)
+        try
         {
-            var index = pending.Pop();
-            var state = (ulong[])atBlockStart[index].Clone();
-            while (true)
+            pending.Push(0);
+            var steps = 0L;
+            while (pending.Count > 0)
             {
-                if (++steps > MaxSteps) return Fail("The function is too complex to verify in the steps allowed.");
-                var instruction = code[index];
-                if (handlerAt[index] >= 0)
+                var index = pending.Pop();
+                var state = (ulong[])atBlockStart[index].Clone();
+                while (true)
                 {
-                    // An exception raised here goes to the handler, with what is written so far.
-                    var handler = function.Handlers[handlerAt[index]];
-                    var caught = (ulong[])state.Clone();
-                    Set(caught, handler.Value - locals);
-                    Set(caught, handler.Origin - locals);
-                    Flow(handler.Target, caught, atBlockStart, pending);
-                }
-                var unwritten = FirstUnwrittenRead(module, instruction, state, locals);
-                if (unwritten >= 0)
-                {
-                    return Fail(
-                        $"Instruction {index} ({instruction.OpCode}) reads register {unwritten}, not written on every path to it.",
-                        index);
-                }
-                if (instruction.OpCode == WebLingoOpCode.ForEachNext)
-                {
-                    // The position is written on both paths; the items only on the one that goes on into the loop.
-                    Set(state, instruction.B + 1 - locals);
-                    Flow(instruction.A, state, atBlockStart, pending);
-                    for (var item = 0; item < instruction.C; item++) Set(state, instruction.B + 2 + item - locals);
-                }
-                else if (Writes(instruction) is int target && target >= locals)
-                {
-                    Set(state, target - locals);
-                }
+                    if (++steps > MaxSteps) return Fail("The function is too complex to verify in the steps allowed.");
+                    var instruction = code[index];
+                    if (handlerAt[index] >= 0)
+                    {
+                        // An exception raised here goes to the handler, with what is written so far.
+                        var handler = function.Handlers[handlerAt[index]];
+                        var caught = (ulong[])state.Clone();
+                        Set(caught, handler.Value - locals);
+                        Set(caught, handler.Origin - locals);
+                        Flow(handler.Target, caught, atBlockStart, pending);
+                    }
+                    var unwritten = FirstUnwrittenRead(module, instruction, state, locals);
+                    if (unwritten >= 0)
+                    {
+                        return Fail(
+                            $"Instruction {index} ({instruction.OpCode}) reads register {unwritten}, not written on every path to it.",
+                            index);
+                    }
+                    if (instruction.OpCode == WebLingoOpCode.ForEachNext)
+                    {
+                        // The position is written on both paths; the items only on the one that goes on into the loop.
+                        Set(state, instruction.B + 1 - locals);
+                        Flow(instruction.A, state, atBlockStart, pending);
+                        for (var item = 0; item < instruction.C; item++) Set(state, instruction.B + 2 + item - locals);
+                    }
+                    else if (Writes(instruction) is int target && target >= locals)
+                    {
+                        Set(state, target - locals);
+                    }
 
-                if (instruction.OpCode is WebLingoOpCode.Return or WebLingoOpCode.ReturnValue or WebLingoOpCode.Throw or WebLingoOpCode.Rethrow) break;
-                if (instruction.OpCode == WebLingoOpCode.Jump)
-                {
-                    Flow(instruction.A, state, atBlockStart, pending);
-                    break;
-                }
-                if (instruction.OpCode is WebLingoOpCode.JumpIfFalse or WebLingoOpCode.JumpIfTrue or WebLingoOpCode.JumpIfGiven)
-                {
-                    Flow(instruction.B, state, atBlockStart, pending); // And on to the next instruction.
-                }
-                if (instruction.OpCode is WebLingoOpCode.ForEachStart or WebLingoOpCode.ForEachVisits)
-                {
-                    Flow(instruction.A, state, atBlockStart, pending); // And on to the next instruction.
-                }
-                index++;
-                if (isBlockStart[index])
-                {
-                    Flow(index, state, atBlockStart, pending);
-                    break;
+                    if (instruction.OpCode is WebLingoOpCode.Return or WebLingoOpCode.ReturnValue or WebLingoOpCode.Throw or WebLingoOpCode.Rethrow) break;
+                    if (instruction.OpCode == WebLingoOpCode.Jump)
+                    {
+                        Flow(instruction.A, state, atBlockStart, pending);
+                        break;
+                    }
+                    if (instruction.OpCode is WebLingoOpCode.JumpIfFalse or WebLingoOpCode.JumpIfTrue or WebLingoOpCode.JumpIfGiven)
+                    {
+                        Flow(instruction.B, state, atBlockStart, pending); // And on to the next instruction.
+                    }
+                    if (instruction.OpCode is WebLingoOpCode.ForEachStart or WebLingoOpCode.ForEachVisits)
+                    {
+                        Flow(instruction.A, state, atBlockStart, pending); // And on to the next instruction.
+                    }
+                    index++;
+                    if (isBlockStart[index])
+                    {
+                        Flow(index, state, atBlockStart, pending);
+                        break;
+                    }
                 }
             }
+            return WebLingoVerificationResult.Valid;
         }
-        return WebLingoVerificationResult.Valid;
+        finally
+        {
+            atBlockStart.Free();
+            pending.Free();
+        }
     }
 
     /// <summary>
@@ -736,14 +759,22 @@ public sealed class WebLingoBytecodeVerifier : IWebLingoBytecodeVerifier
                 {
                     return extended;
                 }
-                foreach (var member in WebLingoClassTables.Functions(module.Classes[instruction.B]))
+                var classFunctions = WebLingoClassTables.Functions(module.Classes[instruction.B]);
+                try
                 {
-                    foreach (var capture in module.Functions[member].Captures)
+                    foreach (var member in classFunctions)
                     {
-                        if (!capture.FromLocal) continue;
-                        var captured = Unwritten(capture.Index, state, locals);
-                        if (captured >= 0) return captured;
+                        foreach (var capture in module.Functions[member].Captures)
+                        {
+                            if (!capture.FromLocal) continue;
+                            var captured = Unwritten(capture.Index, state, locals);
+                            if (captured >= 0) return captured;
+                        }
                     }
+                }
+                finally
+                {
+                    classFunctions.Free();
                 }
                 return -1;
             case WebLingoOpCode.ForEachNext:

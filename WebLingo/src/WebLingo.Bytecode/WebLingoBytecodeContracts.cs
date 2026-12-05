@@ -298,6 +298,9 @@ public sealed class WebLingoMemberSites(int count)
 {
     private readonly object?[] _entries = count <= 0 ? [] : new object?[count];
 
+    /// <summary>Cached def-before-use analysis result for this function: 0 = uncomputed, 1 = false, 2 = true.</summary>
+    public int NeedsZeroLocalsState;
+
     /// <summary>The entry of the instruction at <paramref name="instruction"/>; none beyond its code.</summary>
     public object? this[int instruction]
     {
