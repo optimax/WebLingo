@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <ProjectReference Include="../../src/WebLingo.Data.Native/WebLingo.Data.Native.csproj" />
+    <ProjectReference Include="../../src/WebLingo.Cli/WebLingo.Cli.csproj" />
+    <ProjectReference Include="../../src/WebLingo.Wasp.Cli/WebLingo.Wasp.Cli.csproj" />
+    <ProjectReference Include="../../src/WebLingo.Windowed.Cli/WebLingo.Windowed.Cli.csproj" />
+  </ItemGroup>
+</Project>

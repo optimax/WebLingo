@@ -98,25 +98,40 @@ public sealed class WebLingoConsoleSession
     /// A console window of the process's own: <c>AllocConsoleWithOptions</c>'s, which Windows 11 24H2 has, asked for a new
     /// window, as Microsoft's "Console allocation policy" has it; <c>AllocConsole</c> on earlier Windows.
     /// </summary>
-    private static bool MakeConsole()
+    private static unsafe bool MakeConsole()
     {
-        try
+        string dllName = "kernel32.dll";
+        fixed (char* k32 = dllName)
         {
-            var options = new AllocConsoleOptions { Mode = AllocConsoleNewWindow };
-            if (AllocConsoleWithOptions(ref options, out var result) >= 0) return result is AllocConsoleNewConsole or AllocConsoleExistingConsole;
+            var module = GetModuleHandleW(k32);
+            if (module != IntPtr.Zero)
+            {
+                ReadOnlySpan<byte> exportName = "AllocConsoleWithOptions\0"u8;
+                fixed (byte* namePtr = exportName)
+                {
+                    var proc = GetProcAddress(module, namePtr);
+                    if (proc != IntPtr.Zero)
+                    {
+                        var options = new AllocConsoleOptions { Mode = AllocConsoleNewWindow };
+                        int result = 0;
+                        var fn = (delegate* unmanaged<AllocConsoleOptions*, int*, int>)proc;
+                        if (fn(&options, &result) >= 0) return result is AllocConsoleNewConsole or AllocConsoleExistingConsole;
+                    }
+                }
+            }
         }
-        catch (EntryPointNotFoundException)
-        {
-        }
-        return AllocConsole();
+        return AllocConsole() != 0;
     }
 
     /// <summary>A failure's text in a message box, its title the program's, for a command line that has no console to write it to.</summary>
-    private static void Show(string text)
+    private static unsafe void Show(string text)
     {
         const uint iconError = 0x10;
         var title = Path.GetFileNameWithoutExtension(Environment.ProcessPath) is { Length: > 0 } name ? name : "weblingo";
-        MessageBoxW(IntPtr.Zero, text.TrimEnd(), title, iconError);
+        var trimmed = text.TrimEnd();
+        fixed (char* bodyPtr = trimmed)
+        fixed (char* titlePtr = title)
+            MessageBoxW(IntPtr.Zero, bodyPtr, titlePtr, iconError);
     }
 
     /// <summary>The writer <paramref name="writer"/> writes to, a session's own once it has a console; else itself.</summary>
@@ -197,12 +212,14 @@ public sealed class WebLingoConsoleSession
     private static extern uint GetFileType(IntPtr handle);
 
     [DllImport("kernel32.dll")]
-    private static extern int AllocConsoleWithOptions(ref AllocConsoleOptions options, out int result);
+    private static extern unsafe IntPtr GetModuleHandleW(char* moduleName);
 
     [DllImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AllocConsole();
+    private static extern unsafe IntPtr GetProcAddress(IntPtr module, byte* procName);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
+    [DllImport("kernel32.dll")]
+    private static extern int AllocConsole();
+
+    [DllImport("user32.dll")]
+    private static extern unsafe int MessageBoxW(IntPtr owner, char* text, char* caption, uint type);
 }

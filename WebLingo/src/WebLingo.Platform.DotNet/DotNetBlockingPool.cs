@@ -36,7 +36,7 @@ public static class DotNetBlockingPool
     public static int MaxOpening { get; } = MaxThreads - Math.Max(1, MaxThreads / 4);
 
     /// <summary>A connection's opening, numbered as it came, and the gate whose place it waits for, if any.</summary>
-    private sealed record Opening(long Order, Action Work, IWebLingoConnectionGate? Gate);
+    private readonly record struct Opening(long Order, Action Work, IWebLingoConnectionGate? Gate);
 
     // Its work, in two queues, a connection's opening in one and everything else in the other, each piece numbered as it
     // came, and its threads' counts, read and changed under one lock, so that a piece of work that can begin always has a
@@ -175,6 +175,7 @@ public static class DotNetBlockingPool
                 }
                 (full ??= []).Add(candidate.Gate);
             }
+            if (full is not null) full.Free();
         }
         if (at >= 0)
         {

@@ -36,7 +36,7 @@ public sealed class WebLingoProxies
         {
             var slash = entry.IndexOf('/');
             var text = slash < 0 ? entry : entry[..slash];
-            if (!IPAddress.TryParse(text, out var address) || text.Contains('%'))
+            if (!IPAddress.TryParse(text, out var address) || address is null || text.Contains('%'))
             {
                 error = $"'{entry}' is not an address, 127.0.0.1 or ::1, nor a range, 10.0.0.0/8.";
                 return false;

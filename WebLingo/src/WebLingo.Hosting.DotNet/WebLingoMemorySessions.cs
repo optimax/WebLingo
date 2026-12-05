@@ -28,9 +28,11 @@ public sealed class WebLingoMemorySessions : IWebLingoSessionStore
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lockTimeout, TimeSpan.Zero);
-        (Timeout, LockTimeout, _now) = (timeout, lockTimeout, now ?? (() => Environment.TickCount64));
+        (Timeout, LockTimeout, _now) = (timeout, lockTimeout, now ?? DefaultNow);
         _swept = _now();
     }
+
+    private static long DefaultNow() => Environment.TickCount64;
 
     /// <summary>How long a session lasts once no request uses it: 20 minutes unless the site's configuration says otherwise.</summary>
     public TimeSpan Timeout { get; }

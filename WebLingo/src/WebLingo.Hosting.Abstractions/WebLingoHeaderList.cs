@@ -92,4 +92,12 @@ public sealed class WebLingoHeaderList : IWebLingoHeaderCollection
         }
         return true;
     }
+
+    /// <summary>Frees this header list's internal name list, dictionary, and per-name value lists.</summary>
+    public void FreeInternal()
+    {
+        foreach (var values in _values.Values) values.Free();
+        _values.Free();
+        _names.Free();
+    }
 }

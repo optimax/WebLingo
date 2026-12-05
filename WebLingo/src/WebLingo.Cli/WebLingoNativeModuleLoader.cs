@@ -1,5 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
+#if NATIVE_CSHARP
+using System.Runtime.InteropServices;
+#else
 using System.Reflection;
+#endif
 using WebLingo.Compiler;
 using WebLingo.Language;
 using WebLingo.Runtime;
@@ -181,10 +185,14 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         return std;
     }
 
-    /// <summary>The assembly <paramref name="file"/>, loaded, and its module's functions registered as built-ins.</summary>
+    /// <summary>The native module library <paramref name="file"/>, loaded, and its module's functions registered as built-ins.</summary>
     private bool TryLoad(string name, string file, [NotNullWhen(true)] out WebLingoNativeModuleInfo? module, out string? error)
     {
         module = null;
+        var registry = new Registry(name);
+#if NATIVE_CSHARP
+        if (!TryLoadNativeDll(file, registry, out error)) return false;
+#else
         Type[] types;
         try
         {
@@ -212,7 +220,6 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
                 : "its assembly has more than one public class implementing IWebLingoNativeModule";
             return false;
         }
-        var registry = new Registry(name);
         try
         {
             ((IWebLingoNativeModule)Activator.CreateInstance(found[0])!).Register(registry);
@@ -222,6 +229,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             error = $"it failed to register its exports: {exception.InnerException?.Message ?? exception.Message}";
             return false;
         }
+#endif
         if (registry.Error is { } wrong)
         {
             error = wrong;
@@ -315,6 +323,57 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
     }
 
     private static WebLingoNativeExport Export(string name, IWebLingoBuiltinFunction builtin) => new(name, builtin.Name, builtin.Arity);
+
+#if NATIVE_CSHARP
+    private static unsafe bool TryLoadNativeDll(string file, IWebLingoNativeRegistry registry, out string? error)
+    {
+        error = null;
+        IntPtr library;
+        fixed (char* pathPtr = file)
+            library = LoadLibraryW(pathPtr);
+        if (library == IntPtr.Zero)
+        {
+            error = $"it cannot be loaded (system error {GetLastError()})";
+            return false;
+        }
+        IntPtr proc;
+        ReadOnlySpan<byte> entryName = "weblingo_native_module\0"u8;
+        fixed (byte* namePtr = entryName)
+            proc = GetProcAddress(library, namePtr);
+        if (proc == IntPtr.Zero)
+        {
+            error = $"its library exports no '{WebLingoNativeModuleEntry.EntryPointName}' entry point";
+            return false;
+        }
+        var context = new WebLingoNativeLoadContext(registry);
+        var handle = GCHandle.Alloc(context);
+        try
+        {
+            var register = (delegate* unmanaged<IntPtr, int>)proc;
+            var status = register(GCHandle.ToIntPtr(handle));
+            if (status != 0)
+            {
+                error = $"it failed to register its exports: {context.Error ?? "unknown error"}";
+                return false;
+            }
+            return true;
+        }
+        finally
+        {
+            handle.Free();
+            context.Free();
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern unsafe IntPtr LoadLibraryW(char* fileName);
+
+    [DllImport("kernel32.dll")]
+    private static extern unsafe IntPtr GetProcAddress(IntPtr module, byte* procName);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetLastError();
+#endif
 
     /// <summary>What a native module registers its exports with: each function checked, the first error kept.</summary>
     private sealed class Registry(string module) : IWebLingoNativeRegistry

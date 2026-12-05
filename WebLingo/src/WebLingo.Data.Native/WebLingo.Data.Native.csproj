@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\WebLingo.Core\WebLingo.Core.csproj" />
+    <ProjectReference Include="..\WebLingo.Platform.Abstractions\WebLingo.Platform.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -284,7 +284,7 @@ public static class WebLingoHttpParser
             pathAndQuery = "*";
         }
         else if ((target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                 && Uri.TryCreate(target, UriKind.Absolute, out var absolute) && absolute.Authority.Length > 0)
+                 && Uri.TryCreate(target, UriKind.Absolute, out var absolute) && absolute is not null && absolute.Authority.Length > 0)
         {
             // Absolute form: its authority the request's host, in place of its Host header's (RFC 9112, section 3.2.2).
             host = absolute.Authority;
@@ -332,7 +332,9 @@ public static class WebLingoHttpParser
                 var value = (byte)Convert.ToInt32(raw.Substring(i + 1, 2), 16);
                 if (value == '/')
                 {
-                    bytes.AddRange("%2F"u8);
+                    bytes.Add((byte)'%');
+                    bytes.Add((byte)'2');
+                    bytes.Add((byte)'F');
                 }
                 else
                 {

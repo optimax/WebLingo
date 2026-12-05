@@ -64,8 +64,10 @@ public sealed class WebLingoDatabaseSessions : IWebLingoSessionStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lockTimeout, TimeSpan.Zero);
         (_databases, _database, _table, _create, Timeout, LockTimeout, _log) = (databases, database, table, create, timeout, lockTimeout, log);
-        _now = now ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        _now = now ?? DefaultNow;
     }
+
+    private static long DefaultNow() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     /// <summary>How long a session lasts once no request uses it.</summary>
     public TimeSpan Timeout { get; }

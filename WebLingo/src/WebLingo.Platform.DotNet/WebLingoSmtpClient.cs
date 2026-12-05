@@ -94,7 +94,7 @@ public sealed class WebLingoSmtpClient : IDisposable
     private static Socket ConnectWithin(string host, int port, TimeSpan timeout)
     {
         var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
-        var addresses = IPAddress.TryParse(host, out var given) ? [given] : Dns.GetHostAddresses(host);
+        var addresses = IPAddress.TryParse(host, out var given) && given is not null ? [given] : Dns.GetHostAddresses(host);
         Exception failure = new SocketException((int)SocketError.HostNotFound);
         foreach (var address in addresses)
         {

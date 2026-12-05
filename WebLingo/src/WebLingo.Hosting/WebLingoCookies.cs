@@ -125,7 +125,9 @@ internal static class WebLingoCookies
             else
                 text.Append('%').Append("0123456789ABCDEF"[b >> 4]).Append("0123456789ABCDEF"[b & 15]);
         }
-        return text.ToString();
+        var result = text.ToString();
+        text.Free();
+        return result;
     }
 
     /// <summary>A cookie's value as it was meant: <c>%xx</c> a byte, the bytes read as UTF-8; a <c>%</c> without two hexadecimal digits after it as it is.</summary>
@@ -145,7 +147,9 @@ internal static class WebLingoCookies
             if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length) i++;
             bytes.AddRange(WebLingoTextCodec.Encode(value.Substring(start, i - start + 1), WebLingoCharset.Utf8));
         }
-        return WebLingoTextCodec.Decode(bytes.ToArray(), WebLingoCharset.Utf8);
+        var decoded = WebLingoTextCodec.Decode(bytes.ToArray(), WebLingoCharset.Utf8);
+        bytes.Free();
+        return decoded;
     }
 
     private static int Hex(char c) => c switch
@@ -177,7 +181,9 @@ internal static class WebLingoCookies
         if (options.Expires is { } milliseconds) text.Append("; Expires=").Append(HttpDate(milliseconds));
         if (options.Secure) text.Append("; Secure");
         if (options.HttpOnly) text.Append("; HttpOnly");
-        return text.Append("; SameSite=").Append(options.SameSite).ToString();
+        var result = text.Append("; SameSite=").Append(options.SameSite).ToString();
+        text.Free();
+        return result;
     }
 
     /// <summary>The <c>Set-Cookie</c> header's value that deletes a cookie: empty, its time over.</summary>
@@ -187,7 +193,9 @@ internal static class WebLingoCookies
         if (options.Domain is { } domain) text.Append("; Domain=").Append(domain);
         text.Append("; Max-Age=0; Expires=").Append(HttpDate(0));
         if (options.Secure) text.Append("; Secure");
-        return text.Append("; HttpOnly; SameSite=").Append(options.SameSite).ToString();
+        var result = text.Append("; HttpOnly; SameSite=").Append(options.SameSite).ToString();
+        text.Free();
+        return result;
     }
 
     /// <summary>A time, its milliseconds since 1970 in UTC, as HTTP writes one: <c>Thu, 01 Jan 1970 00:00:00 GMT</c>.</summary>
@@ -211,6 +219,7 @@ internal static class WebLingoCookies
             headers.Remove("Set-Cookie");
             foreach (var value in kept) headers.Add("Set-Cookie", value);
         }
+        kept.Free();
         return headers.Add("Set-Cookie", header) == WebLingoHeaderChange.Done;
     }
 

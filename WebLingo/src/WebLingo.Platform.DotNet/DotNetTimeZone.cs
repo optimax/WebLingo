@@ -29,5 +29,5 @@ public sealed class DotNetTimeZone : IWebLingoTimeZone
     }
 
     public IWebLingoTimeZone? Find(string name) =>
-        name.Length > 0 && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) ? new DotNetTimeZone(zone) : null;
+        name.Length > 0 && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) && zone is not null ? new DotNetTimeZone(zone) : null;
 }

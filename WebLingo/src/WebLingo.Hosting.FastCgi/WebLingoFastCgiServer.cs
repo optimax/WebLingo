@@ -158,10 +158,13 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
             else if (name == "CONTENT_LENGTH" && value.Length > 0) headers.Add(("Content-Length", value));
         }
         // Its client, as the web server saw it (section 9, "M0.23 parts", part 4).
-        return new WebLingoBufferedRequest(Get("REQUEST_METHOD") is { Length: > 0 } method ? method : "GET", path, query, scheme, host, headers, body)
+        var translated = new WebLingoBufferedRequest(Get("REQUEST_METHOD") is { Length: > 0 } method ? method : "GET", path, query, scheme, host, headers, body)
         {
             ClientAddress = Get("REMOTE_ADDR")
         };
+        headers.Free();
+        variables.Free();
+        return translated;
     }
 
     /// <summary><c>ACCEPT_LANGUAGE</c> as <c>Accept-Language</c>: each word's first letter a capital, the rest small, joined by <c>-</c>.</summary>
@@ -418,8 +421,8 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
         // Woken, where it waits, by the web server's going, or by its time limit, which stops it too (section 6.12, "Limits"):
         // gone, the request cancelled first, then woken to see it, in that order, as ASP.NET Core's adapter does, a token's
         // callbacks running in the reverse order of their registration.
-        using var wake = new CancellationTokenSource();
-        using var cancelled = request.Going.Token.Register(() =>
+        var wake = new CancellationTokenSource();
+        var cancelled = request.Going.Token.Register(() =>
         {
             cancellation.Cancel();
             try
@@ -431,16 +434,17 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
                 // The request has ended already.
             }
         });
-        using var timer = WebLingoRequestTimer.Start(application, cancellation, wake);
+        var timer = WebLingoRequestTimer.Start(application, cancellation, wake);
         // A reload's drain, which stops it too where a reload leaves it on an older generation (section 6.12, "Reloading").
-        using var drained = WebLingoDrain.Of(application).Begin(cancellation, wake, timer);
+        var drained = WebLingoDrain.Of(application).Begin(cancellation, wake, timer);
         var run = workers.Serve((worker, scheduler) => application.Handle(translated, response, worker, cancellation, scheduler, drained),
             wake.Token, response.End);
         var sink = new Sink(connection, request.Id);
+        WebLingoRequestOutcome? outcome = null;
         try
         {
             await response.SendAsync(sink);
-            var outcome = await run;
+            outcome = await run;
             if (sink.Aborted)
             {
                 connection.Close();
@@ -471,8 +475,34 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
         {
             // The web server has gone: the page stops, and the connection closes.
             request.Gone();
-            await run;
+            outcome = await run;
             connection.Close();
+        }
+        finally
+        {
+            cancelled.Dispose();
+            drained.Dispose();
+            drained.Free();
+            if (timer is CancellationTokenSource timerCts)
+            {
+                timer = null;
+                timerCts.Dispose();
+                timerCts.Free();
+            }
+            else
+            {
+                timer?.Dispose();
+            }
+            wake.Dispose();
+            wake.Free();
+            if (outcome is not null) outcome.Free();
+            response.FreeInternal();
+            response.Free();
+            translated.FreeInternal();
+            translated.Free();
+            cancellation.Free();
+            sink.Free();
+            parameters.Free();
         }
     }
 
@@ -499,7 +529,9 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
             }
             if (length is { } bytes && !hasLength) head.Append("Content-Length: ").Append(bytes.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\r\n");
             head.Append("\r\n");
-            await connection.WriteAsync(WebLingoFastCgiRecords.Make(WebLingoFastCgiType.Stdout, requestId, Encoding.UTF8.GetBytes(head.ToString())));
+            var headBytes = Encoding.UTF8.GetBytes(head.ToString());
+            head.Free();
+            await connection.WriteAsync(WebLingoFastCgiRecords.Make(WebLingoFastCgiType.Stdout, requestId, headBytes));
         }
 
         public async ValueTask WriteAsync(byte[] bytes)
@@ -608,6 +640,7 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
                 }
             }
             foreach (var (done, read) in answers) ThreadPool.QueueUserWorkItem(_ => done(read));
+            answers.Free();
         }
     }
 }

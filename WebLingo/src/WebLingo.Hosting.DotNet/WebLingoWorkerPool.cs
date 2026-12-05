@@ -94,6 +94,12 @@ public sealed class WebLingoWorkerPool : IDisposable
                 {
                     item.Done.SetException(exception);
                 }
+                finally
+                {
+                    item.Done.Free();
+                    item.Outcome.Free();
+                    item.Free();
+                }
                 continue;
             }
             Step(item, worker, waiting);
@@ -132,11 +138,18 @@ public sealed class WebLingoWorkerPool : IDisposable
         }
         if (outcome is { Kind: WebLingoRequestOutcomeKind.Waiting, Resume: { } next })
         {
+            var waitMs = outcome.WaitMilliseconds;
+            outcome.Free();
             item.Resume = next;
             waiting.Add(item);
-            item.Timer?.Dispose();
-            item.Timer = outcome.WaitMilliseconds < 0 ? null
-                : new Timer(_ => item.Scheduler!.Wake(), null, Math.Min(outcome.WaitMilliseconds, int.MaxValue), Timeout.Infinite);
+            if (item.Timer is not null)
+            {
+                item.Timer.Dispose();
+                item.Timer.Free();
+                item.Timer = null;
+            }
+            item.Timer = waitMs < 0 ? null
+                : new Timer(_ => item.Scheduler!.Wake(), null, Math.Min(waitMs, int.MaxValue), Timeout.Infinite);
             return;
         }
         waiting.Remove(item);
@@ -182,7 +195,12 @@ public sealed class WebLingoWorkerPool : IDisposable
 
         public void End(WebLingoRequestOutcome? outcome, Exception? exception)
         {
-            Timer?.Dispose();
+            if (Timer is not null)
+            {
+                Timer.Dispose();
+                Timer.Free();
+                Timer = null;
+            }
             Gone.Dispose();
             try
             {
@@ -192,6 +210,8 @@ public sealed class WebLingoWorkerPool : IDisposable
             {
                 if (exception is null) Outcome.TrySetResult(outcome!);
                 else Outcome.TrySetException(exception);
+                Outcome.Free();
+                Done.Free();
             }
         }
     }

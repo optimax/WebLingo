@@ -152,7 +152,14 @@ public sealed class WebLingoDrain
             {
                 _ended = true;
                 _drain._running.Remove(this);
-                _timer?.Dispose();
+                _limit = null;
+                _thread = null;
+                if (_timer is not null)
+                {
+                    _timer.Dispose();
+                    _timer.Free();
+                    _timer = null;
+                }
             }
         }
     }

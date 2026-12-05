@@ -195,4 +195,15 @@ internal sealed class WebLingoResponseText(IWebLingoHttpResponse response, TimeS
         }
         return count;
     }
+
+    /// <summary>Frees this response text's internal string builder and kept buffer list.</summary>
+    public void FreeInternal()
+    {
+        _text.Free();
+        if (_kept is not null)
+        {
+            _kept.Free();
+            _kept = null;
+        }
+    }
 }

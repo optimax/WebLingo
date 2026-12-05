@@ -1,4 +1,6 @@
+#if !NATIVE_CSHARP
 using Microsoft.Extensions.Hosting;
+#endif
 using WebLingo.Cli;
 using WebLingo.Compiler;
 using WebLingo.Core;
@@ -108,6 +110,9 @@ public static class WebLingoWaspCommandLine
             output.WriteLine("Usage: wasp serve [--root <folder>] [--port <port>] [--host aspnetcore|standalone] [--scheme <name>=<folder> …]");
             return WebLingoCommandLine.UsageError;
         }
+#if NATIVE_CSHARP
+        return ServeStandalone(root, port, schemes, output, error);
+#else
         // WebLingo's own server by default, but under IIS, whose ASP.NET Core Module talks to ASP.NET Core's.
         host ??= WebLingoWaspServer.UnderIis ? "aspnetcore" : "standalone";
         if (host == "standalone") return ServeStandalone(root, port, schemes, output, error);
@@ -125,6 +130,7 @@ public static class WebLingoWaspCommandLine
         output.Flush();
         server.WaitForShutdown();
         return WebLingoCommandLine.Success;
+#endif
     }
 
     /// <summary><c>wasp serve</c>: the site served by WebLingo's own HTTP server until Ctrl+C, or the process's end.</summary>
@@ -145,18 +151,25 @@ public static class WebLingoWaspCommandLine
             error.WriteLine($"WASP cannot serve on port {port}: {failure.Message}");
             return WebLingoCommandLine.FileUnreadable;
         }
-        using var stopping = new ManualResetEventSlim();
+        var stopping = new ManualResetEventSlim();
         ConsoleCancelEventHandler cancel = (_, pressed) =>
         {
             pressed.Cancel = true;
             stopping.Set();
         };
-        Console.CancelKeyPress += cancel;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => stopping.Set();
-        output.WriteLine($"WASP serving http://localhost:{port}/ ({environment}); Ctrl+C stops it.");
-        output.Flush();
-        stopping.Wait();
-        Console.CancelKeyPress -= cancel;
+        try
+        {
+            Console.CancelKeyPress += cancel;
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => stopping.Set();
+            output.WriteLine($"WASP serving http://localhost:{port}/ ({environment}); Ctrl+C stops it.");
+            output.Flush();
+            stopping.Wait();
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancel;
+            stopping.Dispose();
+        }
         server.DisposeAsync().AsTask().GetAwaiter().GetResult();
         return WebLingoCommandLine.Success;
     }

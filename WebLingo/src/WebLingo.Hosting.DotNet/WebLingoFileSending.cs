@@ -31,14 +31,22 @@ public static class WebLingoFileSending
         IReadOnlyList<KeyValuePair<string, string>> site)
     {
         var headers = new WebLingoHeaderList();
-        // The site's headers, X-Content-Type-Options and its kin, a file's too (section 6.12, "Security headers").
-        foreach (var (name, value) in site) headers.Set(name, value);
-        if (TypeOf(path) is not { } type)
+        try
         {
-            await sink.StartAsync(404, headers, 0);
-            return;
+            // The site's headers, X-Content-Type-Options and its kin, a file's too (section 6.12, "Security headers").
+            foreach (var (name, value) in site) headers.Set(name, value);
+            if (TypeOf(path) is not { } type)
+            {
+                await sink.StartAsync(404, headers, 0);
+                return;
+            }
+            await SendAsync(sink, method, request, 200, headers, path, type, null);
         }
-        await SendAsync(sink, method, request, 200, headers, path, type, null);
+        finally
+        {
+            headers.FreeInternal();
+            headers.Free();
+        }
     }
 
     /// <summary>
@@ -69,20 +77,32 @@ public static class WebLingoFileSending
             await sink.StartAsync(404, headers, 0);
             return;
         }
-        await using (source)
+        try
         {
             var plan = Plan(method, request, status, headers, source.Length, new DateTimeOffset(modified, TimeSpan.Zero), type, download);
-            await sink.StartAsync(plan.Status, headers, plan.Length);
-            if (!plan.Body || plan.Count == 0) return;
-            source.Seek(plan.Offset, SeekOrigin.Begin);
-            var buffer = new byte[(int)Math.Min(Piece, plan.Count)];
-            for (var left = plan.Count; left > 0;)
+            try
             {
-                var read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)));
-                if (read <= 0) break; // Shortened since it was opened: what there was is sent.
-                await sink.WriteAsync(read == buffer.Length ? buffer : buffer[..read]);
-                left -= read;
+                await sink.StartAsync(plan.Status, headers, plan.Length);
+                if (!plan.Body || plan.Count == 0) return;
+                source.Seek(plan.Offset, SeekOrigin.Begin);
+                var buffer = new byte[(int)Math.Min(Piece, plan.Count)];
+                for (var left = plan.Count; left > 0;)
+                {
+                    var read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)));
+                    if (read <= 0) break; // Shortened since it was opened: what there was is sent.
+                    await sink.WriteAsync(read == buffer.Length ? buffer : buffer[..read]);
+                    left -= read;
+                }
             }
+            finally
+            {
+                plan.Free();
+            }
+        }
+        finally
+        {
+            await source.DisposeAsync();
+            source.Free();
         }
     }
 
@@ -232,6 +252,7 @@ public static class WebLingoFileSending
             plain.Append(kept ? c : '_');
         }
         var text = "attachment; filename=\"" + plain + "\"";
+        plain.Free();
         if (ascii) return text;
         var encoded = new StringBuilder();
         foreach (var b in Encoding.UTF8.GetBytes(name))
@@ -239,6 +260,8 @@ public static class WebLingoFileSending
             if (char.IsAsciiLetterOrDigit((char)b) || "!#$&+-.^_`|~".Contains((char)b)) encoded.Append((char)b);
             else encoded.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
         }
-        return text + "; filename*=UTF-8''" + encoded;
+        var result = text + "; filename*=UTF-8''" + encoded;
+        encoded.Free();
+        return result;
     }
 }

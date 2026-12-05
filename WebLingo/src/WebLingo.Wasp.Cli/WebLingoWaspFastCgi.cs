@@ -82,7 +82,7 @@ public static class WebLingoWaspFastCgi
         using var siteLog = application.Log as IDisposable; // Its log's file closed as it ends.
         using var reloader = WebLingoWaspServer.Reloader(application, full);
         var server = new WebLingoFastCgiServer(application, pool, log.WriteLine);
-        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var stopping = CancellationTokenSource.CreateLinkedTokenSource(stop);
         ConsoleCancelEventHandler cancel = (_, e) =>
         {
             e.Cancel = true;
@@ -113,6 +113,7 @@ public static class WebLingoWaspFastCgi
         finally
         {
             Console.CancelKeyPress -= cancel;
+            stopping.Dispose();
             if (socketPath is not null) File.Delete(socketPath);
         }
     }
@@ -147,7 +148,7 @@ public static class WebLingoWaspFastCgi
         if (OperatingSystem.IsWindows())
         {
             var input = StandardInput();
-            return GetFileType(input) == 3 && GetNamedPipeInfo(input, out var flags, 0, 0, 0) && (flags & 1) != 0; // FILE_TYPE_PIPE, PIPE_SERVER_END
+            return GetFileType(input) == 3 && GetNamedPipeInfo(input, out var flags, 0, 0, 0) != 0 && (flags & 1) != 0; // FILE_TYPE_PIPE, PIPE_SERVER_END
         }
         try
         {
@@ -168,7 +169,6 @@ public static class WebLingoWaspFastCgi
     [DllImport("kernel32.dll")]
     private static extern uint GetFileType(nint file);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetNamedPipeInfo(nint pipe, out uint flags, nint outBufferSize, nint inBufferSize, nint maxInstances);
+    [DllImport("kernel32.dll")]
+    private static extern int GetNamedPipeInfo(nint pipe, out uint flags, nint outBufferSize, nint inBufferSize, nint maxInstances);
 }

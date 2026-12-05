@@ -29,7 +29,9 @@ public sealed class DotNetSharedStore : IWebLingoSharedStore
 
     /// <param name="most">The most it holds, in bytes; null for no most.</param>
     /// <param name="now">Its clock, in milliseconds, for the tests; the machine's monotonic clock by default.</param>
-    public DotNetSharedStore(long? most, Func<long>? now = null) => (Most, _now) = (most, now ?? (() => Environment.TickCount64));
+    public DotNetSharedStore(long? most, Func<long>? now = null) => (Most, _now) = (most, now ?? DefaultNow);
+
+    private static long DefaultNow() => Environment.TickCount64;
 
     public long? Most { get; }
 

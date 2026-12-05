@@ -81,6 +81,8 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
         private CancellationTokenSource? _watching;
 
         /// <summary>The request that read tells of its client's going: the one running now, a request after it in its place.</summary>
+        private readonly object _watchGate = new();
+        private readonly IPAddress? _peer = (socket.RemoteEndPoint as IPEndPoint)?.Address;
         private CancellationTokenSource? _watched;
 
         public async Task ServeAsync()
@@ -101,10 +103,12 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             {
                 _watching?.Cancel();
                 await _stream.DisposeAsync();
+                _writing.Dispose();
+                _writing.Free();
             }
         }
 
-        private enum Filled { Bytes, Ended, TimedOut }
+        private const int FilledBytes = 0, FilledEnded = 1, FilledTimedOut = 2;
 
         /// <summary>
         /// The next request's head: its first byte within the time a kept connection may wait, the rest within the time a
@@ -113,26 +117,33 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
         private async Task<WebLingoHttpHead?> ReadHeadAsync()
         {
             var limits = server.Limits;
-            if (_start == _end && await FillAsync(limits.KeepAlive) != Filled.Bytes) return null;
+            if (_start == _end && await FillAsync(limits.KeepAlive) != FilledBytes) return null;
             var clock = Stopwatch.StartNew();
-            while (true)
+            try
             {
-                var parsed = WebLingoHttpParser.Parse(_buffer.AsSpan(_start, _end - _start), limits, out var head, out var consumed, out var status,
-                    out var reason);
-                if (parsed == WebLingoHttpParsed.Done)
+                while (true)
                 {
-                    _start += consumed;
-                    return head;
+                    var parsed = WebLingoHttpParser.Parse(_buffer.AsSpan(_start, _end - _start), limits, out var head, out var consumed, out var status,
+                        out var reason);
+                    if (parsed == WebLingoHttpParsed.Done)
+                    {
+                        _start += consumed;
+                        return head;
+                    }
+                    if (parsed == WebLingoHttpParsed.Refused)
+                    {
+                        await RefuseAsync(status, reason);
+                        return null;
+                    }
+                    var left = limits.RequestArrival - clock.Elapsed;
+                    var filled = left <= TimeSpan.Zero ? FilledTimedOut : await FillAsync(left);
+                    if (filled == FilledTimedOut) await RefuseAsync(408, "The request's line and headers took too long to arrive.");
+                    if (filled != FilledBytes) return null;
                 }
-                if (parsed == WebLingoHttpParsed.Refused)
-                {
-                    await RefuseAsync(status, reason);
-                    return null;
-                }
-                var left = limits.RequestArrival - clock.Elapsed;
-                var filled = left <= TimeSpan.Zero ? Filled.TimedOut : await FillAsync(left);
-                if (filled == Filled.TimedOut) await RefuseAsync(408, "The request's line and headers took too long to arrive.");
-                if (filled != Filled.Bytes) return null;
+            }
+            finally
+            {
+                clock.Free();
             }
         }
 
@@ -140,7 +151,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
         /// More bytes read into the buffer, within <paramref name="time"/>: the watching read's where one was begun, a new
         /// read's otherwise.
         /// </summary>
-        private async Task<Filled> FillAsync(TimeSpan time)
+        private async Task<int> FillAsync(TimeSpan time)
         {
             if (_pending is null)
             {
@@ -149,15 +160,25 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 _pending = _stream.ReadAsync(_buffer.AsMemory(_end), _watching.Token).AsTask();
             }
             var reading = _pending;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
-            var waited = await Task.WhenAny(reading, Task.Delay(time, timeout.Token));
-            if (waited != reading)
+            var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            try
             {
-                _watching?.Cancel();
-                return Filled.TimedOut;
+                var waited = await Task.WhenAny(reading, Task.Delay(time, timeout.Token));
+                if (waited != reading)
+                {
+                    _watching?.Cancel();
+                    return FilledTimedOut;
+                }
+                await timeout.CancelAsync();
             }
-            await timeout.CancelAsync();
+            finally
+            {
+                timeout.Dispose();
+                timeout.Free();
+            }
             _pending = null;
+            var doneWatching = _watching;
+            _watching = null;
             int read;
             try
             {
@@ -165,11 +186,19 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             }
             catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
             {
-                return Filled.Ended;
+                return FilledEnded;
             }
-            if (read <= 0) return Filled.Ended;
+            finally
+            {
+                if (doneWatching is not null)
+                {
+                    doneWatching.Dispose();
+                    doneWatching.Free();
+                }
+            }
+            if (read <= 0) return FilledEnded;
             _end += read;
-            return Filled.Bytes;
+            return FilledBytes;
         }
 
         /// <summary>Room after the buffer's unread bytes: moved to its start, and the buffer made larger where they fill it, up to its most.</summary>
@@ -190,7 +219,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
         /// </summary>
         public void Watch(CancellationTokenSource gone)
         {
-            Volatile.Write(ref _watched, gone);
+            lock (_watchGate) _watched = gone;
             if (_pending is { } pending)
             {
                 // Begun for a request before it, this one having come with that one's bytes: the read tells this one, and
@@ -211,8 +240,19 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             _pending.ContinueWith(read =>
             {
                 if (read.IsCompletedSuccessfully && read.Result > 0) return;
-                Tell(Volatile.Read(ref _watched)!);
+                lock (_watchGate)
+                {
+                    if (_watched is { } current) Tell(current);
+                }
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+
+        private void Unwatch(CancellationTokenSource gone)
+        {
+            lock (_watchGate)
+            {
+                if (ReferenceEquals(_watched, gone)) _watched = null;
+            }
         }
 
         /// <summary>A request told that its client has gone.</summary>
@@ -330,7 +370,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             var body = head.HasBody ? new Body(this, head, application.MaxBodySize, sink, gone, server.Limits) : null;
             if (body is null) Watch(gone);
             // Its client its connection's, or, from a proxy the site trusts, the proxy's word, with its scheme (part 4).
-            var (client, scheme) = WebLingoProxies.Of(application).Resolve((socket.RemoteEndPoint as IPEndPoint)?.Address, "http",
+            var (client, scheme) = WebLingoProxies.Of(application).Resolve(_peer, "http",
                 name => head.Headers.Where(header => header.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(header => header.Value));
             var request = new WebLingoBufferedRequest(head.Method, head.Path, head.Query, scheme, head.Host, head.Headers, (IWebLingoBodyReader?)body ?? Empty.Body)
             {
@@ -342,16 +382,17 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             // gone, the request cancelled first, then woken to see it, in that order, as ASP.NET Core's adapter does; a token's
             // callbacks run in the reverse order of their registration, so that a cancellation registered before a linked
             // token woke the request first, which, seeing no cancellation, waited again, for as long as it had to.
-            using var wake = new CancellationTokenSource();
-            using var cancelled = gone.Token.Register(() => Gone(cancellation, wake));
-            using var timer = WebLingoRequestTimer.Start(application, cancellation, wake);
-            using var drained = WebLingoDrain.Of(application).Begin(cancellation, wake, timer);
+            var wake = new CancellationTokenSource();
+            var cancelled = gone.Token.Register(() => Gone(cancellation, wake));
+            var timer = WebLingoRequestTimer.Start(application, cancellation, wake);
+            var drained = WebLingoDrain.Of(application).Begin(cancellation, wake, timer);
             var run = server._workers.Serve((worker, scheduler) => application.Handle(request, response, worker, cancellation, scheduler, drained),
                 wake.Token, response.End);
+            WebLingoRequestOutcome? outcome = null;
             try
             {
                 await response.SendAsync(sink);
-                var outcome = await run;
+                outcome = await run;
                 if (sink.Aborted) return false;
                 if (outcome is { Kind: WebLingoRequestOutcomeKind.File, File: { } file })
                 {
@@ -366,15 +407,47 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 }
                 if (sink.Aborted) return false;
                 await sink.EndAsync();
+                return head.KeepAlive && !sink.Closes && (body is null || body.Whole) && !gone.IsCancellationRequested;
             }
             catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
             {
                 // The client has gone, or the server stops: the page stops, and the connection closes.
                 await gone.CancelAsync();
-                await run;
+                outcome = await run;
                 return false;
             }
-            return head.KeepAlive && !sink.Closes && (body is null || body.Whole) && !gone.IsCancellationRequested;
+            finally
+            {
+                cancelled.Dispose();
+                drained.Dispose();
+                drained.Free();
+                if (timer is CancellationTokenSource timerCts)
+                {
+                    timer = null;
+                    timerCts.Dispose();
+                    timerCts.Free();
+                }
+                else
+                {
+                    timer?.Dispose();
+                }
+                wake.Dispose();
+                wake.Free();
+                Unwatch(gone);
+                gone.Dispose();
+                gone.Free();
+                if (outcome is not null) outcome.Free();
+                response.FreeInternal();
+                response.Free();
+                request.FreeInternal();
+                request.Free();
+                cancellation.Free();
+                if (body is not null) body.Free();
+                sink.Free();
+                var headerList = head.Headers as List<(string Name, string Value)>;
+                head.Free();
+                if (headerList is not null) headerList.Free();
+            }
         }
     }
 
@@ -417,7 +490,14 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
                 {
-                    Closes |= headers.GetValues(name).Any(value => value.Contains("close", StringComparison.OrdinalIgnoreCase));
+                    foreach (var value in headers.GetValues(name))
+                    {
+                        if (value.Contains("close", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Closes = true;
+                            break;
+                        }
+                    }
                     continue;
                 }
                 hasLength |= name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase);
@@ -448,7 +528,9 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             if (Closes) text.Append("Connection: close\r\n");
             else if (head.Minor == 0) text.Append("Connection: keep-alive\r\n");
             text.Append("\r\n");
-            await connection.WriteAsync(Encoding.UTF8.GetBytes(text.ToString()));
+            var headBytes = Encoding.UTF8.GetBytes(text.ToString());
+            text.Free();
+            await connection.WriteAsync(headBytes);
         }
 
         public async ValueTask WriteAsync(byte[] bytes)

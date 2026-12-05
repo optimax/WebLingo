@@ -16,12 +16,16 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
                 using var child = WindowsProcessCapture.Start(program, arguments);
                 return Capture(child.Output, child.Error, child.WaitForExitAsync, child.Stop, timeoutMs, maxOutputBytes);
             }
+#if !NATIVE_CSHARP
             if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             {
                 using var child = UnixProcessCapture.Start(program, arguments);
                 return Capture(child.Output, child.Error, child.WaitForExitAsync, child.Stop, timeoutMs, maxOutputBytes);
             }
             return RunManaged(program, arguments, timeoutMs, maxOutputBytes);
+#else
+            throw new PlatformNotSupportedException("Native process capture is currently implemented on Windows only.");
+#endif
         }
         catch (Exception failure) when (failure is Win32Exception or IOException or InvalidOperationException or NotSupportedException)
         {
@@ -29,6 +33,7 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
         }
     }
 
+#if !NATIVE_CSHARP
     private static WebLingoProcessResult RunManaged(string program, IReadOnlyList<string> arguments,
         int timeoutMs, int maxOutputBytes)
     {
@@ -49,6 +54,7 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
             return process.ExitCode;
         }, () => StopIfRunning(process), timeoutMs, maxOutputBytes);
     }
+#endif
 
     private static WebLingoProcessResult Capture(Stream output, Stream error,
         Func<CancellationToken, Task<int>> waitForExit, Action stop, int timeoutMs, int maxOutputBytes)
@@ -105,6 +111,7 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
         }
     }
 
+#if !NATIVE_CSHARP
     private static void StopIfRunning(Process process)
     {
         try
@@ -118,6 +125,7 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
             // Exit can race with termination, and an already exited child can have detached descendants.
         }
     }
+#endif
 
     private sealed class OutputBudget(int maxBytes, CancellationTokenSource cancellation)
     {

@@ -53,7 +53,7 @@ public static class WebLingoConsoleText
         const int standardError = -12;
         const uint virtualTerminal = 0x0004;
         var handle = GetStdHandle(standardError);
-        if (!GetConsoleMode(handle, out var mode) || !SetConsoleMode(handle, mode | virtualTerminal))
+        if (GetConsoleMode(handle, out var mode) == 0 || SetConsoleMode(handle, mode | virtualTerminal) == 0)
         {
             error.WriteLine($"{location}: ERROR {description}");
             return;
@@ -72,8 +72,8 @@ public static class WebLingoConsoleText
     private static extern IntPtr GetStdHandle(int standardHandle);
 
     [DllImport("kernel32.dll")]
-    private static extern bool GetConsoleMode(IntPtr handle, out uint mode);
+    private static extern int GetConsoleMode(IntPtr handle, out uint mode);
 
     [DllImport("kernel32.dll")]
-    private static extern bool SetConsoleMode(IntPtr handle, uint mode);
+    private static extern int SetConsoleMode(IntPtr handle, uint mode);
 }

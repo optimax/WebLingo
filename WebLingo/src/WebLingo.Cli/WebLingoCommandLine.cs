@@ -1,15 +1,20 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+#if !NATIVE_CSHARP
 using System.Reflection;
+#endif
 using System.Runtime.CompilerServices;
 using WebLingo.Bytecode;
 using WebLingo.Compiler;
 using WebLingo.Core;
+#if NATIVE_CSHARP
+using WebLingo.Data.Native;
+#else
 using WebLingo.Data.DotNet;
+#endif
 using WebLingo.Platform.Abstractions;
 using WebLingo.Platform.DotNet;
 using WebLingo.Runtime;
-using WebLingo.StdLib;
 using WebLingo.VM;
 namespace WebLingo.Cli;
 
@@ -35,6 +40,12 @@ public static partial class WebLingoCommandLine
     /// answer, 18 November 2026, in place of the milestone each command line named, <c>WebLingo M0.6 (pre-alpha)</c>,
     /// without its <c>-pre-alpha</c> since 21 November 2026 (the owner's request, "Drop Pre-Alpha").
     /// </summary>
+#if NATIVE_CSHARP
+    public static string ProductVersion { get; } = WebLingoBuildInfo.ProductVersion;
+    public static string? Commit { get; } = WebLingoBuildInfo.Commit.Length > 0 ? WebLingoBuildInfo.Commit : null;
+    public static string BuildNumber { get; } =
+        WebLingoBuildInfo.BuildStamp + (Commit is { } made ? "-" + made[..Math.Min(7, made.Length)] : "");
+#else
     public static string ProductVersion { get; } =
         typeof(WebLingoCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
 
@@ -55,6 +66,7 @@ public static partial class WebLingoCommandLine
     public static string BuildNumber { get; } =
         (typeof(WebLingoCommandLine).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version ?? "0") +
         (Commit is { } made ? "-" + made[..Math.Min(7, made.Length)] : "");
+#endif
 
     /// <summary>
     /// The version, then the build number in parentheses, as MaxPad's About box has them: <c>0.26 (2026.11.28.846-841150b)</c>.
@@ -673,7 +685,11 @@ public static partial class WebLingoCommandLine
         var files = program.ReachesAnyFile ? null : new DotNetFileCapabilities(program.Root ?? folder, folders.Read, folders.Write);
         return new Host(services, native, new WebLingoCompilerOptions(declarations) { Resolver = resolver, Native = native }, resolver,
             textOutput, new TextWriterOutput(error), new DotNetNetwork(program.ReachesAnyHost ? null : allowedHosts),
+#if NATIVE_CSHARP
+            new NativeDatabases(databases, folder, new DotNetSecrets()) { Files = files },
+#else
             new DotNetDatabases(databases, folder, new DotNetSecrets()) { Files = files },
+#endif
             // The mail servers its configuration names, their passwords read where it keeps them (section 7.17).
             new DotNetMail(mail, new DotNetSecrets()),
             new DotNetFileSystem(files), allowed,

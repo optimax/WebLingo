@@ -20,12 +20,12 @@ public static class WebLingoConsoleWindow
     }
 
     /// <summary>Whether this process is the only one attached to its console, which was then opened for it.</summary>
-    private static bool IsOwn()
+    private static unsafe bool IsOwn()
     {
-        var processes = new uint[2];
-        return GetConsoleProcessList(processes, (uint)processes.Length) == 1;
+        uint* processes = stackalloc uint[2];
+        return GetConsoleProcessList(processes, 2) == 1;
     }
 
     [DllImport("kernel32.dll")]
-    private static extern uint GetConsoleProcessList(uint[] processes, uint count);
+    private static extern unsafe uint GetConsoleProcessList(uint* processes, uint count);
 }

@@ -39,6 +39,13 @@ public sealed class WebLingoBufferedRequest : IWebLingoHttpRequest
     public IWebLingoHeaderCollection Headers => _headers;
     public IWebLingoBodyReader Body { get; }
 
+    /// <summary>Frees this request's header collection.</summary>
+    public void FreeInternal()
+    {
+        _headers.FreeInternal();
+        _headers.Free();
+    }
+
     private sealed class Reader(byte[] body) : IWebLingoBodyReader
     {
         private int _at;

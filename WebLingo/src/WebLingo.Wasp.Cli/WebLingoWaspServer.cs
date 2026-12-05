@@ -1,3 +1,4 @@
+#if !NATIVE_CSHARP
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -5,11 +6,14 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using WebLingo.Data.DotNet;
+using WebLingo.Hosting.AspNetCore;
+#else
+using WebLingo.Data.Native;
+#endif
 using WebLingo.Bytecode;
 using WebLingo.Cli;
-using WebLingo.Data.DotNet;
 using WebLingo.Hosting;
-using WebLingo.Hosting.AspNetCore;
 using WebLingo.Hosting.DotNet;
 using WebLingo.Platform.Abstractions;
 using WebLingo.Platform.DotNet;
@@ -45,6 +49,7 @@ public static class WebLingoWaspServer
             ? physicalPath
             : currentFolder;
 
+#if !NATIVE_CSHARP
     /// <summary>
     /// The server for the application at <paramref name="root"/>, a folder from the current one, or, under IIS, from the
     /// site's; on <paramref name="port"/> (0 for one the system chooses) on the local machine only, unless under IIS; null,
@@ -127,6 +132,34 @@ public static class WebLingoWaspServer
         server.StopAsync().Wait(TimeSpan.FromSeconds(10));
         return WebLingoCommandLine.Success;
     }
+#else
+    public static int ServeForDebugger(string root, int? port, IWebLingoDebuggerThreads debugger, TextWriter output, TextWriter error,
+        CancellationToken stop)
+    {
+        var server = WebLingoWaspStandalone.Create("standalone", root, port ?? DefaultPort, new Dictionary<string, string>(),
+            out var why, out var mode, output, debugger);
+        if (server is null)
+        {
+            error.WriteLine(why);
+            return WebLingoCommandLine.FileUnreadable;
+        }
+        try
+        {
+            server.StartAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception failure) when (failure is IOException or System.Net.Sockets.SocketException)
+        {
+            error.WriteLine($"WASP cannot serve on port {port ?? DefaultPort}: {failure.Message}");
+            return WebLingoCommandLine.FileUnreadable;
+        }
+        var address = string.IsNullOrEmpty(server.Address) ? $"http://localhost:{port ?? DefaultPort}" : server.Address;
+        output.WriteLine($"WASP serving {address}/ ({mode.ToString().ToLowerInvariant()}), under the debugger.");
+        output.Flush();
+        stop.WaitHandle.WaitOne();
+        server.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+        return WebLingoCommandLine.Success;
+    }
+#endif
 
     /// <summary>
     /// What watches an application's files, and reloads it (section 6.5), each reload told to its log (section 6.12,
@@ -200,7 +233,11 @@ public static class WebLingoWaspServer
         // Its scripts reach only the folders wasp.config allows, a relative path from the root (section 7.13).
         var files = new DotNetFileCapabilities(full, folders.Read, folders.Write);
         // Those wasp.config names, their files from its folder (section 7.11); a script's own checked as its files are.
+#if NATIVE_CSHARP
+        var siteDatabases = new NativeDatabases(databases, full, new DotNetSecrets()) { Files = files };
+#else
         var siteDatabases = new DotNetDatabases(databases, full, new DotNetSecrets()) { Files = files };
+#endif
         if (sessions.Database is { } named && !databases.ContainsKey(named))
         {
             error = $"{Path.Combine(full, WebLingoRouteTable.ConfigurationFile)}: \"sessions\"'s \"database\" names '{named}', which \"databases\" does not.";

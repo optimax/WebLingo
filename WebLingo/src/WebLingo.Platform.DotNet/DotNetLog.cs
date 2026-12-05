@@ -24,7 +24,7 @@ public sealed class DotNetLog : IWebLingoLog, IWebLingoLogWriter, IDisposable
     /// <summary>A log that writes to <paramref name="writer"/>, from <paramref name="level"/> on.</summary>
     public DotNetLog(TextWriter writer, WebLingoLogLevel level, Func<DateTimeOffset>? now = null)
     {
-        (_writer, Level, _now) = (writer, level, now ?? (() => DateTimeOffset.UtcNow));
+        (_writer, Level, _now) = (writer, level, now ?? DefaultNow);
     }
 
     /// <summary>
@@ -33,8 +33,10 @@ public sealed class DotNetLog : IWebLingoLog, IWebLingoLogWriter, IDisposable
     /// </summary>
     public DotNetLog(string file, WebLingoLogLevel level, TextWriter? fallback, Func<DateTimeOffset>? now = null)
     {
-        (_file, Level, _writer, _now) = (Path.GetFullPath(file), level, fallback, now ?? (() => DateTimeOffset.UtcNow));
+        (_file, Level, _writer, _now) = (Path.GetFullPath(file), level, fallback, now ?? DefaultNow);
     }
+
+    private static DateTimeOffset DefaultNow() => DateTimeOffset.UtcNow;
 
     public WebLingoLogLevel Level { get; }
 

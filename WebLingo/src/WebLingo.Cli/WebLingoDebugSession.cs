@@ -120,10 +120,12 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                         _oneBasedColumns = Flag(arguments, "columnsStartAt1", true);
                         if (Text(arguments, "pathFormat") is { } format && format != "path")
                             throw new ArgumentException("The debugger uses local file paths.");
-                        _protocol.Respond(id, command, new
+                        _protocol.Respond(id, command, new Dictionary<string, object?>
                         {
-                            supportsConfigurationDoneRequest = true, supportsTerminateRequest = true,
-                            supportsSingleThreadExecutionRequests = true, supportsConditionalBreakpoints = true
+                            ["supportsConfigurationDoneRequest"] = true,
+                            ["supportsTerminateRequest"] = true,
+                            ["supportsSingleThreadExecutionRequests"] = true,
+                            ["supportsConditionalBreakpoints"] = true
                         });
                         break;
                     case "launch":
@@ -167,10 +169,10 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                         _protocol.Event("initialized");
                         break;
                     case "setBreakpoints":
-                        _protocol.Respond(id, command, new { breakpoints = SetBreakpoints(arguments) });
+                        _protocol.Respond(id, command, new Dictionary<string, object?> { ["breakpoints"] = SetBreakpoints(arguments) });
                         break;
                     case "setExceptionBreakpoints":
-                        _protocol.Respond(id, command, new { breakpoints = Array.Empty<object>() });
+                        _protocol.Respond(id, command, new Dictionary<string, object?> { ["breakpoints"] = Array.Empty<object>() });
                         break;
                     case "configurationDone":
                         if (_launch is not { } launch || _configured) throw new ArgumentException("There is no pending launch.");
@@ -187,9 +189,11 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                         _ = Task.Run(() => Execute(launch));
                         break;
                     case "threads":
-                        _protocol.Respond(id, command, new
+                        _protocol.Respond(id, command, new Dictionary<string, object?>
                         {
-                            threads = _configured && !_finished ? _threads.Values.Select(thread => new { id = thread.Id, name = thread.Name }).ToArray() : []
+                            ["threads"] = _configured && !_finished
+                                ? _threads.Values.Select(thread => (object)new Dictionary<string, object?> { ["id"] = thread.Id, ["name"] = thread.Name }).ToArray()
+                                : Array.Empty<object>()
                         });
                         break;
                     case "stackTrace":
@@ -199,7 +203,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                         _protocol.Respond(id, command, Scopes(arguments));
                         break;
                     case "variables":
-                        _protocol.Respond(id, command, new { variables = Variables(arguments) });
+                        _protocol.Respond(id, command, new Dictionary<string, object?> { ["variables"] = Variables(arguments) });
                         break;
                     case "pause":
                         if (!_configured || _finished) throw new ArgumentException("The script is not running.");
@@ -223,7 +227,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                             }
                         }
                         _protocol.Respond(id, command,
-                            command == "continue" ? new { allThreadsContinued = !_threads.Values.Any(other => other.IsStopped) } : null);
+                            command == "continue" ? new Dictionary<string, object?> { ["allThreadsContinued"] = !_threads.Values.Any(other => other.IsStopped) } : null);
                         break;
                     case "terminate":
                         _protocol.Respond(id, command);
@@ -277,7 +281,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
         {
             lock (_gate)
             {
-                if (!_disconnected) SendEvent("output", new { category = "stderr", output = failure.Message + "\n" });
+                if (!_disconnected) SendEvent("output", new Dictionary<string, object?> { ["category"] = "stderr", ["output"] = failure.Message + "\n" });
             }
         }
         finally
@@ -292,7 +296,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                 _finished = true;
                 if (!_disconnected)
                 {
-                    SendEvent("exited", new { exitCode = exit });
+                    SendEvent("exited", new Dictionary<string, object?> { ["exitCode"] = exit });
                     SendEvent("terminated");
                 }
                 Monitor.PulseAll(_gate);
@@ -315,7 +319,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
         {
             lock (_gate)
             {
-                if (!_disconnected) SendEvent("output", new { category = "stderr", output = failure.Message + "\n" });
+                if (!_disconnected) SendEvent("output", new Dictionary<string, object?> { ["category"] = "stderr", ["output"] = failure.Message + "\n" });
             }
         }
         finally
@@ -372,7 +376,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
             var id = ++_nextThread;
             var thread = new DebugThread(this, id, $"{name} #{id}", scheduler) { Locate = locate };
             _threads.Add(id, thread);
-            if (!_disconnected) SendEvent("thread", new { reason = "started", threadId = id });
+            if (!_disconnected) SendEvent("thread", new Dictionary<string, object?> { ["reason"] = "started", ["threadId"] = id });
             return thread;
         }
     }
@@ -423,7 +427,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                 if (why is null) point.Verified = true;
                 else if (why == point.Told) continue;
                 point.Told = why;
-                SendEvent("breakpoint", new { reason = "changed", breakpoint = Report(point) });
+                SendEvent("breakpoint", new Dictionary<string, object?> { ["reason"] = "changed", ["breakpoint"] = Report(point) });
             }
         }
     }
@@ -475,15 +479,18 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
         return null;
     }
 
-    private object Report(Breakpoint point) => new
+    private object Report(Breakpoint point) => new Dictionary<string, object?>
     {
-        id = point.Id, verified = point.Verified, line = ClientLine(Math.Max(1, point.Line)),
-        message = point.Verified ? null : point.Told
+        ["id"] = point.Id,
+        ["verified"] = point.Verified,
+        ["line"] = ClientLine(Math.Max(1, point.Line)),
+        ["message"] = point.Verified ? null : point.Told
     };
 
     private object StackTrace(JsonElement arguments)
     {
-        if (ThreadOf(arguments) is not { } thread) return new { stackFrames = Array.Empty<object>(), totalFrames = 0 };
+        if (ThreadOf(arguments) is not { } thread)
+            return new Dictionary<string, object?> { ["stackFrames"] = Array.Empty<object>(), ["totalFrames"] = 0 };
         var frames = thread.Frames;
         var start = Math.Clamp(Number(arguments, "startFrame", 0), 0, frames.Count);
         var count = Number(arguments, "levels", 0);
@@ -495,13 +502,16 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
             if (thread.Located[i] is not var (file, offset)) continue;
             var at = file.Text.GetLocation(offset);
             var column = at.Offset - file.Text.GetLineStart(at.Line) + (_oneBasedColumns ? 1 : 0);
-            shown.Add(new
+            shown.Add(new Dictionary<string, object?>
             {
-                id = thread.FirstFrame + i, name = frame.Name, source = new { name = Path.GetFileName(file.Path), path = file.Path },
-                line = ClientLine(at.Line), column
+                ["id"] = thread.FirstFrame + i,
+                ["name"] = frame.Name,
+                ["source"] = new Dictionary<string, object?> { ["name"] = Path.GetFileName(file.Path), ["path"] = file.Path },
+                ["line"] = ClientLine(at.Line),
+                ["column"] = column
             });
         }
-        return new { stackFrames = shown, totalFrames = frames.Count };
+        return new Dictionary<string, object?> { ["stackFrames"] = shown, ["totalFrames"] = frames.Count };
     }
 
     private object Scopes(JsonElement arguments)
@@ -510,7 +520,12 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
         var thread = _threads.Values.FirstOrDefault(candidate => id >= candidate.FirstFrame && id < candidate.FirstFrame + candidate.Frames.Count)
             ?? throw new ArgumentException("This frame is no longer paused.");
         var reference = Reference(thread, thread.Frames[id - thread.FirstFrame].Variables);
-        return new { scopes = reference > 0 ? new[] { new { name = "Locals", variablesReference = reference, expensive = false } } : [] };
+        return new Dictionary<string, object?>
+        {
+            ["scopes"] = reference > 0
+                ? new object[] { new Dictionary<string, object?> { ["name"] = "Locals", ["variablesReference"] = reference, ["expensive"] = false } }
+                : Array.Empty<object>()
+        };
     }
 
     private object[] Variables(JsonElement arguments)
@@ -518,9 +533,12 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
         var id = Number(arguments, "variablesReference", 0);
         if (!_variables.TryGetValue(id, out var items)) return [];
         var thread = _threads.Values.First(candidate => candidate.References.Contains(id));
-        return items.Select(item => (object)new
+        return items.Select(item => (object)new Dictionary<string, object?>
         {
-            name = item.Name, value = item.Value, type = item.Type, variablesReference = Reference(thread, item.Children)
+            ["name"] = item.Name,
+            ["value"] = item.Value,
+            ["type"] = item.Type,
+            ["variablesReference"] = Reference(thread, item.Children)
         }).ToArray();
     }
 
@@ -536,9 +554,16 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
     private int ClientLine(int line) => _oneBasedLines ? line : line - 1;
 
     /// <summary>Whether <paramref name="given"/> is <paramref name="token"/>, compared in constant time.</summary>
-    private static bool SameToken(string? given, string token) =>
-        given is not null && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given),
-            Encoding.UTF8.GetBytes(token));
+    private static bool SameToken(string? given, string token)
+    {
+        if (given is null) return false;
+        var a = Encoding.UTF8.GetBytes(given);
+        var b = Encoding.UTF8.GetBytes(token);
+        if (a.Length != b.Length) return false;
+        int diff = 0;
+        for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
+        return diff == 0;
+    }
 
     private static JsonElement Property(JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var property) ? property : default;
@@ -687,19 +712,25 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                 if (Reason == "breakpoint" && _why is { } why)
                 {
                     // Its condition failed: it stops, saying why (the owner's answer, 24 November 2026, part 3's A2).
-                    session.SendEvent("output", new { category = "stderr", output = $"The breakpoint's condition failed: {why}\n" });
-                    session.SendEvent("stopped", new
+                    session.SendEvent("output", new Dictionary<string, object?> { ["category"] = "stderr", ["output"] = $"The breakpoint's condition failed: {why}\n" });
+                    session.SendEvent("stopped", new Dictionary<string, object?>
                     {
-                        reason = Reason, description = "Paused on a breakpoint whose condition failed", text = why, threadId = id,
-                        allThreadsStopped = scheduler is null, hitBreakpointIds = _hit is { } failed ? new[] { failed } : []
+                        ["reason"] = Reason,
+                        ["description"] = "Paused on a breakpoint whose condition failed",
+                        ["text"] = why,
+                        ["threadId"] = id,
+                        ["allThreadsStopped"] = scheduler is null,
+                        ["hitBreakpointIds"] = _hit is { } failed ? new[] { failed } : Array.Empty<int>()
                     });
                 }
                 else
                 {
-                    session.SendEvent("stopped", new
+                    session.SendEvent("stopped", new Dictionary<string, object?>
                     {
-                        reason = Reason, threadId = id, allThreadsStopped = scheduler is null,
-                        hitBreakpointIds = Reason == "breakpoint" && _hit is { } hit ? new[] { hit } : []
+                        ["reason"] = Reason,
+                        ["threadId"] = id,
+                        ["allThreadsStopped"] = scheduler is null,
+                        ["hitBreakpointIds"] = Reason == "breakpoint" && _hit is { } hit ? new[] { hit } : Array.Empty<int>()
                     });
                 }
                 // A site's request waits as at an await, its worker free; the program waits here.
@@ -740,7 +771,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
                 foreach (var reference in References) session._variables.Remove(reference);
                 References.Clear();
                 session._threads.Remove(id);
-                if (!session._disconnected) session.SendEvent("thread", new { reason = "exited", threadId = id });
+                if (!session._disconnected) session.SendEvent("thread", new Dictionary<string, object?> { ["reason"] = "exited", ["threadId"] = id });
             }
         }
     }
@@ -821,7 +852,7 @@ internal sealed class WebLingoDebugSession(Stream input, Stream output, Func<str
             if (_line.Length == 0) return;
             var text = _line.ToString();
             _line.Clear();
-            protocol.Event("output", new { category, output = text });
+            protocol.Event("output", new Dictionary<string, object?> { ["category"] = category, ["output"] = text });
         }
 
         protected override void Dispose(bool disposing)

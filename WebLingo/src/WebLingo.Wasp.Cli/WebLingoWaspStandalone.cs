@@ -1,12 +1,15 @@
 using System.Net;
 using System.Net.Sockets;
+#if !NATIVE_CSHARP
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+#endif
 using WebLingo.Hosting;
 using WebLingo.Hosting.DotNet;
 using WebLingo.Hosting.Standalone;
+using WebLingo.VM;
 namespace WebLingo.Wasp.Cli;
 
 /// <summary>
@@ -18,7 +21,11 @@ namespace WebLingo.Wasp.Cli;
 public static class WebLingoWaspStandalone
 {
     /// <summary>The hosts <c>wasp serve --host</c> names: ASP.NET Core's, and WebLingo's own, its default but under IIS.</summary>
+#if NATIVE_CSHARP
+    public static readonly string[] Hosts = ["standalone"];
+#else
     public static readonly string[] Hosts = ["aspnetcore", "standalone"];
+#endif
 
     /// <summary>
     /// The server for the application at <paramref name="root"/> on <paramref name="host"/>, one of <see cref="Hosts"/>, on
@@ -26,11 +33,19 @@ public static class WebLingoWaspStandalone
     /// loaded, or the standalone server is asked for under IIS, which runs ASP.NET Core's.
     /// </summary>
     public static IWebLingoWaspServer? Create(string host, string? root, int port, IReadOnlyDictionary<string, string> givenSchemes,
-        out string? error, out WebLingoMode mode, TextWriter? log = null)
+        out string? error, out WebLingoMode mode, TextWriter? log = null, IWebLingoDebuggerThreads? debugger = null)
     {
+#if NATIVE_CSHARP
+        mode = WebLingoMode.Development;
         if (host != "standalone")
         {
-            var server = WebLingoWaspServer.Create(root, port, givenSchemes, out error, out mode, log);
+            error = $"'{host}' is not supported natively: use --host standalone (or wasp fastcgi).";
+            return null;
+        }
+#else
+        if (host != "standalone")
+        {
+            var server = WebLingoWaspServer.Create(root, port, givenSchemes, out error, out mode, log, debugger);
             return server is null ? null : new AspNetCoreServer(server);
         }
         mode = WebLingoMode.Development;
@@ -39,11 +54,13 @@ public static class WebLingoWaspStandalone
             error = "Under IIS, wasp serve runs on ASP.NET Core's server: --host standalone serves a site on its own.";
             return null;
         }
+#endif
         var full = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), root ?? "."));
-        var application = WebLingoWaspServer.Load(full, givenSchemes, WebLingoMode.Development, log, out var workers, out mode, out error);
+        var application = WebLingoWaspServer.Load(full, givenSchemes, WebLingoMode.Development, log, out var workers, out mode, out error, debugger);
         return application is null ? null : new StandaloneServer(application, full, port, workers);
     }
 
+#if !NATIVE_CSHARP
     /// <summary>ASP.NET Core's server, its address the first it gives.</summary>
     private sealed class AspNetCoreServer(WebApplication server) : IWebLingoWaspServer
     {
@@ -55,6 +72,7 @@ public static class WebLingoWaspStandalone
 
         public ValueTask DisposeAsync() => server.DisposeAsync();
     }
+#endif
 
     /// <summary>
     /// WebLingo's own server: listening on the local machine's IPv4 address, and its IPv6 one, as <c>localhost</c> is either,

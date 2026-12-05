@@ -1,5 +1,9 @@
 using WebLingo.Cli;
+#if NATIVE_CSHARP
+using WebLingo.Data.Native;
+#else
 using WebLingo.Data.DotNet;
+#endif
 using WebLingo.Hosting;
 using WebLingo.Hosting.DotNet;
 using WebLingo.Platform.Abstractions;
@@ -85,7 +89,11 @@ public static class WebLingoWaspSessions
                 error.WriteLine($"{configuration}: the database '{database}''s connection string cannot be read: {failure.Message}.");
                 return WebLingoCommandLine.FileUnreadable;
             }
+#if NATIVE_CSHARP
+            if (!NativeDatabases.Providers.Contains(provider))
+#else
             if (!DotNetDatabases.Providers.Contains(provider))
+#endif
             {
                 error.WriteLine($"{configuration}: the database '{database}' is not one WASP keeps sessions in: its provider is "
                                 + $"'{provider}', not \"sqlite\", \"sqlserver\", \"mysql\" or \"postgresql\".");
@@ -97,7 +105,11 @@ public static class WebLingoWaspSessions
 
         try
         {
+#if NATIVE_CSHARP
+            using var connection = new NativeDatabases(databases, full, new DotNetSecrets()).Open(database);
+#else
             using var connection = new DotNetDatabases(databases, full, new DotNetSecrets()).Open(database);
+#endif
             try
             {
                 var schema = WebLingoDatabaseSessions.SchemaOf(connection, table, database);

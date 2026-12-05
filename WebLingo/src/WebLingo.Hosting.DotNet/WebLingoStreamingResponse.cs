@@ -35,6 +35,7 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
     private readonly CancellationToken _gone;
     private readonly object _gate = new();
     private readonly List<Action> _ready = [];
+    private readonly Writer _body;
     private int _waiting; // The body's pieces written and not yet sent.
     private bool _ended;
 
@@ -42,7 +43,7 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
     public WebLingoStreamingResponse(CancellationToken gone)
     {
         _gone = gone;
-        Body = new Writer(this);
+        _body = new Writer(this);
     }
 
     public WebLingoResponseState State { get; private set; }
@@ -51,7 +52,7 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
 
     public IWebLingoHeaderCollection Headers => _headers;
 
-    public IWebLingoBodyWriter Body { get; }
+    public IWebLingoBodyWriter Body => _body;
 
     public bool TrySetStatusCode(int code)
     {
@@ -169,12 +170,6 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
         var started = false;
         byte[]? held = null; // The first piece of the body, held until the next shows whether it is the whole body.
         var sentAny = false;
-        async ValueTask Start(long? length)
-        {
-            if (started) return;
-            started = true;
-            await sink.StartAsync(StatusCode, _headers, length);
-        }
         await foreach (var piece in _pieces.Reader.ReadAllAsync(CancellationToken.None))
         {
             switch (piece.Kind)
@@ -186,7 +181,11 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
                     held = piece.Bytes;
                     break;
                 case PieceKind.Data:
-                    await Start(null);
+                    if (!started)
+                    {
+                        started = true;
+                        await sink.StartAsync(StatusCode, _headers, null);
+                    }
                     if (held is not null)
                     {
                         await sink.WriteAsync(held);
@@ -198,7 +197,11 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
                     Sent();
                     break;
                 case PieceKind.Abort:
-                    if (committed) await Start(null);
+                    if (committed && !started)
+                    {
+                        started = true;
+                        await sink.StartAsync(StatusCode, _headers, null);
+                    }
                     if (held is not null) await sink.WriteAsync(held);
                     await sink.AbortAsync();
                     return committed;
@@ -206,14 +209,33 @@ public sealed class WebLingoStreamingResponse : IWebLingoHttpResponse
         }
         if (held is not null)
         {
-            await Start(sentAny ? null : held.Length);
+            if (!started)
+            {
+                started = true;
+                await sink.StartAsync(StatusCode, _headers, sentAny ? null : held.Length);
+            }
             await sink.WriteAsync(held);
         }
         else if (committed && !sentAny)
         {
-            await Start(0);
+            if (!started)
+            {
+                started = true;
+                await sink.StartAsync(StatusCode, _headers, 0);
+            }
         }
         return committed;
+    }
+
+    /// <summary>Frees this streaming response's internal collections once both worker and sender have finished.</summary>
+    public void FreeInternal()
+    {
+        _headers.FreeInternal();
+        _headers.Free();
+        _pieces.Free();
+        _gate.Free();
+        _ready.Free();
+        _body.Free();
     }
 
     private enum PieceKind { Commit, Data, Abort }

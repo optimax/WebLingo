@@ -105,7 +105,15 @@ internal sealed class WebLingoSession
         _crypto = crypto;
         _secure = string.Equals(request.Scheme, "https", StringComparison.OrdinalIgnoreCase);
         ReadOnly = readOnly;
-        if (WebLingoCookies.Parse(request.Headers.GetValues("Cookie")).TryGetValue(CookieName, out var id) && IsId(id)) Id = id;
+        var cookies = WebLingoCookies.Parse(request.Headers.GetValues("Cookie"));
+        if (cookies.TryGetValue(CookieName, out var id) && IsId(id)) Id = id;
+        cookies.Free();
+    }
+
+    /// <summary>Frees this session's value map once the request has ended.</summary>
+    public void FreeInternal()
+    {
+        _values.Free();
     }
 
     public IWebLingoSessionStore Store { get; }
@@ -133,7 +141,8 @@ internal sealed class WebLingoSession
         switch (opening.Kind)
         {
             case WebLingoSessionOpened.Found:
-                _values = new Dictionary<string, string>(opening.Values!, StringComparer.Ordinal);
+                _values.Clear();
+                foreach (var pair in opening.Values!) _values[pair.Key] = pair.Value;
                 _locked = ReadOnly is null;
                 break;
             case WebLingoSessionOpened.NotFound:

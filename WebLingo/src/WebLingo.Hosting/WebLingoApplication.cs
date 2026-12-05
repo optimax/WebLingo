@@ -451,11 +451,12 @@ public sealed class WebLingoApplication
         var thread = scheduler is null ? null : page.Debugger?.Begin(request.Method + " " + request.Path, page.Locate, scheduler);
         if (thread is not null) watch?.Debugged(thread);
         var output = new WebLingoResponseText(response, _options.SendTimeout, cancellation.Cancel, thread);
+        var common = WebLingoTemplateBuiltins.Common(output);
         var made = _http.For(request, response, output, _options.Uploads, session, out var ending);
+        var services = new RequestServices([.. common, .. made], _http.Members, _services[worker.Value].Builtins, output);
         var context = new WebLingoExecutionContext(worker)
         {
-            Services = new RequestServices([.. WebLingoTemplateBuiltins.Common(output), .. made], _http.Members,
-                _services[worker.Value].Builtins, output),
+            Services = services,
             Output = output,
             FileSystem = _options.ScriptFileSystem ?? _options.FileSystem,
             Network = _options.Network,
@@ -478,42 +479,52 @@ public sealed class WebLingoApplication
             Log = log
         };
         var vm = new WebLingoVirtualMachine { Loader = page.Modules, Components = page.Components, Debugger = thread };
-        return Ended(vm.Execute(page.Module!, context), vm.Resume, page, output, response, done, ending, thread, session, scheduler, host,
+        return Ended(vm.Execute(page.Module!, context), vm, context, services, page, output, response, done, ending, thread, session, scheduler, host,
             cancellation, log);
     }
 
     /// <summary>What a run came to: <paramref name="done"/>, a failure, or a wait, which its host resumes.</summary>
-    private WebLingoRequestOutcome Ended(WebLingoExecutionResult result, Func<WebLingoExecutionResult> resume, CompiledPage page,
+    private WebLingoRequestOutcome Ended(WebLingoExecutionResult result, WebLingoVirtualMachine vm, WebLingoExecutionContext context,
+        RequestServices services, CompiledPage page,
         WebLingoResponseText output, IWebLingoHttpResponse response, WebLingoRequestOutcomeKind done, IDisposable ending,
         IWebLingoDebuggerThread? thread, WebLingoSession? session, IWebLingoSchedulerHost? scheduler, IWebLingoSchedulerHost? host,
         WebLingoCancellationSignal cancellation, WebLingoRequestLog? log)
     {
         if (result.Waiting)
         {
+            var waitMs = result.WaitMilliseconds;
+            result.Free();
             return new WebLingoRequestOutcome(WebLingoRequestOutcomeKind.Waiting)
             {
-                Resume = () => Ended(resume(), resume, page, output, response, done, ending, thread, session, scheduler, host, cancellation, log),
-                WaitMilliseconds = result.WaitMilliseconds
+                Resume = () => Ended(vm.Resume(), vm, context, services, page, output, response, done, ending, thread, session, scheduler, host, cancellation, log),
+                WaitMilliseconds = waitMs
             };
         }
         // A request its host stopped for a limit, its time, failed as the VM's own limits fail it, WL3003, not as cancelled.
         if (result is { Succeeded: false, Error: { Code: WebLingoDiagnosticCodes.Cancelled } cancelled } && cancellation.Limit is { } limit)
         {
-            result = result with { Error = cancelled with { Code = WebLingoDiagnosticCodes.BudgetExceeded, Message = limit } };
+            var replaced = result with { Error = cancelled with { Code = WebLingoDiagnosticCodes.BudgetExceeded, Message = limit } };
+            result.Free();
+            result = replaced;
         }
         thread?.Dispose(); // Its debugger's thread ended with it.
         ending.Dispose(); // Its uploads' temporary files removed (section 6.12, "Uploaded files").
+        vm.Free();
+        var resources = context.Resources;
+        context.Free(); // Releases interface reference to services before services is freed.
+        resources.Free();
+        services.Free();
         // Its session's lock given up, its values written back where they changed, before its response ends, so that the
         // request its client sends next finds them (section 6.12, "Sessions and cookies"): at once, or, where the store
         // writes them off the worker, once it has, the request waiting meanwhile.
         var closed = false;
-        if (session is null || session.End(() => host?.Post(() => closed = true))) return Finished(result, page, output, response, done, log);
+        if (session is null || session.End(() => host?.Post(() => closed = true))) return Finished(result, page, output, response, done, session, log);
         if (scheduler is null)
         {
             while (!closed && host is not null) host.RunPosted(-1);
-            return Finished(result, page, output, response, done, log);
+            return Finished(result, page, output, response, done, session, log);
         }
-        return WaitForClose(scheduler, () => closed, () => Finished(result, page, output, response, done, log));
+        return WaitForClose(scheduler, () => closed, () => Finished(result, page, output, response, done, session, log));
     }
 
     /// <summary>A request that waits for its session to be written, resumed once the store has posted that it is, then finished.</summary>
@@ -532,25 +543,47 @@ public sealed class WebLingoApplication
     /// its limits (section 6.12, "Limits"), WL3003, a 500 otherwise.
     /// </summary>
     private WebLingoRequestOutcome Finished(WebLingoExecutionResult result, CompiledPage page, WebLingoResponseText output,
-        IWebLingoHttpResponse response, WebLingoRequestOutcomeKind done, WebLingoRequestLog? log)
+        IWebLingoHttpResponse response, WebLingoRequestOutcomeKind done, WebLingoSession? session, WebLingoRequestLog? log)
     {
-        if (!result.Succeeded)
+        try
         {
-            var error = page.Describe(result.Error!);
-            // The calls it was raised in, each a line of the log after its own (section 6.12, "Logging, parts", part 2).
-            var stack = page.DescribeStack(result.Error!);
-            if (output.Sending) return FailedWhileSending(output, response, error, log, stack);
-            if (result.Error!.Code != WebLingoDiagnosticCodes.BudgetExceeded) return Failed(response, [error], log, stack);
-            log?.Write(WebLingoLogLevel.Error, WebLingoLogText.OneLine("A request passed one of its limits: " + error));
-            WriteStack(log, stack);
-            WebLingoErrorPages.Limited(response, _options.Headers, _options.Mode, [error]);
-            return new WebLingoRequestOutcome(WebLingoRequestOutcomeKind.Failed);
+            if (!result.Succeeded)
+            {
+                var error = page.Describe(result.Error!);
+                // The calls it was raised in, each a line of the log after its own (section 6.12, "Logging, parts", part 2).
+                var stack = page.DescribeStack(result.Error!);
+                try
+                {
+                    if (output.Sending) return FailedWhileSending(output, response, error, log, stack);
+                    if (result.Error!.Code != WebLingoDiagnosticCodes.BudgetExceeded) return Failed(response, [error], log, stack);
+                    log?.Write(WebLingoLogLevel.Error, WebLingoLogText.OneLine("A request passed one of its limits: " + error));
+                    WriteStack(log, stack);
+                    WebLingoErrorPages.Limited(response, _options.Headers, _options.Mode, [error]);
+                    return new WebLingoRequestOutcome(WebLingoRequestOutcomeKind.Failed);
+                }
+                finally
+                {
+                    stack.Free();
+                }
+            }
+            // A file it sent: its response left uncommitted, for its host to send the file with its status and headers.
+            if (output.Sent is { } file) return new WebLingoRequestOutcome(WebLingoRequestOutcomeKind.File, file.Path) { Sent = file };
+            output.Send();
+            response.Complete();
+            return new WebLingoRequestOutcome(done);
         }
-        // A file it sent: its response left uncommitted, for its host to send the file with its status and headers.
-        if (output.Sent is { } file) return new WebLingoRequestOutcome(WebLingoRequestOutcomeKind.File, file.Path) { Sent = file };
-        output.Send();
-        response.Complete();
-        return new WebLingoRequestOutcome(done);
+        finally
+        {
+            if (!ReferenceEquals(result, WebLingoExecutionResult.Success)) result.Free();
+            output.FreeInternal();
+            output.Free();
+            if (session is not null)
+            {
+                session.FreeInternal();
+                session.Free();
+            }
+            if (log is not null) log.Free();
+        }
     }
 
     /// <summary>

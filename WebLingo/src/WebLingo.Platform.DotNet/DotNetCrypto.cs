@@ -3,7 +3,7 @@ using WebLingo.Platform.Abstractions;
 namespace WebLingo.Platform.DotNet;
 
 /// <summary>
-/// The platform's cryptography on .NET (specification, section 7.10): <see cref="RandomNumberGenerator"/>,
+/// The platform's cryptography (specification, section 7.10): <see cref="RandomNumberGenerator"/>,
 /// <see cref="SHA256"/> and <see cref="SHA512"/>, <see cref="HMACSHA256"/> and <see cref="HMACSHA512"/>,
 /// <see cref="Rfc2898DeriveBytes.Pbkdf2(ReadOnlySpan{byte}, ReadOnlySpan{byte}, int, HashAlgorithmName, int)"/> and
 /// <see cref="CryptographicOperations.FixedTimeEquals"/>, each one-shot and so safe on several threads at once. Adapter-only

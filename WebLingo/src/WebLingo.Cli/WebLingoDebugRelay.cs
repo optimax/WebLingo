@@ -29,7 +29,14 @@ internal sealed class WebLingoDebugRelay
             connection.Connect(IPAddress.Loopback, port);
             var stream = connection.GetStream();
             var site = new WebLingoDebugProtocol(stream, stream);
-            site.Request("initialize", new { clientID = "wasp", adapterID = "wasp", linesStartAt1, columnsStartAt1, pathFormat = "path" });
+            site.Request("initialize", new Dictionary<string, object?>
+            {
+                ["clientID"] = "wasp",
+                ["adapterID"] = "wasp",
+                ["linesStartAt1"] = linesStartAt1,
+                ["columnsStartAt1"] = columnsStartAt1,
+                ["pathFormat"] = "path"
+            });
             // Its answer, which the client had from this adapter already, not passed on.
             while (true)
             {
