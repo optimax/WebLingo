@@ -1,3 +1,4 @@
+#if !MACOS
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -290,3 +291,4 @@ internal sealed class WindowsProcessCapture(nint job, nint process, Stream outpu
     [DllImport("kernel32.dll")]
     private static extern int GetExitCodeProcess(nint process, out int code);
 }
+#endif

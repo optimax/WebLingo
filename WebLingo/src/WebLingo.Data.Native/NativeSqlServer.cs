@@ -690,6 +690,23 @@ internal static class NativeSqlServer
     /// </summary>
     private sealed unsafe class SspiNegotiateClient : IDisposable
     {
+#if MACOS
+        public SspiNegotiateClient(string spn)
+        {
+            _ = spn;
+            throw new WebLingoDatabaseException(WebLingoDatabaseErrorKind.Failed,
+                "Integrated Security (SSPI) is only supported on Windows.");
+        }
+
+        public byte[] Step(byte[]? serverToken)
+        {
+            _ = serverToken;
+            throw new WebLingoDatabaseException(WebLingoDatabaseErrorKind.Failed,
+                "Integrated Security (SSPI) is only supported on Windows.");
+        }
+
+        public void Dispose() { }
+#else
         private const uint SECPKG_CRED_OUTBOUND = 2;
         private const uint SECURITY_NATIVE_DREP = 0x10;
         private const uint ISC_REQ_ALLOCATE_MEMORY = 0x00000100;
@@ -860,6 +877,7 @@ internal static class NativeSqlServer
                 _hasCred = false;
             }
         }
+#endif
     }
 
     /// <summary>

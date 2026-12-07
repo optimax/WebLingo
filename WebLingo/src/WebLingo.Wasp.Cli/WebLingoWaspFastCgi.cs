@@ -95,8 +95,11 @@ public static class WebLingoWaspFastCgi
             {
                 log.WriteLine($"WASP serving FastCGI on its standard input ({environment}).");
                 log.Flush();
+#if !MACOS
                 if (OperatingSystem.IsWindows()) server.ServePipeAsync(new SafePipeHandle(StandardInput(), ownsHandle: false), stopping.Token).GetAwaiter().GetResult();
-                else server.ServeAsync(new Socket(new SafeSocketHandle(0, ownsHandle: false)), stopping.Token).GetAwaiter().GetResult();
+                else
+#endif
+                server.ServeAsync(new Socket(new SafeSocketHandle(0, ownsHandle: false)), stopping.Token).GetAwaiter().GetResult();
                 return WebLingoCommandLine.Success;
             }
             using var listener = Listen(port ?? DefaultPort, socketPath, out var where);
@@ -145,11 +148,13 @@ public static class WebLingoWaspFastCgi
     /// </summary>
     private static bool FromWebServer()
     {
+#if !MACOS
         if (OperatingSystem.IsWindows())
         {
             var input = StandardInput();
             return GetFileType(input) == 3 && GetNamedPipeInfo(input, out var flags, 0, 0, 0) != 0 && (flags & 1) != 0; // FILE_TYPE_PIPE, PIPE_SERVER_END
         }
+#endif
         try
         {
             using var socket = new Socket(new SafeSocketHandle(0, ownsHandle: false));
@@ -161,6 +166,7 @@ public static class WebLingoWaspFastCgi
         }
     }
 
+#if !MACOS
     private static nint StandardInput() => GetStdHandle(-10);
 
     [DllImport("kernel32.dll")]
@@ -171,4 +177,5 @@ public static class WebLingoWaspFastCgi
 
     [DllImport("kernel32.dll")]
     private static extern int GetNamedPipeInfo(nint pipe, out uint flags, nint outBufferSize, nint inBufferSize, nint maxInstances);
+#endif
 }

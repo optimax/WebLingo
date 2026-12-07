@@ -1347,8 +1347,7 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                         _tClosure = currentClosure;
                         _tExactBudget = tExactBudget;
                         _tMinRem = tExactBudget ? codeLength : 0;
-                        ((delegate*<Execution, WebLingoInstruction*, WebLingoValue*, WebLingoValue*, int, int, void**, int>)
-                            tTable[(int)codePtr[pc].OpCode])(this, codePtr, regPtr, constPtr, pc, remaining, tTable);
+                        EnterThreaded(this, codePtr, regPtr, constPtr, pc, remaining, tTable);
                         pc = _tPc;
                         remaining = _tRemaining;
                         depth = _depth;

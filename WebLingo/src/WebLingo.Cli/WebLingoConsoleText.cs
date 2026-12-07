@@ -49,7 +49,7 @@ public static class WebLingoConsoleText
             error.WriteLine($"{location}: {bold} {description}");
             return;
         }
-
+#if !MACOS
         const int standardError = -12;
         const uint virtualTerminal = 0x0004;
         var handle = GetStdHandle(standardError);
@@ -76,4 +76,7 @@ public static class WebLingoConsoleText
 
     [DllImport("kernel32.dll")]
     private static extern int SetConsoleMode(IntPtr handle, uint mode);
+#else
+    }
+#endif
 }

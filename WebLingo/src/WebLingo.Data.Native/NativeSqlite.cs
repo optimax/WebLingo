@@ -60,11 +60,22 @@ internal static unsafe class NativeSqlite
     private static delegate* unmanaged<nint, int, byte*, int, nint, int> s_bind_text;
     private static delegate* unmanaged<nint, int, byte*, int, nint, int> s_bind_blob;
 
+#if MACOS
+    private const int RtldNow = 2;
+    private const int RtldLocal = 4;
+
+    [DllImport("libSystem.B.dylib")]
+    private static extern nint dlopen(byte* path, int mode);
+
+    [DllImport("libSystem.B.dylib")]
+    private static extern nint dlsym(nint handle, byte* symbol);
+#else
     [DllImport("kernel32.dll")]
     private static extern nint LoadLibraryW(char* fileName);
 
     [DllImport("kernel32.dll")]
     private static extern nint GetProcAddress(nint module, byte* procName);
+#endif
 
     public static void EnsureLoaded()
     {
@@ -74,6 +85,14 @@ internal static unsafe class NativeSqlite
             if (s_loaded) return;
             string baseDir = AppContext.BaseDirectory;
             string[] candidates =
+#if MACOS
+            [
+                Path.Combine(baseDir, "libe_sqlite3.dylib"),
+                Path.Combine(baseDir, "libsqlite3.dylib"),
+                "/usr/lib/libsqlite3.dylib",
+                "libsqlite3.dylib"
+            ];
+#else
             [
                 Path.Combine(baseDir, "e_sqlite3.dll"),
                 Path.Combine(baseDir, "runtimes", "win-x64", "native", "e_sqlite3.dll"),
@@ -81,6 +100,7 @@ internal static unsafe class NativeSqlite
                 "e_sqlite3.dll",
                 "sqlite3.dll"
             ];
+#endif
             nint mod = 0;
             foreach (var candidate in candidates)
             {
@@ -90,7 +110,11 @@ internal static unsafe class NativeSqlite
             if (mod == 0)
             {
                 throw new InvalidOperationException(
+#if MACOS
+                    "Native SQLite library (libsqlite3.dylib or libe_sqlite3.dylib) was not found.");
+#else
                     "Native SQLite library (e_sqlite3.dll or sqlite3.dll) was not found beside the executable or on PATH.");
+#endif
             }
             s_module = mod;
             s_open_v2 = (delegate* unmanaged<byte*, nint*, int, byte*, int>)Resolve(mod, "sqlite3_open_v2");
@@ -123,14 +147,23 @@ internal static unsafe class NativeSqlite
 
     private static nint LoadDll(string path)
     {
+#if MACOS
+        byte[] utf8 = ToUtf8Null(path);
+        fixed (byte* p = utf8) return dlopen(p, RtldNow | RtldLocal);
+#else
         fixed (char* p = path) return LoadLibraryW(p);
+#endif
     }
 
     private static nint Resolve(nint module, string export)
     {
         byte[] ascii = ToUtf8Null(export);
         nint proc;
+#if MACOS
+        fixed (byte* p = ascii) proc = dlsym(module, p);
+#else
         fixed (byte* p = ascii) proc = GetProcAddress(module, p);
+#endif
         if (proc == 0) throw new EntryPointNotFoundException($"SQLite export '{export}' not found.");
         return proc;
     }

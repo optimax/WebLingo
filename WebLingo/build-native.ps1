@@ -2,17 +2,23 @@ param(
     [switch]$O0,
     [switch]$Trace,
     [switch]$RebuildCore,
-    [string]$NcsPath = ""
+    [string]$NcsPath = "",
+    [ValidateSet("win-x64", "macos-arm64", "macos-x64")]
+    [string]$Platform = "win-x64",
+    [string]$MacOsSdk = "",
+    [string]$OutputDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 
+$isWindowsTarget = ($Platform -eq "win-x64")
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
 $srcRoot = Join-Path $scriptDir "src"
-$variant = if ($Trace) { "native-trace" } else { "native" }
+$baseVariant = if ($isWindowsTarget) { "native" } else { "native-$Platform" }
+$variant = if ($Trace) { "$baseVariant-trace" } else { $baseVariant }
 $objRoot = Join-Path $scriptDir "obj\$variant"
-$pubRoot = Join-Path $scriptDir "publish\$variant"
+$pubRoot = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir } else { Join-Path $scriptDir "publish\$variant" }
 $stdObjRoot = Join-Path $objRoot "std"
 $stdPubRoot = Join-Path $pubRoot "std"
 $winObjRoot = Join-Path $objRoot "windows"
@@ -48,10 +54,14 @@ if ([string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_CORE)) {
     }
 }
 
-New-Item -ItemType Directory -Force -Path $objRoot, $pubRoot, $stdObjRoot, $stdPubRoot, $winObjRoot, $winPubRoot | Out-Null
+New-Item -ItemType Directory -Force -Path $objRoot, $pubRoot, $stdObjRoot, $stdPubRoot | Out-Null
+if ($isWindowsTarget) {
+    New-Item -ItemType Directory -Force -Path $winObjRoot, $winPubRoot | Out-Null
+}
 
 $optFlag = if ($O0) { "-O0" } else { "-O2" }
-$commonFlags = @($optFlag, "--nullable", "enable", "-d", "NATIVE_CSHARP")
+$commonFlags = @($optFlag, "--platform", $Platform, "--nullable", "enable", "-d", "NATIVE_CSHARP")
+if (-not [string]::IsNullOrWhiteSpace($MacOsSdk)) { $commonFlags += @("--macos-sdk", $MacOsSdk) }
 if ($Trace) { $commonFlags += "--trace" }
 
 # 1. Implicit global usings matching Microsoft.NET.Sdk (<ImplicitUsings>enable</ImplicitUsings>)
@@ -158,17 +168,19 @@ function Invoke-Ncs([string]$label, [string[]]$argsList) {
     Write-Host "    done in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
 }
 
-# 2. Emit shared NativeCore.dll + NativeCore.nlib
+# 2. Emit shared NativeCore library + .nlib
 $coreDir = Join-Path $objRoot "core"
 New-Item -ItemType Directory -Force -Path $coreDir | Out-Null
-$coreDll = Join-Path $coreDir "NativeCore.dll"
-$coreNlib = Join-Path $coreDir "NativeCore.nlib"
+$coreFileName = if ($isWindowsTarget) { "NativeCore.dll" } else { "libNativeCore.dylib" }
+$coreNlibName = "NativeCore.nlib"
+$coreDll = Join-Path $coreDir $coreFileName
+$coreNlib = Join-Path $coreDir $coreNlibName
 if ($RebuildCore -or -not (Test-Path $coreDll) -or -not (Test-Path $coreNlib)) {
     Invoke-Ncs "NativeCore" (@("--emit-core-dll", $coreDll) + $commonFlags)
 }
-Copy-Item -Force $coreDll (Join-Path $pubRoot "NativeCore.dll")
+Copy-Item -Force $coreDll (Join-Path $pubRoot $coreFileName)
 
-# 3. Generate WebLingo.Compiler WebLingoSources.g.cs and build WebLingo.Engine.dll
+# 3. Generate WebLingo.Compiler WebLingoSources.g.cs and build WebLingo.Engine library
 $compilerSourcesGen = Join-Path $objRoot "WebLingo.Compiler.Sources.g.cs"
 Write-WebLingoSources (Join-Path $srcRoot "WebLingo.Compiler") "WebLingo.Compiler" "Builtins\*.wlg" $compilerSourcesGen
 
@@ -181,8 +193,10 @@ $engineProjects = @(
     "WebLingo.VM",
     "WebLingo.Platform.Abstractions"
 )
-$engineDll = Join-Path $objRoot "WebLingo.Engine.dll"
-$engineNlib = Join-Path $objRoot "WebLingo.Engine.nlib"
+$engineFileName = if ($isWindowsTarget) { "WebLingo.Engine.dll" } else { "libWebLingo.Engine.dylib" }
+$engineNlibName = if ($isWindowsTarget) { "WebLingo.Engine.nlib" } else { "libWebLingo.Engine.nlib" }
+$engineDll = Join-Path $objRoot $engineFileName
+$engineNlib = Join-Path $objRoot $engineNlibName
 $engineArgs = [System.Collections.Generic.List[string]]::new()
 foreach ($f in $commonFlags) { $engineArgs.Add($f) }
 $engineArgs.Add("--target"); $engineArgs.Add("library")
@@ -192,37 +206,40 @@ $engineArgs.Add($globalUsingsFile)
 $engineArgs.Add($compilerSourcesGen)
 foreach ($s in (Get-ProjectSources $engineProjects)) { $engineArgs.Add($s) }
 Invoke-Ncs "WebLingo.Engine" $engineArgs.ToArray()
-Copy-Item -Force $engineDll (Join-Path $pubRoot "WebLingo.Engine.dll")
+Copy-Item -Force $engineDll (Join-Path $pubRoot $engineFileName)
 
-# 4. Build each std\*.dll module as a separate native library DLL
+# 4. Build each std module as a separate native library
+$modExt = if ($isWindowsTarget) { ".dll" } else { ".dylib" }
+$exeExt = if ($isWindowsTarget) { ".exe" } else { "" }
 $stdModules = @(
-    @{ Project = "WebLingo.StdLib";             Dll = "system.dll";       ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Math";        Dll = "math.dll";         ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Path";        Dll = "path.dll";         ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Csv";         Dll = "csv.dll";          ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Random";      Dll = "random.dll";       ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Console";     Dll = "console.dll";      ExtraLibs = @((Join-Path $stdObjRoot "system.nlib")); Wlg = "Console.wlg" },
-    @{ Project = "WebLingo.StdLib.Env";         Dll = "env.dll";          ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Fs";          Dll = "fs.dll";           ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Process";     Dll = "process.dll";      ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Test";        Dll = "test-support.dll"; ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Tasks";       Dll = "tasks.dll";        ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Compression"; Dll = "compression.dll";  ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Url";         Dll = "url.dll";          ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Log";         Dll = "log.dll";          ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Shared";      Dll = "shared.dll";       ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Workers";     Dll = "workers.dll";      ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Crypto";      Dll = "crypto.dll";       ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Net";         Dll = "net.dll";          ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Http";        Dll = "http.dll";         ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Mail";        Dll = "mail.dll";         ExtraLibs = @(); Wlg = $null },
-    @{ Project = "WebLingo.StdLib.Db";          Dll = "db.dll";           ExtraLibs = @(); Wlg = "Database.wlg" }
+    @{ Project = "WebLingo.StdLib";             Stem = "system";       ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Math";        Stem = "math";         ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Path";        Stem = "path";         ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Csv";         Stem = "csv";          ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Random";      Stem = "random";       ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Console";     Stem = "console";      ExtraLibs = @((Join-Path $stdObjRoot "system.nlib")); Wlg = "Console.wlg" },
+    @{ Project = "WebLingo.StdLib.Env";         Stem = "env";          ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Fs";          Stem = "fs";           ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Process";     Stem = "process";      ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Test";        Stem = "test-support"; ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Tasks";       Stem = "tasks";        ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Compression"; Stem = "compression";  ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Url";         Stem = "url";          ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Log";         Stem = "log";          ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Shared";      Stem = "shared";       ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Workers";     Stem = "workers";      ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Crypto";      Stem = "crypto";       ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Net";         Stem = "net";          ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Http";        Stem = "http";         ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Mail";        Stem = "mail";         ExtraLibs = @(); Wlg = $null },
+    @{ Project = "WebLingo.StdLib.Db";          Stem = "db";           ExtraLibs = @(); Wlg = "Database.wlg" }
 )
 
 foreach ($mod in $stdModules) {
     $projDir = Join-Path $srcRoot $mod.Project
     if (-not (Test-Path $projDir)) { continue }
-    $modDll = Join-Path $stdObjRoot $mod.Dll
+    $modFile = "$($mod.Stem)$modExt"
+    $modDll = Join-Path $stdObjRoot $modFile
     $modArgs = [System.Collections.Generic.List[string]]::new()
     foreach ($f in $commonFlags) { $modArgs.Add($f) }
     $modArgs.Add("--target"); $modArgs.Add("library")
@@ -237,37 +254,39 @@ foreach ($mod in $stdModules) {
         $modArgs.Add($gen)
     }
     foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
-    Invoke-Ncs ("std-" + [System.IO.Path]::GetFileNameWithoutExtension($mod.Dll)) $modArgs.ToArray()
-    Copy-Item -Force $modDll (Join-Path $stdPubRoot $mod.Dll)
+    Invoke-Ncs ("std-" + $mod.Stem) $modArgs.ToArray()
+    Copy-Item -Force $modDll (Join-Path $stdPubRoot $modFile)
 }
 
-# 4b. Build windows\*.dll native modules (windows:com)
-$winModules = @(
-    @{ Project = "WebLingo.Windows.Com"; Dll = "com.dll" }
-)
-foreach ($mod in $winModules) {
-    $projDir = Join-Path $srcRoot $mod.Project
-    if (-not (Test-Path $projDir)) { continue }
-    $modDll = Join-Path $winObjRoot $mod.Dll
-    $modArgs = [System.Collections.Generic.List[string]]::new()
-    foreach ($f in $commonFlags) { $modArgs.Add($f) }
-    $modArgs.Add("--target"); $modArgs.Add("library")
-    $modArgs.Add("--shared-core"); $modArgs.Add($coreDir)
-    $modArgs.Add("-l"); $modArgs.Add($engineNlib)
-    $modArgs.Add("-o"); $modArgs.Add($modDll)
-    $modArgs.Add($globalUsingsFile)
-    foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
-    Invoke-Ncs ("windows-" + [System.IO.Path]::GetFileNameWithoutExtension($mod.Dll)) $modArgs.ToArray()
-    Copy-Item -Force $modDll (Join-Path $winPubRoot $mod.Dll)
+# 4b. Build windows\*.dll native modules (windows:com) for Windows targets only
+if ($isWindowsTarget) {
+    $winModules = @(
+        @{ Project = "WebLingo.Windows.Com"; Dll = "com.dll" }
+    )
+    foreach ($mod in $winModules) {
+        $projDir = Join-Path $srcRoot $mod.Project
+        if (-not (Test-Path $projDir)) { continue }
+        $modDll = Join-Path $winObjRoot $mod.Dll
+        $modArgs = [System.Collections.Generic.List[string]]::new()
+        foreach ($f in $commonFlags) { $modArgs.Add($f) }
+        $modArgs.Add("--target"); $modArgs.Add("library")
+        $modArgs.Add("--shared-core"); $modArgs.Add($coreDir)
+        $modArgs.Add("-l"); $modArgs.Add($engineNlib)
+        $modArgs.Add("-o"); $modArgs.Add($modDll)
+        $modArgs.Add($globalUsingsFile)
+        foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
+        Invoke-Ncs ("windows-" + [System.IO.Path]::GetFileNameWithoutExtension($mod.Dll)) $modArgs.ToArray()
+        Copy-Item -Force $modDll (Join-Path $winPubRoot $mod.Dll)
+    }
 }
 
-# 5. Build weblingo.exe, weblingow.exe, and wasp.exe
-$nativePlatformExclude = @("UnixProcessCapture.cs")
+# 5. Build weblingo, weblingow (Windows only), and wasp
+$nativePlatformExclude = if ($isWindowsTarget) { @("UnixProcessCapture.cs") } else { @("WindowsProcessCapture.cs") }
 $nativeSharedProjects = @("WebLingo.Platform.DotNet", "WebLingo.Data.Native")
 $buildInfoGen = Join-Path $objRoot "WebLingoBuildInfo.g.cs"
 Write-BuildInfo $buildInfoGen
 
-$exeOut = Join-Path $pubRoot "weblingo.exe"
+$exeOut = Join-Path $pubRoot "weblingo$exeExt"
 $cliArgs = [System.Collections.Generic.List[string]]::new()
 foreach ($f in $commonFlags) { $cliArgs.Add($f) }
 $cliArgs.Add("--shared-core"); $cliArgs.Add($coreDir)
@@ -280,24 +299,26 @@ foreach ($s in (Get-ProjectSources @("WebLingo.Cli"))) { $cliArgs.Add($s) }
 Invoke-Ncs "weblingo" $cliArgs.ToArray()
 
 # 5b. Build weblingow.exe (Windows GUI subsystem, no console attached)
-$winExeOut = Join-Path $pubRoot "weblingow.exe"
-$winArgs = [System.Collections.Generic.List[string]]::new()
-foreach ($f in $commonFlags) { $winArgs.Add($f) }
-$winArgs.Add("--subsystem"); $winArgs.Add("windows")
-$winArgs.Add("--shared-core"); $winArgs.Add($coreDir)
-$winArgs.Add("-l"); $winArgs.Add($engineNlib)
-$winArgs.Add("-o"); $winArgs.Add($winExeOut)
-$winArgs.Add($globalUsingsFile)
-$winArgs.Add($buildInfoGen)
-foreach ($s in (Get-ProjectSources $nativeSharedProjects $nativePlatformExclude)) { $winArgs.Add($s) }
-foreach ($s in (Get-ProjectSources @("WebLingo.Cli") @("Program.cs"))) { $winArgs.Add($s) }
-foreach ($s in (Get-ProjectSources @("WebLingo.Windowed.Cli"))) { $winArgs.Add($s) }
-Invoke-Ncs "weblingow" $winArgs.ToArray()
+if ($isWindowsTarget) {
+    $winExeOut = Join-Path $pubRoot "weblingow.exe"
+    $winArgs = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in $commonFlags) { $winArgs.Add($f) }
+    $winArgs.Add("--subsystem"); $winArgs.Add("windows")
+    $winArgs.Add("--shared-core"); $winArgs.Add($coreDir)
+    $winArgs.Add("-l"); $winArgs.Add($engineNlib)
+    $winArgs.Add("-o"); $winArgs.Add($winExeOut)
+    $winArgs.Add($globalUsingsFile)
+    $winArgs.Add($buildInfoGen)
+    foreach ($s in (Get-ProjectSources $nativeSharedProjects $nativePlatformExclude)) { $winArgs.Add($s) }
+    foreach ($s in (Get-ProjectSources @("WebLingo.Cli") @("Program.cs"))) { $winArgs.Add($s) }
+    foreach ($s in (Get-ProjectSources @("WebLingo.Windowed.Cli"))) { $winArgs.Add($s) }
+    Invoke-Ncs "weblingow" $winArgs.ToArray()
+}
 
-# 5c. Build wasp.exe (WASP template compiler + Standalone HTTP + FastCGI server)
+# 5c. Build wasp (WASP template compiler + Standalone HTTP + FastCGI server)
 $hostingSourcesGen = Join-Path $objRoot "WebLingo.Hosting.Sources.g.cs"
 Write-WebLingoSources (Join-Path $srcRoot "WebLingo.Hosting") "WebLingo.Hosting" "*.wlg" $hostingSourcesGen
-$waspExeOut = Join-Path $pubRoot "wasp.exe"
+$waspExeOut = Join-Path $pubRoot "wasp$exeExt"
 $waspArgs = [System.Collections.Generic.List[string]]::new()
 foreach ($f in $commonFlags) { $waspArgs.Add($f) }
 $waspArgs.Add("--shared-core"); $waspArgs.Add($coreDir)
@@ -321,16 +342,18 @@ $waspProjects = @(
 foreach ($s in (Get-ProjectSources $waspProjects)) { $waspArgs.Add($s) }
 Invoke-Ncs "wasp" $waspArgs.ToArray()
 
-# 6. Copy native SQLite DLL (e_sqlite3.dll) beside the native executables
-$sqliteCandidates = @(
-    (Join-Path $scriptDir "src\WebLingo.Cli\bin\Release\net10.0\runtimes\win-x64\native\e_sqlite3.dll"),
-    (Join-Path $env:USERPROFILE ".nuget\packages\sqlitepclraw.lib.e_sqlite3\2.1.13\runtimes\win-x64\native\e_sqlite3.dll")
-)
-foreach ($cand in $sqliteCandidates) {
-    if (Test-Path $cand) {
-        Copy-Item -Force $cand (Join-Path $pubRoot "e_sqlite3.dll")
-        break
+# 6. Copy native SQLite DLL (e_sqlite3.dll) beside the native Windows executables
+if ($isWindowsTarget) {
+    $sqliteCandidates = @(
+        (Join-Path $scriptDir "src\WebLingo.Cli\bin\Release\net10.0\runtimes\win-x64\native\e_sqlite3.dll"),
+        (Join-Path $env:USERPROFILE ".nuget\packages\sqlitepclraw.lib.e_sqlite3\2.1.13\runtimes\win-x64\native\e_sqlite3.dll")
+    )
+    foreach ($cand in $sqliteCandidates) {
+        if (Test-Path $cand) {
+            Copy-Item -Force $cand (Join-Path $pubRoot "e_sqlite3.dll")
+            break
+        }
     }
 }
 
-Write-Host "Native build complete -> $pubRoot"
+Write-Host "Native build complete ($Platform) -> $pubRoot"

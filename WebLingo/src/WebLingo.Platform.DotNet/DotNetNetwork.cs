@@ -1,5 +1,8 @@
+using System.Globalization;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
 using WebLingo.Platform.Abstractions;
 namespace WebLingo.Platform.DotNet;
 
@@ -41,7 +44,9 @@ public sealed class DotNetNetwork(IReadOnlyCollection<string>? allowed = null) :
             throw new WebLingoNetworkException(WebLingoNetworkErrorKind.InvalidAddress, $"'{request.Url}' is not an http or https address");
         }
         Check(address.Host);
-#if NATIVE_CSHARP
+#if NATIVE_CSHARP && MACOS
+        return SendNativeHttp(request, address);
+#elif NATIVE_CSHARP
         return SendWinHttp(request, address);
 #else
         return SendDotNet(request, address);
@@ -85,6 +90,229 @@ public sealed class DotNetNetwork(IReadOnlyCollection<string>? allowed = null) :
         {
             throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed,
                 exception is TaskCanceledException or OperationCanceledException ? $"'{request.Url}' did not answer in time" : $"'{request.Url}': {exception.Message}");
+        }
+    }
+#elif MACOS
+    private static WebLingoHttpIncoming SendNativeHttp(WebLingoHttpOutgoing request, Uri address)
+    {
+        bool isHttps = string.Equals(address.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+        using var client = new TcpClient();
+        try
+        {
+            client.ReceiveTimeout = 100_000;
+            client.SendTimeout = 100_000;
+            client.Connect(address.IdnHost, address.Port);
+            Stream transport = client.GetStream();
+            SslStream? ssl = null;
+            if (isHttps)
+            {
+                ssl = new SslStream(transport, leaveInnerStreamOpen: false);
+                ssl.AuthenticateAsClient(address.IdnHost);
+                transport = ssl;
+            }
+            try
+            {
+                var sb = new StringBuilder();
+                sb.Append(request.Method).Append(' ').Append(address.PathAndQuery).Append(" HTTP/1.1\r\n");
+                bool hasHost = false, hasUserAgent = false, hasConnection = false, hasContentLength = false;
+                foreach (var (name, value) in request.Headers)
+                {
+                    if (name.IndexOfAny(['\r', '\n']) >= 0 || value.IndexOfAny(['\r', '\n']) >= 0)
+                        throw new WebLingoNetworkException(WebLingoNetworkErrorKind.InvalidAddress, $"'{name}' is not a header a request may have");
+                    if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase)) hasHost = true;
+                    else if (string.Equals(name, "User-Agent", StringComparison.OrdinalIgnoreCase)) hasUserAgent = true;
+                    else if (string.Equals(name, "Connection", StringComparison.OrdinalIgnoreCase)) hasConnection = true;
+                    else if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase)) hasContentLength = true;
+                    sb.Append(name).Append(": ").Append(value).Append("\r\n");
+                }
+                if (!hasHost)
+                {
+                    bool defaultPort = (isHttps && address.Port == 443) || (!isHttps && address.Port == 80);
+                    sb.Append("Host: ").Append(address.IdnHost);
+                    if (!defaultPort) sb.Append(':').Append(address.Port.ToString(CultureInfo.InvariantCulture));
+                    sb.Append("\r\n");
+                }
+                if (!hasUserAgent) sb.Append("User-Agent: WebLingo\r\n");
+                if (!hasConnection) sb.Append("Connection: close\r\n");
+                byte[]? body = request.Body;
+                if (!hasContentLength && body is { Length: > 0 })
+                    sb.Append("Content-Length: ").Append(body.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+                sb.Append("\r\n");
+
+                byte[] headBytes = Encoding.ASCII.GetBytes(sb.ToString());
+                transport.Write(headBytes, 0, headBytes.Length);
+                if (body is { Length: > 0 }) transport.Write(body, 0, body.Length);
+                transport.Flush();
+
+                var reader = new HttpResponseReader(transport);
+                string? statusLine = reader.ReadLine();
+                if (statusLine is null)
+                    throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{request.Url}': empty HTTP response");
+                int sp1 = statusLine.IndexOf(' ');
+                if (sp1 <= 0)
+                    throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{request.Url}': malformed HTTP status line");
+                int sp2 = statusLine.IndexOf(' ', sp1 + 1);
+                string codeText = sp2 > sp1 ? statusLine[(sp1 + 1)..sp2] : statusLine[(sp1 + 1)..];
+                if (!int.TryParse(codeText, NumberStyles.None, CultureInfo.InvariantCulture, out int statusCode))
+                    throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{request.Url}': invalid HTTP status code '{codeText}'");
+
+                var grouped = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                var order = new List<string>();
+                long contentLength = -1;
+                bool chunked = false;
+                while (true)
+                {
+                    string? line = reader.ReadLine();
+                    if (line is null || line.Length == 0) break;
+                    int colon = line.IndexOf(':');
+                    if (colon <= 0) continue;
+                    string name = line[..colon].Trim().ToLowerInvariant();
+                    string value = line[(colon + 1)..].Trim();
+                    if (!grouped.TryGetValue(name, out var values))
+                    {
+                        values = [];
+                        grouped[name] = values;
+                        order.Add(name);
+                    }
+                    values.Add(value);
+                    if (name == "content-length" && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long parsedLen))
+                        contentLength = parsedLen;
+                    else if (name == "transfer-encoding" && value.IndexOf("chunked", StringComparison.OrdinalIgnoreCase) >= 0)
+                        chunked = true;
+                }
+                var headers = new List<KeyValuePair<string, string>>();
+                foreach (var name in order) headers.Add(new(name, string.Join(", ", grouped[name])));
+
+                bool noBody = string.Equals(request.Method, "HEAD", StringComparison.OrdinalIgnoreCase)
+                    || statusCode is 204 or 304 || (statusCode >= 100 && statusCode < 200);
+                byte[] responseBody;
+                if (noBody) responseBody = [];
+                else if (chunked) responseBody = reader.ReadChunked(request.Url);
+                else if (contentLength >= 0) responseBody = reader.ReadFixed(contentLength, request.Url);
+                else responseBody = reader.ReadToEnd(request.Url);
+
+                return new WebLingoHttpIncoming(statusCode, headers, responseBody);
+            }
+            finally
+            {
+                ssl?.Dispose();
+            }
+        }
+        catch (WebLingoNetworkException) { throw; }
+        catch (Exception exception) when (exception is SocketException or IOException or InvalidOperationException)
+        {
+            throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{request.Url}': {exception.Message}");
+        }
+    }
+
+    private sealed class HttpResponseReader(Stream stream)
+    {
+        private readonly byte[] _buf = new byte[16384];
+        private int _pos;
+        private int _len;
+
+        private int ReadByteBuffered()
+        {
+            if (_pos >= _len)
+            {
+                _pos = 0;
+                _len = stream.Read(_buf, 0, _buf.Length);
+                if (_len <= 0) return -1;
+            }
+            return _buf[_pos++];
+        }
+
+        private int ReadBuffered(byte[] dest, int offset, int count)
+        {
+            if (_pos < _len)
+            {
+                int avail = _len - _pos;
+                int take = avail < count ? avail : count;
+                Buffer.BlockCopy(_buf, _pos, dest, offset, take);
+                _pos += take;
+                return take;
+            }
+            return stream.Read(dest, offset, count);
+        }
+
+        public string? ReadLine()
+        {
+            using var line = new MemoryStream();
+            while (true)
+            {
+                int b = ReadByteBuffered();
+                if (b < 0) return line.Length == 0 ? null : Encoding.Latin1.GetString(line.ToArray());
+                if (b == '\n') break;
+                if (b != '\r') line.WriteByte((byte)b);
+            }
+            return Encoding.Latin1.GetString(line.ToArray());
+        }
+
+        public byte[] ReadFixed(long length, string url)
+        {
+            if (length > MaxBody)
+                throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{url}' gave a body larger than {MaxBody / (1024 * 1024)} MB");
+            var result = new byte[(int)length];
+            int filled = 0;
+            while (filled < result.Length)
+            {
+                int got = ReadBuffered(result, filled, result.Length - filled);
+                if (got <= 0) break;
+                filled += got;
+            }
+            if (filled == result.Length) return result;
+            var trimmed = new byte[filled];
+            Buffer.BlockCopy(result, 0, trimmed, 0, filled);
+            return trimmed;
+        }
+
+        public byte[] ReadChunked(string url)
+        {
+            using var ms = new MemoryStream();
+            var tmp = new byte[16384];
+            while (true)
+            {
+                string? sizeLine = ReadLine();
+                if (sizeLine is null) break;
+                int semi = sizeLine.IndexOf(';');
+                string hex = (semi >= 0 ? sizeLine[..semi] : sizeLine).Trim();
+                if (hex.Length == 0) continue;
+                if (!long.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out long chunkSize) || chunkSize < 0)
+                    throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{url}': malformed chunk size '{hex}'");
+                if (chunkSize == 0)
+                {
+                    while (ReadLine() is { Length: > 0 }) { }
+                    break;
+                }
+                if (ms.Length + chunkSize > MaxBody)
+                    throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{url}' gave a body larger than {MaxBody / (1024 * 1024)} MB");
+                long remaining = chunkSize;
+                while (remaining > 0)
+                {
+                    int want = remaining < tmp.Length ? (int)remaining : tmp.Length;
+                    int got = ReadBuffered(tmp, 0, want);
+                    if (got <= 0) throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{url}': truncated chunked body");
+                    ms.Write(tmp, 0, got);
+                    remaining -= got;
+                }
+                _ = ReadLine();
+            }
+            return ms.ToArray();
+        }
+
+        public byte[] ReadToEnd(string url)
+        {
+            using var ms = new MemoryStream();
+            var tmp = new byte[16384];
+            while (true)
+            {
+                int got = ReadBuffered(tmp, 0, tmp.Length);
+                if (got <= 0) break;
+                if (ms.Length + got > MaxBody)
+                    throw new WebLingoNetworkException(WebLingoNetworkErrorKind.Failed, $"'{url}' gave a body larger than {MaxBody / (1024 * 1024)} MB");
+                ms.Write(tmp, 0, got);
+            }
+            return ms.ToArray();
         }
     }
 #else

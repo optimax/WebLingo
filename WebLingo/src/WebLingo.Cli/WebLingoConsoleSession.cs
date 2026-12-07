@@ -90,9 +90,15 @@ public sealed class WebLingoConsoleSession
 
     /// <summary>Whether the process has a console, or a standard output or error a file or a pipe takes, as its parent gave it.</summary>
     private static bool HasConsoleOrHandles() =>
+#if MACOS
+        true;
+#else
         GetConsoleWindow() != IntPtr.Zero || IsUsable(GetStdHandle(StandardOutput)) || IsUsable(GetStdHandle(StandardError));
+#endif
 
+#if !MACOS
     private static bool IsUsable(IntPtr handle) => handle != IntPtr.Zero && handle != new IntPtr(-1) && GetFileType(handle) != FileTypeUnknown;
+#endif
 
     /// <summary>
     /// A console window of the process's own: <c>AllocConsoleWithOptions</c>'s, which Windows 11 24H2 has, asked for a new
@@ -100,6 +106,9 @@ public sealed class WebLingoConsoleSession
     /// </summary>
     private static unsafe bool MakeConsole()
     {
+#if MACOS
+        return false;
+#else
         string dllName = "kernel32.dll";
         fixed (char* k32 = dllName)
         {
@@ -121,17 +130,20 @@ public sealed class WebLingoConsoleSession
             }
         }
         return AllocConsole() != 0;
+#endif
     }
 
     /// <summary>A failure's text in a message box, its title the program's, for a command line that has no console to write it to.</summary>
     private static unsafe void Show(string text)
     {
+#if !MACOS
         const uint iconError = 0x10;
         var title = Path.GetFileNameWithoutExtension(Environment.ProcessPath) is { Length: > 0 } name ? name : "weblingo";
         var trimmed = text.TrimEnd();
         fixed (char* bodyPtr = trimmed)
         fixed (char* titlePtr = title)
             MessageBoxW(IntPtr.Zero, bodyPtr, titlePtr, iconError);
+#endif
     }
 
     /// <summary>The writer <paramref name="writer"/> writes to, a session's own once it has a console; else itself.</summary>
@@ -187,6 +199,7 @@ public sealed class WebLingoConsoleSession
         private static IOException NoConsole() => new("this program has no console");
     }
 
+#if !MACOS
     private const int StandardOutput = -11;
     private const int StandardError = -12;
     private const uint FileTypeUnknown = 0;
@@ -222,4 +235,5 @@ public sealed class WebLingoConsoleSession
 
     [DllImport("user32.dll")]
     private static extern unsafe int MessageBoxW(IntPtr owner, char* text, char* caption, uint type);
+#endif
 }

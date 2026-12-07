@@ -22,7 +22,11 @@ namespace WebLingo.Cli;
 public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, string> schemes, WebLingoBuiltinRegistry builtins)
     : IWebLingoNativeResolver
 {
+#if NATIVE_CSHARP && MACOS
+    private const string Extension = ".dylib";
+#else
     private const string Extension = ".dll";
+#endif
 
     private readonly Dictionary<string, WebLingoNativeModuleInfo> _loaded = new(StringComparer.Ordinal);
 
@@ -329,6 +333,23 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
     {
         error = null;
         IntPtr library;
+        IntPtr proc;
+        ReadOnlySpan<byte> entryName = "weblingo_native_module\0"u8;
+#if MACOS
+        var pathBytes = new byte[System.Text.Encoding.UTF8.GetByteCount(file) + 1];
+        System.Text.Encoding.UTF8.GetBytes(file, 0, file.Length, pathBytes, 0);
+        fixed (byte* pathPtr = pathBytes)
+            library = dlopen(pathPtr, RtldNow | RtldLocal);
+        if (library == IntPtr.Zero)
+        {
+            var msgPtr = dlerror();
+            var reason = msgPtr != null ? PtrToUtf8(msgPtr) : "unknown error";
+            error = $"it cannot be loaded ({reason})";
+            return false;
+        }
+        fixed (byte* namePtr = entryName)
+            proc = dlsym(library, namePtr);
+#else
         fixed (char* pathPtr = file)
             library = LoadLibraryW(pathPtr);
         if (library == IntPtr.Zero)
@@ -336,10 +357,9 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             error = $"it cannot be loaded (system error {GetLastError()})";
             return false;
         }
-        IntPtr proc;
-        ReadOnlySpan<byte> entryName = "weblingo_native_module\0"u8;
         fixed (byte* namePtr = entryName)
             proc = GetProcAddress(library, namePtr);
+#endif
         if (proc == IntPtr.Zero)
         {
             error = $"its library exports no '{WebLingoNativeModuleEntry.EntryPointName}' entry point";
@@ -365,6 +385,26 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         }
     }
 
+#if MACOS
+    private const int RtldNow = 2;
+    private const int RtldLocal = 4;
+
+    private static unsafe string PtrToUtf8(byte* ptr)
+    {
+        int len = 0;
+        while (ptr[len] != 0) len++;
+        return len == 0 ? "" : System.Text.Encoding.UTF8.GetString(ptr, len);
+    }
+
+    [DllImport("libSystem.B.dylib")]
+    private static extern unsafe IntPtr dlopen(byte* path, int mode);
+
+    [DllImport("libSystem.B.dylib")]
+    private static extern unsafe IntPtr dlsym(IntPtr handle, byte* symbol);
+
+    [DllImport("libSystem.B.dylib")]
+    private static extern unsafe byte* dlerror();
+#else
     [DllImport("kernel32.dll")]
     private static extern unsafe IntPtr LoadLibraryW(char* fileName);
 
@@ -373,6 +413,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
 
     [DllImport("kernel32.dll")]
     private static extern uint GetLastError();
+#endif
 #endif
 
     /// <summary>What a native module registers its exports with: each function checked, the first error kept.</summary>
