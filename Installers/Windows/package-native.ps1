@@ -1,23 +1,57 @@
-# Packages native Windows x64 WebLingo + WASP (compiled with self-hosted ncs.exe, zero CLR dependency) into the
-# same Windows installer zip layout as Installers/Windows/package.ps1, and verifies the extracted binaries outside
-# the repository:
-#   WebLingo-<version>-win-x64-native.zip
+# Packages native WebLingo + WASP distributions (compiled with self-hosted ncs.exe, zero CLR dependency) into the
+# repository's Installers folder and verifies each archive:
+#   win-x64     -> WebLingo-<version>-win-x64-native.zip
+#   macos-arm64 -> weblingo-<version>-osx-arm64-native.tar.gz
+#   macos-x64   -> weblingo-<version>-osx-x64-native.tar.gz
+#   macos       -> shorthand for macos-arm64,macos-x64
+#   all         -> all supported native targets (default)
 # Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package-native.ps1 [-Destination <dir>] [-BuildStamp <stamp>] [-SkipBuild] [-RebuildCore] [-NcsPath <path>] [-IncludeMacOs] [-SkipMacOs] [-MacOsSdk <path>] [-SkipVerify]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package-native.ps1
+#       [-Targets all|win-x64|macos|macos-arm64|macos-x64] [-Destination <dir>] [-BuildStamp <stamp>]
+#       [-SkipBuild] [-RebuildCore] [-NcsPath <path>] [-MacOsSdk <path>] [-SkipVerify]
 param(
+    [string[]]$Targets = @('all'),
     [string]$Destination = (Join-Path $PSScriptRoot '..'),
     [string]$BuildStamp = '',
     [switch]$SkipBuild,
     [switch]$RebuildCore,
     [string]$NcsPath = '',
-    [switch]$IncludeMacOs,
-    [switch]$SkipMacOs,
     [string]$MacOsSdk = '',
     [switch]$SkipVerify
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+
+$allTargets = @('win-x64', 'macos-arm64', 'macos-x64')
+$selectedTargets = [System.Collections.Generic.List[string]]::new()
+foreach ($raw in $Targets) {
+    foreach ($part in ($raw -split '[,;]')) {
+        $t = $part.Trim().ToLowerInvariant()
+        if ([string]::IsNullOrWhiteSpace($t)) { continue }
+        switch ($t) {
+            'all' {
+                foreach ($a in $allTargets) { if (-not $selectedTargets.Contains($a)) { $selectedTargets.Add($a) } }
+            }
+            'macos' {
+                foreach ($a in @('macos-arm64', 'macos-x64')) { if (-not $selectedTargets.Contains($a)) { $selectedTargets.Add($a) } }
+            }
+            { $_ -in $allTargets } {
+                if (-not $selectedTargets.Contains($t)) { $selectedTargets.Add($t) }
+            }
+            default {
+                throw "Unsupported target '$part'. Supported targets: all, win-x64, macos, macos-arm64, macos-x64."
+            }
+        }
+    }
+}
+if ($selectedTargets.Count -eq 0) {
+    throw 'At least one target must be specified (all, win-x64, macos, macos-arm64, macos-x64).'
+}
+$buildWinX64 = $selectedTargets.Contains('win-x64')
+$macArchs = @()
+if ($selectedTargets.Contains('macos-arm64')) { $macArchs += 'arm64' }
+if ($selectedTargets.Contains('macos-x64')) { $macArchs += 'x64' }
 
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $solution = Join-Path $repository 'WebLingo'
@@ -39,52 +73,54 @@ if ($BuildStamp -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){3}$') {
     throw "-BuildStamp $BuildStamp is not four numbers."
 }
 
-if (-not $SkipBuild) {
-    $buildScript = Join-Path $solution 'build-native.ps1'
-    $buildArgs = @{ BuildStamp = $BuildStamp }
-    if ($RebuildCore) { $buildArgs['RebuildCore'] = $true }
-    if (-not [string]::IsNullOrWhiteSpace($NcsPath)) { $buildArgs['NcsPath'] = $NcsPath }
-    & $buildScript @buildArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "build-native.ps1 failed with exit code $LASTEXITCODE."
+if ($buildWinX64) {
+    if (-not $SkipBuild) {
+        $buildScript = Join-Path $solution 'build-native.ps1'
+        $buildArgs = @{ BuildStamp = $BuildStamp }
+        if ($RebuildCore) { $buildArgs['RebuildCore'] = $true }
+        if (-not [string]::IsNullOrWhiteSpace($NcsPath)) { $buildArgs['NcsPath'] = $NcsPath }
+        & $buildScript @buildArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "build-native.ps1 failed with exit code $LASTEXITCODE."
+        }
     }
-}
 
-$requiredNativeFiles = @(
-    'weblingo.exe',
-    'weblingow.exe',
-    'wasp.exe',
-    'WebLingo.Engine.dll',
-    'NativeCore.dll',
-    'e_sqlite3.dll',
-    'std\compression.dll',
-    'std\console.dll',
-    'std\crypto.dll',
-    'std\csv.dll',
-    'std\db.dll',
-    'std\env.dll',
-    'std\fs.dll',
-    'std\http.dll',
-    'std\log.dll',
-    'std\mail.dll',
-    'std\math.dll',
-    'std\net.dll',
-    'std\path.dll',
-    'std\process.dll',
-    'std\random.dll',
-    'std\shared.dll',
-    'std\system.dll',
-    'std\tasks.dll',
-    'std\test-support.dll',
-    'std\url.dll',
-    'std\workers.dll',
-    'windows\com.dll'
-)
+    $requiredNativeFiles = @(
+        'weblingo.exe',
+        'weblingow.exe',
+        'wasp.exe',
+        'WebLingo.Engine.dll',
+        'NativeCore.dll',
+        'e_sqlite3.dll',
+        'std\compression.dll',
+        'std\console.dll',
+        'std\crypto.dll',
+        'std\csv.dll',
+        'std\db.dll',
+        'std\env.dll',
+        'std\fs.dll',
+        'std\http.dll',
+        'std\log.dll',
+        'std\mail.dll',
+        'std\math.dll',
+        'std\net.dll',
+        'std\path.dll',
+        'std\process.dll',
+        'std\random.dll',
+        'std\shared.dll',
+        'std\system.dll',
+        'std\tasks.dll',
+        'std\test-support.dll',
+        'std\url.dll',
+        'std\workers.dll',
+        'windows\com.dll'
+    )
 
-foreach ($rel in $requiredNativeFiles) {
-    $full = Join-Path $pubDir $rel
-    if (-not (Test-Path -LiteralPath $full)) {
-        throw "Required native file not found: $full (run WebLingo\build-native.ps1 first)."
+    foreach ($rel in $requiredNativeFiles) {
+        $full = Join-Path $pubDir $rel
+        if (-not (Test-Path -LiteralPath $full)) {
+            throw "Required native file not found: $full (run WebLingo\build-native.ps1 first)."
+        }
     }
 }
 
@@ -182,8 +218,9 @@ function Invoke-Smoke([string]$exe, [string]$arguments, [string]$cwd) {
     }
 }
 
-$staging = Join-Path ([IO.Path]::GetTempPath()) ('weblingo-native-installer-' + [Guid]::NewGuid().ToString('N'))
-try {
+if ($buildWinX64) {
+    $staging = Join-Path ([IO.Path]::GetTempPath()) ('weblingo-native-installer-' + [Guid]::NewGuid().ToString('N'))
+    try {
     New-Item -ItemType Directory -Force -Path $staging | Out-Null
     $vsixPath = New-VSCodePackage $staging
 
@@ -289,14 +326,16 @@ await fs.writeText("$escapedMarker", "win-ok");
         Write-Host '    verified: WebLingo\weblingo (--version, console+crypto+sqlite), weblingow (fs), wasp (--version, template run), VSCode\WebLingo.vsix, Install/Uninstall scripts'
     }
 }
-finally {
-    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    finally {
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    }
 }
 
-if ($IncludeMacOs -and -not $SkipMacOs) {
+foreach ($arch in $macArchs) {
     $macArgs = @{
-        Destination = $Destination
-        BuildStamp  = $BuildStamp
+        Architecture = $arch
+        Destination  = $Destination
+        BuildStamp   = $BuildStamp
     }
     if ($SkipBuild) { $macArgs['SkipBuild'] = $true }
     if ($RebuildCore) { $macArgs['RebuildCore'] = $true }
