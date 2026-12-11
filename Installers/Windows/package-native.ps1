@@ -3,7 +3,7 @@
 # the repository:
 #   WebLingo-<version>-win-x64-native.zip
 # Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package-native.ps1 [-Destination <dir>] [-BuildStamp <stamp>] [-SkipBuild] [-RebuildCore] [-NcsPath <path>] [-IncludeMacOs] [-MacOsSdk <path>] [-SkipVerify]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package-native.ps1 [-Destination <dir>] [-BuildStamp <stamp>] [-SkipBuild] [-RebuildCore] [-NcsPath <path>] [-IncludeMacOs] [-SkipMacOs] [-MacOsSdk <path>] [-SkipVerify]
 param(
     [string]$Destination = (Join-Path $PSScriptRoot '..'),
     [string]$BuildStamp = '',
@@ -11,6 +11,7 @@ param(
     [switch]$RebuildCore,
     [string]$NcsPath = '',
     [switch]$IncludeMacOs,
+    [switch]$SkipMacOs,
     [string]$MacOsSdk = '',
     [switch]$SkipVerify
 )
@@ -292,7 +293,7 @@ finally {
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
 }
 
-if ($IncludeMacOs) {
+if ($IncludeMacOs -and -not $SkipMacOs) {
     $macArgs = @{
         Destination = $Destination
         BuildStamp  = $BuildStamp
