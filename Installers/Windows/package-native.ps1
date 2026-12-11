@@ -3,12 +3,15 @@
 # the repository:
 #   WebLingo-<version>-win-x64-native.zip
 # Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package-native.ps1 [-Destination <dir>] [-SkipBuild] [-RebuildCore] [-NcsPath <path>] [-SkipVerify]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File Installers\Windows\package-native.ps1 [-Destination <dir>] [-BuildStamp <stamp>] [-SkipBuild] [-RebuildCore] [-NcsPath <path>] [-IncludeMacOs] [-MacOsSdk <path>] [-SkipVerify]
 param(
     [string]$Destination = (Join-Path $PSScriptRoot '..'),
+    [string]$BuildStamp = '',
     [switch]$SkipBuild,
     [switch]$RebuildCore,
     [string]$NcsPath = '',
+    [switch]$IncludeMacOs,
+    [string]$MacOsSdk = '',
     [switch]$SkipVerify
 )
 
@@ -27,9 +30,17 @@ if ([string]::IsNullOrWhiteSpace($version)) {
 New-Item -ItemType Directory -Force $Destination | Out-Null
 $Destination = (Resolve-Path $Destination).Path
 
+if ([string]::IsNullOrWhiteSpace($BuildStamp)) {
+    $now = Get-Date
+    $BuildStamp = '{0}.{1}.{2}.{3}' -f $now.Year, $now.Month, $now.Day, ($now.Hour * 100 + $now.Minute)
+}
+if ($BuildStamp -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){3}$') {
+    throw "-BuildStamp $BuildStamp is not four numbers."
+}
+
 if (-not $SkipBuild) {
     $buildScript = Join-Path $solution 'build-native.ps1'
-    $buildArgs = @{}
+    $buildArgs = @{ BuildStamp = $BuildStamp }
     if ($RebuildCore) { $buildArgs['RebuildCore'] = $true }
     if (-not [string]::IsNullOrWhiteSpace($NcsPath)) { $buildArgs['NcsPath'] = $NcsPath }
     & $buildScript @buildArgs
@@ -279,4 +290,18 @@ await fs.writeText("$escapedMarker", "win-ok");
 }
 finally {
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+}
+
+if ($IncludeMacOs) {
+    $macArgs = @{
+        Destination = $Destination
+        BuildStamp  = $BuildStamp
+    }
+    if ($SkipBuild) { $macArgs['SkipBuild'] = $true }
+    if ($RebuildCore) { $macArgs['RebuildCore'] = $true }
+    if (-not [string]::IsNullOrWhiteSpace($NcsPath)) { $macArgs['NcsPath'] = $NcsPath }
+    if (-not [string]::IsNullOrWhiteSpace($MacOsSdk)) { $macArgs['MacOsSdk'] = $MacOsSdk }
+    if ($SkipVerify) { $macArgs['SkipVerify'] = $true }
+    & (Join-Path $repository 'Installers\macOS\package-native.ps1') @macArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }

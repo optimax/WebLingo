@@ -6,7 +6,8 @@ param(
     [ValidateSet("win-x64", "macos-arm64", "macos-x64")]
     [string]$Platform = "win-x64",
     [string]$MacOsSdk = "",
-    [string]$OutputDir = ""
+    [string]$OutputDir = "",
+    [string]$BuildStamp = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,19 +29,20 @@ if ([string]::IsNullOrWhiteSpace($NcsPath)) {
     if (-not [string]::IsNullOrWhiteSpace($env:NCS_EXE)) {
         $NcsPath = $env:NCS_EXE
     } else {
+        $parentDir = Split-Path -Parent $repoRoot
+        $candidates = [System.Collections.Generic.List[string]]::new()
         $fromPath = Get-Command "ncs.exe" -ErrorAction SilentlyContinue
-        if ($null -ne $fromPath) {
-            $NcsPath = $fromPath.Source
-        } else {
-            $parentDir = Split-Path -Parent $repoRoot
-            $candidates = @(
-                (Join-Path $parentDir "DevTools\artifacts\ncp-dist\bin\ncs.exe"),
-                (Join-Path $parentDir "DevTools\src\frontends\csharp\NativeCSharp.Compiler\bin\Release\net10.0\ncs.exe")
-            )
-            foreach ($cand in $candidates) {
-                if (Test-Path $cand) { $NcsPath = $cand; break }
-            }
+        if ($null -ne $fromPath) { $candidates.Add($fromPath.Source) }
+        $candidates.Add((Join-Path $parentDir "DevTools\artifacts\ncp-dist\bin\ncs.exe"))
+        $candidates.Add((Join-Path $parentDir "DevTools\src\frontends\csharp\NativeCSharp.Compiler\bin\Release\net10.0\ncs.exe"))
+        $fallback = ""
+        foreach ($cand in $candidates) {
+            if (-not (Test-Path $cand)) { continue }
+            if ([string]::IsNullOrWhiteSpace($fallback)) { $fallback = $cand }
+            $help = (& $cand --help 2>&1) -join "`n"
+            if ($help -match '--platform') { $NcsPath = $cand; break }
         }
+        if ([string]::IsNullOrWhiteSpace($NcsPath)) { $NcsPath = $fallback }
     }
 }
 if ([string]::IsNullOrWhiteSpace($NcsPath) -or -not (Test-Path $NcsPath)) {
@@ -51,6 +53,25 @@ if ([string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_CORE)) {
     $siblingCore = Join-Path $parentDir "DevTools\runtime\NativeCore"
     if (Test-Path $siblingCore) {
         $env:NATIVE_COMPILER_CORE = $siblingCore
+    }
+}
+if (-not $isWindowsTarget) {
+    $parentDir = Split-Path -Parent $repoRoot
+    if ([string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_LLVM)) {
+        $ncsRoot = Split-Path -Parent (Split-Path -Parent $NcsPath)
+        $localLd64 = Join-Path $ncsRoot "toolchains\LLVM-23.1.4\bin\ld64.lld.exe"
+        if (-not (Test-Path $localLd64)) {
+            $siblingLlvm = Join-Path $parentDir "DevTools\toolchains\LLVM-23.1.4"
+            if (Test-Path (Join-Path $siblingLlvm "bin\ld64.lld.exe")) {
+                $env:NATIVE_COMPILER_LLVM = $siblingLlvm
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($MacOsSdk) -and [string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_MACOS_SDK)) {
+        $siblingSdk = Join-Path $parentDir "DevTools\toolchains\MacOSX.sdk"
+        if (Test-Path $siblingSdk) {
+            $MacOsSdk = $siblingSdk
+        }
     }
 }
 
@@ -120,8 +141,12 @@ function Write-BuildInfo([string]$outFile) {
     $props = [xml](Get-Content (Join-Path $scriptDir "Directory.Build.props"))
     $productVersion = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
     if ([string]::IsNullOrWhiteSpace($productVersion)) { $productVersion = "0.26" }
-    $now = Get-Date
-    $stamp = "$($now.Year).$($now.Month).$($now.Day).$([int]($now.ToString('HHmm')))"
+    if (-not [string]::IsNullOrWhiteSpace($BuildStamp)) {
+        $stamp = $BuildStamp
+    } else {
+        $now = Get-Date
+        $stamp = "$($now.Year).$($now.Month).$($now.Day).$([int]($now.ToString('HHmm')))"
+    }
     $commit = ""
     try {
         $rev = (git -C $repoRoot rev-parse --short=7 HEAD 2>$null)
