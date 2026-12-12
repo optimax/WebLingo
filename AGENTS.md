@@ -453,7 +453,7 @@ When the task is done, land its branch in `main` as a fast-forward (`git merge -
 
 Stage the files you changed for the task by their paths (`git add <file> ...`). Never use `git add -A`, `git add .` or `git commit -a`. Do not commit changes you did not make, such as the user's uncommitted work or the by-products of builds and of the IDE, unless they are part of the task. If a file you must change already holds uncommitted changes that are not yours, stage only your own and tell the user what you left uncommitted.
 
-A project's `implementation.md` may say when to push its repository, for example to push `main` after each completed task; where it does, follow it.
+When a task has landed in `main` and passed what `implementation.md` asks under "After Each Task", push `main` to the remote it tracks, without asking. Push the main branch only, never a task branch. If the remote has moved on, bring `main` up to date first (`git pull --rebase`), and never force a push. A remote on a network or removable drive is not pushed to without the user's explicit authorization (section 17). A project's `implementation.md` may say otherwise for its repository.
 
 The committer of every commit is the user, `AndreW <andrew@optimax.com>`, unless the project's `implementation.md` names another committer for the person you work for. It comes from git's own configuration, which the user sets once on each machine. Do not give a committer to the commit yourself (no `-c user.name` or `-c user.email`, no `GIT_COMMITTER_NAME` or `GIT_COMMITTER_EMAIL`), and never change the git configuration. Before your first commit in a repository, look at what git will use (`git config user.name` and `git config user.email`): if it is not that identity, do not commit, and tell the user.
 

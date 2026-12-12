@@ -74,6 +74,8 @@ After completing each task, do what the project's `implementation.md` says under
 
 After a change to documents alone, `AGENTS.md`, section 7, says how little of this is left.
 
+Then push `main`, as `AGENTS.md`, section 16, says.
+
 ## Done Tasks
 
 Once a task is marked as [DONE], move it to the end of [`DONE.md`](DONE.md), removing it from `TO-DO.md`.

@@ -711,5 +711,5 @@ The open questions (section 10), and anything the specification marks Proposed o
 
 `TO-DO-INSTRUCTIONS.md` sends the agent here after each task ("After Each Task"), and counts a task as done once its work has landed in `main` and passed what this section asks.
 
-- Run the checks of section 8, "A Finished Task's Checks", those that apply to the task. They are all there is to build and check: this repository has no publish step after a task, and no standing instruction to push.
+- Run the checks of section 8, "A Finished Task's Checks", those that apply to the task. They are all there is to build and check: this repository has no publish step after a task.
 - Only Windows is tried locally, so the task's notes say which platforms the work was not tried on (section 8, the same place, and section 11, "CI Runs Only on a Push").
