@@ -79,6 +79,12 @@ I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
 
+## Port MaxLingo/WebLingo to Native Pascal
+
+MarkPad (a markdown editor written in Delphi Pascal) will need to incorporate MaxLingo as its scripting language. 
+
+Port {Web,Max}Lingo to native Pascal as another reference implementation, in addition to the existing CLR and native C#, to facilitate the adoption of the language as the script.
+
 # END-OF-TO-DO
 
 ## [DEFER] Unify Managed and Native, Part 8: Native Linux and macOS Targets
