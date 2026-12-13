@@ -79,7 +79,7 @@ I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
 
-## Port MaxLingo/WebLingo to Native Pascal
+## [WORKING] Port MaxLingo/WebLingo to Native Pascal
 
 MarkPad (a markdown editor written in Delphi Pascal) will need to incorporate MaxLingo as its scripting language. 
 
@@ -87,7 +87,7 @@ Port {Web,Max}Lingo to native Pascal as another reference implementation, in add
 
 2026-12-13 (Gemini 4 Neon High): before writing the design document and splitting this into phased tasks, five decisions need your confirmation — including whether a full Pascal rewrite makes sense given the current core size (~32,800 lines of C# plus ~4,600 lines for the 20 `std:*` modules) while the `0.26` language is still evolving, and the Win32/Win64 platform constraints of MarkPad (`Delphi 13` `dcc32` + `dcc64`), `npas`, and `ncs`.
 
-**Q1: Full Pascal port vs. calling the existing C# engine from Delphi through a C-ABI DLL — which approach should we take?** WebLingo's core (`Core`, `Language`, `Bytecode`, `Compiler`, `Runtime`, `VM`, `Platform.Abstractions`, `StdLib`) is ~32,800 lines of C# (+ ~4,600 lines for the 20 `std:*` modules), and the language is still in beta (`0.26`, nothing frozen), so a hand-ported Pascal implementation carries ongoing dual-maintenance cost. At the same time, MarkPad ships both 32-bit (`dcc32`) and 64-bit (`dcc64`) Delphi 13 binaries, whereas `ncs --target dll` only targets Win64 and macOS (not Win32), so a `ncs`-built DLL could not run in 32-bit MarkPad. What is being decided: whether to port the engine to Pascal or expose the single C# engine via a C-ABI DLL.
+Q1: Full Pascal port vs. calling the existing C# engine from Delphi through a C-ABI DLL — which approach should we take? WebLingo's core (`Core`, `Language`, `Bytecode`, `Compiler`, `Runtime`, `VM`, `Platform.Abstractions`, `StdLib`) is ~32,800 lines of C# (+ ~4,600 lines for the 20 `std:*` modules), and the language is still in beta (`0.26`, nothing frozen), so a hand-ported Pascal implementation carries ongoing dual-maintenance cost. At the same time, MarkPad ships both 32-bit (`dcc32`) and 64-bit (`dcc64`) Delphi 13 binaries, whereas `ncs --target dll` only targets Win64 and macOS (not Win32), so a `ncs`-built DLL could not run in 32-bit MarkPad. What is being decided: whether to port the engine to Pascal or expose the single C# engine via a C-ABI DLL.
 
 - (a) Full Pascal port of the embeddable MaxLingo core (designed first in a permanent document and split into phased parts, cross-checked against the C# reference via an oracle just like `MarkdownParser` in `Delphi.Markdown`): compiles straight into both 32-bit and 64-bit MarkPad with zero external DLLs and acts as a true second reference implementation.
 - (b) Thin Delphi wrapper unit over a C-ABI `maxlingo.dll` built from the single C# source (using .NET NativeAOT so both Win32 and Win64 work, shipping a ~5 MB DLL per architecture; or `ncs --target dll` only if MarkPad drops Win32 or enables scripting on Win64 only): one language implementation to maintain, no Pascal reference implementation.
@@ -97,7 +97,7 @@ I recommend (a) if you want both zero-DLL Win32/Win64 MarkPad embedding and a st
 
 A1: (b) for now
 
-**Q2: (If Q1 is (a) or (c)) Which Pascal compiler(s) should the port target?** MarkPad builds with Delphi 13 (`dcc32` for Win32 and `dcc64` for Win64), whereas `DevTools`'s `npas` targets Win64 and macOS only (no Win32). What is being decided: whether the Pascal source must compile under both Delphi 13 and `npas` from day one.
+Q2: (If Q1 is (a) or (c)) Which Pascal compiler(s) should the port target? MarkPad builds with Delphi 13 (`dcc32` for Win32 and `dcc64` for Win64), whereas `DevTools`'s `npas` targets Win64 and macOS only (no Win32). What is being decided: whether the Pascal source must compile under both Delphi 13 and `npas` from day one.
 
 - (a) Both Delphi 13 (`dcc32` Win32 + `dcc64` Win64) and `npas` (Win64/macOS) from the same `.pas` source, using the common Delphi 13 RTL subset both support.
 - (b) Delphi 13 (`dcc32` + `dcc64`) first so MarkPad is never blocked by an `npas` RTL gap, adding `npas` compatibility right after the core passes its oracle checks.
@@ -107,7 +107,7 @@ I recommend (a) (falling back to small `#ifdef`/RTL helpers if an `npas` gap app
 
 A2: N/A
 
-**Q3: (If Q1 is (a)) Which standard library modules should the Pascal port include?** MarkPad embeds MaxLingo as an application scripting language rather than a web server. What is being decided: how much of `std:*` belongs in the Pascal port.
+Q3: (If Q1 is (a)) Which standard library modules should the Pascal port include? MarkPad embeds MaxLingo as an application scripting language rather than a web server. What is being decided: how much of `std:*` belongs in the Pascal port.
 
 - (a) Minimal embeddable core first (lexer, parser, compiler, bytecode, runtime, register VM, built-in classes, host-embedding API, and CLI — no `std:*` modules yet, host provides its own APIs), followed by non-web `std:*` modules (`console`, `math`, `path`, `csv`, `random`, `env`, `fs`, `crypto`, `compression`, `url`, `log`, `tasks`, `test`) as a second phase.
 - (b) Embeddable core + non-web `std:*` modules in one roadmap, leaving out web/server modules (`http`, `net`, `mail`, `db`, `shared`, `workers`, `windows:com`) and WASP.
@@ -117,7 +117,7 @@ I recommend (a): MarkPad gets a working, oracle-verified scripting engine much s
 
 A3: N/A
 
-**Q4: (If Q1 is (a) or (c)) Where should the Pascal source live, and how should its units be named?** `Documents/maxlingo.md` leaves the repository and namespace layout open (section 4, question 3). What is being decided: the folder and unit prefix for the Pascal implementation.
+Q4: (If Q1 is (a) or (c)) Where should the Pascal source live, and how should its units be named? `Documents/maxlingo.md` leaves the repository and namespace layout open (section 4, question 3). What is being decided: the folder and unit prefix for the Pascal implementation.
 
 - (a) Inside this `WebLingo` repository under a top-level `Pascal/` folder (MIT-licensed, sharing `Examples.wlg/` and the C# conformance oracle directly), with `MaxLingo.*` unit names (`MaxLingo.Lexer`, `MaxLingo.Parser`, `MaxLingo.VM`, `MaxLingo.Embed`, etc.).
 - (b) Inside this `WebLingo` repository under `Pascal/`, with `WebLingo.*` unit names matching the C# namespaces.
@@ -127,7 +127,7 @@ I recommend (a): living alongside the C# reference in `WebLingo` keeps one share
 
 A4: N/A
 
-**Q5: (If Q1 is (a) or (c)) Should the Pascal implementation keep binary WLBC (`.wlb`/`.maxb`) interoperability and full `0.26` language semantics (including `async`/`await` and modules) from the start?** What is being decided: whether the Pascal compiler and VM must read/write the exact same WLBC bytecode as C# and cover the whole `0.26` language.
+Q5: (If Q1 is (a) or (c)) Should the Pascal implementation keep binary WLBC (`.wlb`/`.maxb`) interoperability and full `0.26` language semantics (including `async`/`await` and modules) from the start? What is being decided: whether the Pascal compiler and VM must read/write the exact same WLBC bytecode as C# and cover the whole `0.26` language.
 
 - (a) Yes: implement the full `0.26` language (in ordered phases: lexer/parser, compiler/WLBC, VM/runtime, classes/closures/exceptions, async/modules, embedding API) with exact WLBC binary read/write interoperability so C#-compiled bytecode runs in Pascal and vice versa.
 - (b) Source-only in-memory bytecode first (same `0.26` language), adding WLBC binary `.wlb`/`.maxb` read/write in a later phase.
@@ -135,6 +135,8 @@ A4: N/A
 I recommend (a): matching WLBC from the start makes stage-by-stage oracle testing against the C# compiler and VM exact (bytecode produced by C# can test the Pascal VM immediately, and bytecode produced by Pascal can be verified and run by the C# VM). Assumed until answered: (a).
 
 A5: N/A
+
+2026-12-13 (Gemini 4 Neon High): A1 (b) taken — implementing the C-ABI shared library (`WebLingo.Embed` -> NativeAOT `maxlingo.dll` for Win32 and Win64, zero external `.NET` runtime dependency), C header (`Bindings/C/maxlingo.h`), thin Delphi 13 wrapper (`Bindings/Delphi/MaxLingo.pas`), build script (`WebLingo/build-embed.ps1`), xUnit test suite (`WebLingo.Embed.Tests`), and real Delphi 13 Win32 + Win64 end-to-end test harness (`Bindings/Delphi/Tests/MaxLingoTest.dpr`), with the ABI documented in `Documents/maxlingo-embedding-abi.md` and recorded in `Documents/maxlingo.md`.
 
 # END-OF-TO-DO
 
