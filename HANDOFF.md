@@ -1,3 +1,25 @@
+# MaxLingo Embedding C ABI & Delphi 13 Wrapper (Current State — 2026-12-13)
+
+**Objective achieved:** Implemented the approved C-ABI shared library (`maxlingo.dll`) and thin Delphi 13 Win32/Win64 wrapper (`Bindings/Delphi/MaxLingo.pas`) from the single C# WebLingo/MaxLingo source via .NET 10 NativeAOT (owner's answer A1 (b) on "Port MaxLingo/WebLingo to Native Pascal", 2026-12-13), ready for MarkPad integration on both 32-bit and 64-bit Windows with zero external `.NET` runtime dependency.
+
+## Completed Work
+
+- **Specification & decision record:** Created `Documents/maxlingo-embedding-abi.md` (v1 `cdecl` UTF-8 C ABI), recorded the 2026-12-13 approval in `Documents/maxlingo.md` (section 4, item 4), and updated `implementation.md` (sections 2 and 3).
+- **C# embedding project (`WebLingo/src/WebLingo.Embed`):** Added `WebLingo.Embed.csproj` (registered in `WebLingo/WebLingo.slnx`, `IsAotCompatible=true`, `AssemblyName=maxlingo` when `NativeLib=Shared`, zero new third-party packages), `MaxLingoEngine.cs` (statically registers 10 sandboxed standard modules with zero disk/network/process/COM access, runs compiles/runs on a 16 MB compiler stack thread, supports virtual host modules, host callback functions with primitives/UTF-8/JSON and catchable WebLingo `Error` exceptions, WLBC bytecode compile/run, instruction/heap/call-depth budgets, and wall-clock timeout/cancellation), and `MaxLingoExports.cs` (43 `[UnmanagedCallersOnly]` `cdecl` exports with handle-owned UTF-8 strings and zero exceptions crossing the ABI).
+- **Native bindings & build script:** Added `Bindings/C/maxlingo.h`, `Bindings/Delphi/MaxLingo.pas` (`TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoCall`, `TMaxLingoResult`, `EMaxLingoHostError`, anonymous-method callbacks, dynamic `LoadLibrary`/`GetProcAddress`, safe exception catching across the C ABI), and `WebLingo/build-embed.ps1` (publishes `WebLingo/publish/embed/win-x64/maxlingo.dll` and `win-x86/maxlingo.dll` alongside `maxlingo.h` and `MaxLingo.pas`).
+- **Tests:** Added `WebLingo/tests/WebLingo.Embed.Tests` (registered in `WebLingo/WebLingo.slnx`, 11 xUnit tests covering `MaxLingoEngine` and unmanaged `cdecl` function-pointer invocations of `MaxLingoExports`) and `Bindings/Delphi/Tests/MaxLingoTest.dpr` (12 end-to-end tests exercising ABI/version checks, syntax diagnostics, `std:console`/`math`/`csv`/`crypto`/`async`/`await`, params, streaming output, Delphi host callbacks with Unicode UTF-8/JSON/errors, virtual modules, WLBC bytecode round-trip, sandboxing, instruction budget, and wall-clock timeout).
+
+## Build and Verification Results (Windows x64)
+
+- **CLR Release build (`dotnet build WebLingo/WebLingo.slnx -c Release`):** `0 warnings / 0 errors` across all 56 projects.
+- **xUnit tests:** `WebLingo.Embed.Tests` `11/11 passed`, `WebLingo.Architecture.Tests` `96/96 passed` (`0 failed`).
+- **NativeAOT DLL build (`WebLingo/build-embed.ps1`):** `win-x64\maxlingo.dll` (`5.43 MB`) and `win-x86\maxlingo.dll` (`4.73 MB`), `0 warnings / 0 errors`.
+- **Delphi 13 end-to-end verification:** `dcc32 -Q -B -H+ -W+` (Win32) and `dcc64 -Q -B -H+ -W+` (Win64) both compiled `MaxLingoTest.dpr` with `0 hints / 0 warnings / 0 errors` and passed `12/12` assertions against `win-x86\maxlingo.dll` and `win-x64\maxlingo.dll` respectively.
+- **Not tried locally:** Linux and macOS NativeAOT shared library builds (CLR solution build/tests verified by GitHub Actions CI on push).
+- **Remaining in `TO-DO.md` above `# END-OF-TO-DO`:** Only the two `[IDLE]` / `[QUESTION]` Beta Release tasks waiting on the owner to publish the GitHub draft release `v0.26`.
+
+------
+
 # Unified Managed and Native WebLingo (Current State — 2026-12-11)
 
 **Objective achieved:** Managed (.NET 10 / CLR) and pure native (self-hosted `ncs`, zero CLR/GC/JIT) WebLingo + WASP now build from the exact same C# source tree in this repository with full functional parity on Windows x64, macOS arm64, and macOS x64 (`Documents/unifying-managed-and-native.md`, Parts 1–7 complete; macOS native PAL, build, and packaging added below).

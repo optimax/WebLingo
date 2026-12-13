@@ -6966,3 +6966,20 @@ Done (2026-12-05): added `Installers/Windows/package-native.ps1`, optional `-Inc
 Owner's goal (2026-12-05): deliver both managed (.NET 10) and native (self-hosted `ncs`) WebLingo+WASP from the exact same source in this repository, with full parity across CLI, WASP, HTTP, FastCGI, IIS out-of-process hosting, standard library modules, `windows:com`, and all four database providers (`sqlite`, `postgresql`, `mysql`, `sqlserver`). Architecture, parity matrix, and phased plan: `Documents/unifying-managed-and-native.md`.
 
 Done (2026-12-05): all 7 parts landed on `main` (`de40ada`, `709ccc1`, `677b2a1`, `634554b`, `25dc254`, `762b200`, `81c7e23`, plus Part 7). Managed (.NET 10) and pure native (self-hosted `ncs.exe`, zero CLR/GC/JIT) WebLingo+WASP now build from the exact same C# source tree in this repository with full functional parity on Windows x64; Part 8 (native Linux and macOS) remains deferred below `# END-OF-TO-DO` until `ncs` supports those targets.
+
+
+## [DONE] Port MaxLingo/WebLingo to Native Pascal
+
+MarkPad (a markdown editor written in Delphi Pascal) will need to incorporate MaxLingo as its scripting language.
+
+Port {Web,Max}Lingo to native Pascal as another reference implementation, in addition to the existing CLR and native C#, to facilitate the adoption of the language as the script.
+
+Q1: Full Pascal port vs. calling the existing C# engine from Delphi through a C-ABI DLL — which approach should we take?
+
+- (a) Full Pascal port of the embeddable MaxLingo core.
+- (b) Thin Delphi wrapper unit over a C-ABI `maxlingo.dll` built from the single C# source (using .NET NativeAOT so both Win32 and Win64 work, shipping a ~5 MB DLL per architecture; or `ncs --target dll` only if MarkPad drops Win32 or enables scripting on Win64 only): one language implementation to maintain, no Pascal reference implementation.
+- (c) Full Pascal port of the entire WebLingo + WASP stack.
+
+A1: (b) for now (A2–A5: N/A).
+
+Done (Gemini 4 Neon High, 2026-12-13): recorded the approved embedding direction in `Documents/maxlingo.md` (section 4, item 4) and specified the v1 C ABI in `Documents/maxlingo-embedding-abi.md`. Added `WebLingo/src/WebLingo.Embed` (`MaxLingoEngine` + 43 `[UnmanagedCallersOnly]` `cdecl` UTF-8 exports in `MaxLingoExports`, statically registering 10 sandboxed standard modules with zero disk/network/process/COM capabilities, 16 MB compiler stack thread, virtual host modules, primitive/UTF-8/JSON host callbacks with catchable WebLingo errors, WLBC compile/run round-trip, instruction/heap/call-depth budgets, and wall-clock timeout/cancellation), `Bindings/C/maxlingo.h`, `Bindings/Delphi/MaxLingo.pas` (Win32 + Win64 dynamic-load wrapper with anonymous-method callbacks and automatic result handle cleanup), `WebLingo/build-embed.ps1`, `WebLingo/tests/WebLingo.Embed.Tests`, and `Bindings/Delphi/Tests/MaxLingoTest.dpr`. Verified on Windows: `dotnet build WebLingo/WebLingo.slnx -c Release` succeeded (`0 warnings / 0 errors`), `WebLingo.Embed.Tests` passed (`11/11`), `WebLingo.Architecture.Tests` passed (`96/96`), `WebLingo/build-embed.ps1` published NativeAOT `win-x64\maxlingo.dll` (`5.43 MB`) and `win-x86\maxlingo.dll` (`4.73 MB`) with `0 warnings / 0 errors`, and Delphi 13 `dcc32` (Win32) and `dcc64` (Win64) both compiled `MaxLingoTest.dpr` with `0 hints / 0 warnings / 0 errors` and passed `12/12` end-to-end tests against the matching 32-bit and 64-bit DLLs. Not tried locally: Linux and macOS shared library builds (CLR solution build/tests verified by CI on push).
