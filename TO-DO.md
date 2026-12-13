@@ -79,7 +79,7 @@ I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
 
-## [QUESTION] Port MaxLingo/WebLingo to Native Pascal
+## Port MaxLingo/WebLingo to Native Pascal
 
 MarkPad (a markdown editor written in Delphi Pascal) will need to incorporate MaxLingo as its scripting language. 
 
@@ -95,6 +95,8 @@ Port {Web,Max}Lingo to native Pascal as another reference implementation, in add
 
 I recommend (a) if you want both zero-DLL Win32/Win64 MarkPad embedding and a standalone Pascal reference implementation (or (b) with .NET NativeAOT if avoiding a second 33K-line codebase while `0.26` is still evolving matters more). Assumed until answered: waiting before starting code.
 
+A1: (b) for now
+
 **Q2: (If Q1 is (a) or (c)) Which Pascal compiler(s) should the port target?** MarkPad builds with Delphi 13 (`dcc32` for Win32 and `dcc64` for Win64), whereas `DevTools`'s `npas` targets Win64 and macOS only (no Win32). What is being decided: whether the Pascal source must compile under both Delphi 13 and `npas` from day one.
 
 - (a) Both Delphi 13 (`dcc32` Win32 + `dcc64` Win64) and `npas` (Win64/macOS) from the same `.pas` source, using the common Delphi 13 RTL subset both support.
@@ -102,6 +104,8 @@ I recommend (a) if you want both zero-DLL Win32/Win64 MarkPad embedding and a st
 - (c) `npas` only (cannot be compiled into MarkPad today since MarkPad compiles with Delphi 13 `dcc32`/`dcc64`).
 
 I recommend (a) (falling back to small `#ifdef`/RTL helpers if an `npas` gap appears), because it serves both MarkPad and the Native Pascal reference-implementation goal from the start. Assumed until answered: (a).
+
+A2: N/A
 
 **Q3: (If Q1 is (a)) Which standard library modules should the Pascal port include?** MarkPad embeds MaxLingo as an application scripting language rather than a web server. What is being decided: how much of `std:*` belongs in the Pascal port.
 
@@ -111,6 +115,8 @@ I recommend (a) (falling back to small `#ifdef`/RTL helpers if an `npas` gap app
 
 I recommend (a): MarkPad gets a working, oracle-verified scripting engine much sooner, and non-web `std:*` modules follow cleanly on top of the verified core. Assumed until answered: (a).
 
+A3: N/A
+
 **Q4: (If Q1 is (a) or (c)) Where should the Pascal source live, and how should its units be named?** `Documents/maxlingo.md` leaves the repository and namespace layout open (section 4, question 3). What is being decided: the folder and unit prefix for the Pascal implementation.
 
 - (a) Inside this `WebLingo` repository under a top-level `Pascal/` folder (MIT-licensed, sharing `Examples.wlg/` and the C# conformance oracle directly), with `MaxLingo.*` unit names (`MaxLingo.Lexer`, `MaxLingo.Parser`, `MaxLingo.VM`, `MaxLingo.Embed`, etc.).
@@ -119,12 +125,16 @@ I recommend (a): MarkPad gets a working, oracle-verified scripting engine much s
 
 I recommend (a): living alongside the C# reference in `WebLingo` keeps one shared conformance/oracle harness and prevents drift, while `MaxLingo.*` matches the approved embeddable-scripting name in `Documents/maxlingo.md`. Assumed until answered: (a).
 
+A4: N/A
+
 **Q5: (If Q1 is (a) or (c)) Should the Pascal implementation keep binary WLBC (`.wlb`/`.maxb`) interoperability and full `0.26` language semantics (including `async`/`await` and modules) from the start?** What is being decided: whether the Pascal compiler and VM must read/write the exact same WLBC bytecode as C# and cover the whole `0.26` language.
 
 - (a) Yes: implement the full `0.26` language (in ordered phases: lexer/parser, compiler/WLBC, VM/runtime, classes/closures/exceptions, async/modules, embedding API) with exact WLBC binary read/write interoperability so C#-compiled bytecode runs in Pascal and vice versa.
 - (b) Source-only in-memory bytecode first (same `0.26` language), adding WLBC binary `.wlb`/`.maxb` read/write in a later phase.
 
 I recommend (a): matching WLBC from the start makes stage-by-stage oracle testing against the C# compiler and VM exact (bytecode produced by C# can test the Pascal VM immediately, and bytecode produced by Pascal can be verified and run by the C# VM). Assumed until answered: (a).
+
+A5: N/A
 
 # END-OF-TO-DO
 
