@@ -38,6 +38,10 @@ Do not begin implementing a fix based solely on a previous agent's description o
 
 Report to the user at least once every five minutes, in every session. Run long tasks in the background so that you stay responsive: the user will assume that you have hung if they do not hear from you for longer than that.
 
+## Claiming the Project
+
+Where the SheepDog MCP server is available (its tools are named `sheepdog_…`), call `sheepdog_project` before you start, to see who owns the project and who else is at work on it; `sheepdog_claim`, with a note of what you are doing, when you take on a task; and `sheepdog_release` when you hand the project over.
+
 ------
 
 # 2. General Principles
