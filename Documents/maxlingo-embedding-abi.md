@@ -65,19 +65,7 @@ Hosts extend the scripting environment in three ways:
 ## 4. Building and Testing
 
 - **C# library & tests:** `WebLingo/src/WebLingo.Embed` and `WebLingo/tests/WebLingo.Embed.Tests` are part of `WebLingo/WebLingo.slnx` and build/test normally on Windows, Linux, and macOS without requiring C++ linkers.
-- **NativeAOT DLL build (Windows Win32 + Win64):**
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File WebLingo\build-embed.ps1
-```
-
-Outputs `WebLingo/publish/embed/win-x64/maxlingo.dll` and `WebLingo/publish/embed/win-x86/maxlingo.dll` alongside `maxlingo.h` and `MaxLingo.pas`.
+- **NativeAOT DLL build (Windows Win32 + Win64):** run `WebLingo\build-embed.bat` (from any directory or by double-clicking it). Outputs `WebLingo/publish/embed/win-x64/maxlingo.dll` and `WebLingo/publish/embed/win-x86/maxlingo.dll` alongside `maxlingo.h` and `MaxLingo.pas`.
 
 - **Delphi 13 wrapper and tests:** `Bindings/Delphi/MaxLingo.pas` dynamically loads `maxlingo.dll` and exposes `TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoCall`, and `TMaxLingoResult` with Delphi anonymous-method callbacks. `Bindings/Delphi/Tests/MaxLingoTest.dpr` compiles with both `dcc32` (Win32) and `dcc64` (Win64) and verifies every ABI surface end to end against the matching 32-bit and 64-bit `maxlingo.dll`.
-- **Managed .NET 10 NuGet package (`WebLingo.Embed`):** Managed .NET hosts (both 32-bit and 64-bit processes) can consume `WebLingo.Embed` as a single self-contained AnyCPU `net10.0` NuGet package bundling all 19 `WebLingo.*` assemblies under the MIT license with zero third-party NuGet dependencies (only `.NET 10` / `Microsoft.NETCore.App`). Raise `<PackageVersion>` in `WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj`, commit, and pack with:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File WebLingo\pack-embed.ps1
-```
-
-Pass `-Clients <path>` (for example `-Clients ..\ClientRepo`) to copy `WebLingo.Embed.<PackageVersion>.nupkg` into a client's `LocalPackages` folder, or `-CopyOnly -Clients <path>` to copy an already-packed version without repacking. `pack-embed.ps1` refuses uncommitted source changes and refuses to pack an existing version twice.
+- **Managed .NET 10 NuGet package (`WebLingo.Embed`):** Managed .NET hosts (both 32-bit and 64-bit processes) can consume `WebLingo.Embed` as a single self-contained AnyCPU `net10.0` NuGet package bundling all 19 `WebLingo.*` assemblies under the MIT license with zero third-party NuGet dependencies (only `.NET 10` / `Microsoft.NETCore.App`). Raise `<PackageVersion>` in `WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj`, commit, and run `WebLingo\pack-embed.bat` (from any directory or by double-clicking it). It writes `WebLingo.Embed.<PackageVersion>.nupkg` into `WebLingo/packages/` and copies it into any sibling client repository's `LocalPackages` folder (pass `-CopyOnly` to distribute an already-packed version without repacking, `-NoCopy` to skip client copying, or `-Clients <paths>` for explicit targets). `pack-embed.ps1` refuses uncommitted source changes and refuses to pack an existing version twice.

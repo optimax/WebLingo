@@ -12,7 +12,10 @@
 
     Raise <PackageVersion> in WebLingo\src\WebLingo.Embed\WebLingo.Embed.csproj before packing a new version.
 .PARAMETER Clients
-    Client repository paths (relative to the WebLingo repository root or absolute, e.g. ..\HtmlTools) or LocalPackages folder paths.
+    Client repository paths (relative to the WebLingo repository root or absolute) or LocalPackages folder paths.
+    When omitted, copies to any sibling client repository with a LocalPackages folder (currently ..\HtmlTools if present).
+.PARAMETER NoCopy
+    Packs into OutputDir only without copying to any client LocalPackages folder.
 .PARAMETER OutputDir
     Directory where WebLingo.Embed.<PackageVersion>.nupkg is written. Defaults to WebLingo\packages.
 .PARAMETER CopyOnly
@@ -22,14 +25,15 @@
 .PARAMETER BuildStamp
     Optional explicit four-part build stamp (e.g. 2026.12.16.800) passed to MSBuild as -p:BuildStamp.
 .EXAMPLE
-    .\WebLingo\pack-embed.ps1
+    .\WebLingo\pack-embed.bat
 .EXAMPLE
-    .\WebLingo\pack-embed.ps1 -Clients ..\HtmlTools
+    .\WebLingo\pack-embed.bat -CopyOnly
 .EXAMPLE
-    .\WebLingo\pack-embed.ps1 -CopyOnly -Clients ..\HtmlTools
+    .\WebLingo\pack-embed.bat -Clients ..\HtmlTools
 #>
 param(
     [string[]]$Clients = @(),
+    [switch]$NoCopy,
     [string]$OutputDir = "",
     [switch]$CopyOnly,
     [switch]$AllowDirty,
@@ -37,6 +41,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+$defaultClients = @("..\HtmlTools")
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
@@ -55,9 +61,10 @@ $packageFile = "$packageId.$packageVersion.nupkg"
 $packagesDir = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir } else { Join-Path $scriptDir "packages" }
 $packagePath = Join-Path $packagesDir $packageFile
 
-function Resolve-ClientTarget([string]$rawClient) {
+function Resolve-ClientTarget([string]$rawClient, [bool]$optional) {
     $candidate = if ([System.IO.Path]::IsPathRooted($rawClient)) { $rawClient } else { Join-Path $repoRoot $rawClient }
     if (-not (Test-Path $candidate)) {
+        if ($optional) { return $null }
         throw "Client path not found: $rawClient ($candidate)"
     }
     $resolved = (Resolve-Path $candidate).Path
@@ -70,6 +77,7 @@ function Resolve-ClientTarget([string]$rawClient) {
     }
     $lp = Join-Path $resolved "LocalPackages"
     if (-not (Test-Path $lp)) {
+        if ($optional) { return $null }
         throw "Client has no LocalPackages folder: $lp"
     }
     return [PSCustomObject]@{
@@ -78,7 +86,14 @@ function Resolve-ClientTarget([string]$rawClient) {
     }
 }
 
-$resolvedClients = @($Clients | ForEach-Object { Resolve-ClientTarget $_ })
+$resolvedClients = @()
+if (-not $NoCopy) {
+    if ($Clients.Count -gt 0) {
+        $resolvedClients = @($Clients | ForEach-Object { Resolve-ClientTarget $_ $false })
+    } else {
+        $resolvedClients = @($defaultClients | ForEach-Object { Resolve-ClientTarget $_ $true } | Where-Object { $null -ne $_ })
+    }
+}
 
 if (-not $CopyOnly) {
     if (-not $AllowDirty) {
@@ -156,6 +171,9 @@ if (-not $CopyOnly) {
 else {
     if (-not (Test-Path $packagePath)) {
         throw "Package not found for -CopyOnly: $packagePath. Run without -CopyOnly first."
+    }
+    if ($resolvedClients.Count -eq 0) {
+        Write-Host "No client LocalPackages folders found to copy $packageFile into (pass -Clients <path>)."
     }
 }
 
