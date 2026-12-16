@@ -79,6 +79,22 @@ I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
 
+## Pack MaxLingo for HtmlTools
+
+The owner's request, 16 December 2026, in HtmlTools' session: "Put a TO-DO in WebLingo to pack what you need." Added by Claude, 2026-12-16.
+
+HtmlTools' viewer runs a trusted local page's scripts behind one engine seam, Jint today. The owner wants MaxLingo able to take Jint's place by the viewer's settings (HtmlTools' `Documents\decisions\ADR-0018-scripting-research.md` §2, `ADR-0020-trusted-scripts.md` §2 and §3). HtmlTools takes MaxLingo as packages, the owner's answer there (A), as it takes Optimax.Shared.Lib's: packed here, copied into its `LocalPackages`. It does not build WebLingo's source.
+
+What HtmlTools needs:
+
+- `WebLingo.Embed` (`MaxLingoEngine`, `MaxLingoCallContext`, `MaxLingoResult` and their types) as a NuGet package for `net10.0`, with everything it references (`WebLingo.Core`, `WebLingo.Language`, `WebLingo.Bytecode`, `WebLingo.Compiler`, `WebLingo.Runtime`, `WebLingo.VM`, the platform and standard-library projects it lists) packed with it or as packages of their own, so that a project referencing the one package restores and builds with nothing else of WebLingo's.
+- Managed and AnyCPU, so that the same package runs in HtmlTools' 32-bit and 64-bit processes; nothing native.
+- A version of its own for each pack, as Optimax.Shared.Lib's `pack.ps1` gives one, refusing to pack a version twice; and a way to copy the packages into a client's `LocalPackages`, as its `-Clients` does (`..\HtmlTools\LocalPackages`).
+- The packages' license in their metadata, and the third-party packages they depend on listed with their versions and licenses, which HtmlTools' notices must list (its `AGENTS.md`, Rule 10).
+- The native library for C and Delphi hosts (`maxlingo.dll`) as it is: this adds packages, it changes no build of WebLingo's.
+
+HtmlTools' binding (`MaxHtml.Scripting.MaxLingo`) is written once the packages exist. It binds the DOM's functions as host functions, and may then need more of the engine than it has today: a script's function handed to the host and called later (an event listener, a timer), and a script's globals kept from one run to the next (a page's scripts share one global scope). If it does, it will ask for that in a task of its own; nothing of it is asked here.
+
 # END-OF-TO-DO
 
 ## [DEFER] Unify Managed and Native, Part 8: Native Linux and macOS Targets
