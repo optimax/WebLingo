@@ -10,76 +10,40 @@ The owner's request, 28 November 2026: "I want you to help me finish up so that 
 
 2026-11-28 (Claude): waits for its parts.
 
-## Beta Release, Part 5: The Release
+2026-12-16 (Gemini 4 Neon High): Parts 1–4 and Part 5's name check and initial CI draft are done; waits on "Publish Beta Release" below.
 
-`Documents/beta-release.md`, section 3, part 5: the name checked, the tag made, the release drafted with its packages, checksums and notes, and published by you. It waits for parts 1 to 4. Added by Claude, 2026-11-28.
+## [QUESTION] Publish Beta Release
 
-Q1: Whether the name is checked before the release (the specification, section 12.3, "Trademark and naming"):
+Replaces "Beta Release, Part 5: The Release" (closed 2026-12-16). As of 2026-12-16, no public GitHub release exists yet: the unpublished `v0.26` draft from 30 November 2026 (`a4fe7de`, 16 Windows+Linux managed packages) predates macOS managed support (now 18 packages in `.github/workflows/release.yml`), native `ncs` builds and packages (`win-x64`, `osx-arm64`, `osx-x64`), and MaxLingo embedding (`maxlingo.dll` + `WebLingo.Embed` NuGet).
 
-- (a) Before it: I search the web, and the trademark registers I can reach, for products and marks named WebLingo, and write here what I find for you to judge, not as legal advice; the searches send only the name.
-- (b) Not for the beta, which goes to testers you choose: before a wider launch.
+What actually remains to get a beta release published:
 
-I recommend (a): the repository is public already, and a renaming costs more the more people use the name.
+1. Decide the release version/commit (Q1) and whether to attach the 3 locally built native `ncs` packages alongside the 18 CI-built managed packages (Q2).
+2. Update `WebLingo/Directory.Build.props` (`<Version>`, if bumping to `0.27`), refresh `Installers/release-notes.md` (current speed/native status, platform table, and changes since `a4fe7de`), and update `Documents/beta-release.md`.
+3. Push `main` and push the release tag so `.github/workflows/release.yml` builds and tests all 18 managed packages across GitHub's Windows, Linux, and macOS runners and creates the draft pre-release with `SHA256SUMS`.
+4. If Q2 includes native packages: build them locally with `Installers\Windows\package-native.bat`, attach the 3 native archives to the GitHub draft release, and update `SHA256SUMS` to cover all 21 assets.
+5. Owner reviews the draft on https://github.com/optimax/WebLingo/releases, clicks **Publish release** (keeping **Set as a pre-release** checked), and deletes the superseded unpublished `v0.26` draft if replaced by `v0.27`.
+6. Agent verifies the published release is public, downloads every asset and checks it against `SHA256SUMS`, records the release in `HANDOFF.md`, and closes both this task and `BETA Release for Testers`.
 
-A1: (a)
+**Q1: Which commit and version should be published as the beta release?** The unpublished `v0.26` draft from `a4fe7de` (30 November 2026) has 16 managed packages (Windows and Linux only) and lacks macOS support, December bug fixes, and native `ncs` / MaxLingo work. What is being decided: whether to publish that old draft as-is or cut a fresh release from current `main`.
 
-2026-11-28 (Claude): A1 (a) taken: the name checked by web searches for "WebLingo", the USPTO's trademark search, WIPO's Global Brand Database, which holds the EU's and many countries' registers, and the domains' public records. What I found, for you to judge, not legal advice:
+- (a) Cut a fresh `0.27` beta (`v0.27`) from current `main`, leaving the historical `v0.26` tag untouched and deleting the unpublished `v0.26` draft on GitHub once `v0.27` is drafted.
+- (b) Re-tag `v0.26` at current `main` (delete the old unpublished `v0.26` draft and move the `v0.26` tag to `main`) so the first public beta is `0.26` with all current fixes and macOS packages.
+- (c) Publish the existing `a4fe7de` `v0.26` draft as-is on GitHub (16 Windows+Linux managed packages only, no macOS or December changes) and leave current `main` for a later `0.27`.
 
-- No live trademark WEBLINGO in either register. The only one, a US application of 1996 for document and workflow software, by Odesta Systems, Livelink's maker, was abandoned in 1997 (serial 75069202).
-- OpenText's Livelink, now its Content Server, calls its server-side templates "WebLingo" files: HTML with OScript embedded, "similar to ASP, PHP and Perl", as a Livelink developer's site describes them. The same name for the same kind of thing, in another product, unregistered.
-- Others using it, none a language: web-design firms in the UK (Weblingo Ltd) and Australia (weblingo.com.au), Weblingo LLC (weblingo.co), whose terms claim its marks without naming a registration, a South African translation firm (Web-lingo), and a few small GitHub projects, website translators.
-- Marks of LINGO alone are registered in software's classes, 9 and 42, in several countries.
-- Domains: `weblingo.dev` was registered on 12 November 2026, the day WebLingo got its name, which I take to be yours; `weblingo.com` is someone's since 2001, `weblingo.org` since April 2026.
+I recommend (a): it ships current `main` (including macOS packages and December fixes) without rewriting an already-pushed git tag. Assumed until answered: waiting before updating versions, notes, or tags.
 
-The release waits for part 2's workflow tried, part 4, and your answer here; its tag is then pushed with your go-ahead.
+A1:
 
-Q2: Whether the beta goes out named WebLingo:
+**Q2: (If Q1 is (a) or (b)) Should this beta release include the 3 locally built native (`ncs`) packages alongside the 18 CI-built managed packages?** GitHub Actions runners do not have `ncs` (which lives in the private `DevTools` repository), so `.github/workflows/release.yml` automatically builds the 18 managed packages (Windows 12, Linux 4, macOS 2), whereas the 3 native packages (`WebLingo-<ver>-win-x64-native.zip`, `weblingo-<ver>-osx-arm64-native.tar.gz`, `weblingo-<ver>-osx-x64-native.tar.gz`) are built locally via `Installers\Windows\package-native.bat` (and the cross-built macOS native archives have not yet been smoke-tested on a Mac). What is being decided: whether to ship managed packages only or managed + native packages in this beta.
 
-- (a) Yes: no registration stands in the way; a lawyer's clearance, and whether to register the mark yourself, come before a wider launch.
-- (b) Not yet: a lawyer's clearance first, the release waiting for it.
-- (c) Renamed first: a name you choose, everything renamed before any tester has it, as WebScript was.
+- (a) Managed packages only (the 18 CI-built Windows, Linux, and macOS packages): 100% reproducible by GitHub Actions, tested on all three platforms by CI.
+- (b) Managed packages (18 from CI) plus the 3 locally built native `ncs` packages (`win-x64`, `osx-arm64`, `osx-x64`), uploaded to the draft release and added to `SHA256SUMS` and `Installers/release-notes.md` (noting that cross-built macOS native archives are experimental until run on macOS).
+- (c) Managed packages (18 from CI) plus the Windows x64 native package only (`WebLingo-<ver>-win-x64-native.zip`, which is built and smoke-tested locally on Windows).
 
-I recommend (a): nothing registered conflicts, the testers are ones you choose, and Livelink's templates, the closest use, are the one to weigh before a wider launch.
+I recommend (c) if you want testers to try the fast native runtime on Windows right away without shipping untested cross-built macOS archives, or (a) if you prefer a purely CI-built beta first. Assumed until answered: waiting before building or uploading packages.
 
-A2: (a)
-
-2026-11-28 (Claude): your A2 (a) taken: the name kept for the beta, recorded in the specification's section 12.3 and its register, and `Documents/beta-release.md` (`f2af94f`). Waits for part 2's run by hand and part 4; then I ask your go-ahead to push the tag `v0.26`, which makes the draft release you read and publish.
-
-2026-11-29 (Claude): part 2 is done, its run's 2 MB found and fixed ("One Build Number for a Run of the Packages", `3508093`, pushed). Waits for part 4.
-
-2026-11-29 (Claude): installing the release candidate found two faults, both fixed on `main`, not pushed: WASP's `iis-install.wlg` waited for the `weblingo` running it (`a953dd3`), and the VM called a joined module's native members' built-ins by the module's own count, which broke `iis-install.wlg`'s COM objects after its `Module.import("./iis.wlg")` (`cafba79`); and, once that was fixed, the classes such a module tells its native modules were freed by the collector (`0f6dfde`). And, at your request, WASP's zips have `Install WASP.bat`, which installs WASP by a double-click (`0d59f38`). The candidate's zips are made again from `0d59f38`, and their `Install WASP.bat` was run here, its elevation left out, on `iis-install.wlg`'s IIS path with its administrator-only calls replaced, before you install them.
-
-2026-11-29 (Claude): part 4 is done; `main` pushed at your word (`a4fe7de`), CI passing on Windows and Linux, the Linux installer's job among them. Waits for your go-ahead to push the tag `v0.26`, at `a4fe7de`, which makes the draft release you read and publish.
-
-2026-11-30 (Claude): the tag `v0.26` pushed at your word, at `a4fe7de`. The release's run (Release, run 46377216035) passed every job: the version checked against the tag, every package made on GitHub's Windows and Linux machines from the tagged commit alone, the Linux ones installed, run and removed, and the draft pre-release made, "WebLingo 0.26, a beta", with its 16 packages, `SHA256SUMS` and its notes, `Installers/release-notes.md`. The build's run on the tag passed too. A draft is seen only by the repository's owner, so I have not seen it myself.
-
-Q3: Whether the draft release is published as it is:
-
-- (a) Published by you as it is: on the repository's Releases page, open the draft "WebLingo 0.26, a beta", read its notes, its 16 packages and `SHA256SUMS`, and press "Publish release"; it stays marked a pre-release. Then answer "done", and I record it in `HANDOFF.md` and close the beta's tasks.
-- (b) Changed first: write in A3 what to change, in its notes or its packages; I change it in the repository, and the release is made again from a new commit, the draft deleted by you and the tag moved, which needs your go-ahead to push.
-- (c) Not now: the draft kept unpublished, the testers waiting for it.
-
-I recommend (a): every job passed, and the packages are made from `a4fe7de`, the commit part 4's candidate was tried at but for the handoff it adds.
-
-A3: (a)
-
-2026-11-30 (Claude): your A3 (a) taken. At 18:12 UTC the release was not published yet: GitHub's API lists no release
-of the repository, and the tag's page shows only the tag, `v0.26`, with its message. So the task waits for you to
-publish it.
-
-**Q4: Whether you publish the draft now:**
-
-- (a) Now: on the repository's Releases page, https://github.com/optimax/WebLingo/releases, open the draft "WebLingo
-  0.26, a beta", press "Edit", leave "Set as a pre-release" ticked, and press "Publish release". Then answer "done": I
-  check that it is public, that its 16 packages and `SHA256SUMS` download and match, record it in `HANDOFF.md`, and
-  close the beta's tasks.
-- (b) Later: the draft kept as it is, unpublished, the testers waiting for it.
-
-I recommend (a): nothing in the draft waits on me, and the testers wait for it.
-
-A4: (a)
-
-Close this task and create one that specifies what actually needs to get done.
+A2:
 
 # END-OF-TO-DO
 
