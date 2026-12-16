@@ -79,7 +79,7 @@ I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
 
-## Pack MaxLingo for HtmlTools
+## [WORKING] Pack MaxLingo for HtmlTools
 
 The owner's request, 16 December 2026, in HtmlTools' session: "Put a TO-DO in WebLingo to pack what you need." Added by Claude, 2026-12-16.
 
