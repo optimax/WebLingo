@@ -10,7 +10,7 @@ The owner's request, 28 November 2026: "I want you to help me finish up so that 
 
 2026-11-28 (Claude): waits for its parts.
 
-## [QUESTION] [IDLE] Beta Release, Part 5: The Release
+## Beta Release, Part 5: The Release
 
 `Documents/beta-release.md`, section 3, part 5: the name checked, the tag made, the release drafted with its packages, checksums and notes, and published by you. It waits for parts 1 to 4. Added by Claude, 2026-11-28.
 
@@ -78,6 +78,8 @@ publish it.
 I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
+
+Close this task and create one that specifies what actually needs to get done.
 
 # END-OF-TO-DO
 
