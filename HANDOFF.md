@@ -1,3 +1,16 @@
+# MaxLingo Managed NuGet Package (`WebLingo.Embed`) (Current State — 2026-12-16)
+
+**Objective achieved:** Packed `WebLingo.Embed` as a single self-contained managed AnyCPU `net10.0` NuGet package (`WebLingo.Embed.0.26.0.nupkg`) for managed .NET hosts such as HtmlTools, with independent pack versioning, duplicate-version refusal, client `LocalPackages` distribution (`WebLingo/pack-embed.ps1`), MIT license metadata, and zero third-party NuGet dependencies — without changing any existing WebLingo or NativeAOT `maxlingo.dll` build.
+
+## Completed Work
+
+- **NuGet package configuration:** Updated `WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj` (`IsPackable=true`, `PackageId=WebLingo.Embed`, independent `PackageVersion=0.26.0`, `PackageLicenseExpression=MIT`, `PackageReadmeFile=README.md`, `PrivateAssets="all"` on the 18 internal `ProjectReference`s, and `CopyProjectReferencesToPackage` bundling all 19 AnyCPU `WebLingo.*.dll` assemblies into `lib/net10.0/` plus `LICENSE` and `README.md`) and added `WebLingo/src/WebLingo.Embed/README.md`.
+- **Packing & client distribution script:** Added `WebLingo/pack-embed.ps1` (refuses uncommitted edits unless `-AllowDirty`, refuses to repack an existing version in `WebLingo/packages/`, any client's `LocalPackages`, or the NuGet global cache, validates the `.nupkg` contents/metadata, copies into `-Clients` `LocalPackages` folders, and supports `-CopyOnly` for distributing an already-packed version).
+- **Third-party notices for downstream consumers:** `WebLingo.Embed` `0.26.0` is under the **MIT License** (`Copyright (c) 2026 The WebLingo Authors`) and has **zero third-party NuGet dependencies** (depends only on `.NET 10` / `Microsoft.NETCore.App`), enforced by `MaxLingoEmbedTests.EmbedClosureHasZeroThirdPartyPackageDependencies`.
+- **Verification (Windows x64):** `dotnet build WebLingo/WebLingo.slnx -c Release` (`0 warnings / 0 errors`), `WebLingo.Embed.Tests` (`13/13`), `WebLingo.Architecture.Tests` (`96/96`), `WebLingo/pack-embed.ps1` (`WebLingo.Embed.0.26.0.nupkg`, `560.2 KB`, 19 AnyCPU ILOnly assemblies, MIT, 0 dependencies; dirty-tree and duplicate-version refusal verified), isolated offline `LocalPackages`-only consumer restore/build/run (`x64` run + `x86` build passed), and `WebLingo/build-embed.ps1` (`win-x64` 5.43 MB + `win-x86` 4.73 MB `maxlingo.dll`, `0 warnings / 0 errors`). Not tried locally: Linux and macOS (CI on push).
+
+------
+
 # MaxLingo Embedding C ABI & Delphi 13 Wrapper (Current State — 2026-12-13)
 
 **Objective achieved:** Implemented the approved C-ABI shared library (`maxlingo.dll`) and thin Delphi 13 Win32/Win64 wrapper (`Bindings/Delphi/MaxLingo.pas`) from the single C# WebLingo/MaxLingo source via .NET 10 NativeAOT (owner's answer A1 (b) on "Port MaxLingo/WebLingo to Native Pascal", 2026-12-13), ready for MarkPad integration on both 32-bit and 64-bit Windows with zero external `.NET` runtime dependency.

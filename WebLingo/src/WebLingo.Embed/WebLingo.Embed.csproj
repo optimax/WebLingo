@@ -2,25 +2,49 @@
   <PropertyGroup>
     <AssemblyName Condition="'$(NativeLib)' == 'Shared'">maxlingo</AssemblyName>
     <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
+    <PackageId>WebLingo.Embed</PackageId>
+    <!-- Independent NuGet package version for managed embedding consumers; raise before running WebLingo\pack-embed.ps1. -->
+    <PackageVersion>0.26.0</PackageVersion>
+    <Authors>The WebLingo Authors</Authors>
+    <Copyright>Copyright (c) 2026 The WebLingo Authors</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Description>Managed embeddable MaxLingo/WebLingo scripting engine for .NET 10 (compiler, WLBC bytecode, runtime, register VM, and 10 sandboxed standard modules; AnyCPU, zero third-party dependencies).</Description>
+    <RepositoryUrl>https://github.com/optimax/WebLingo</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <!-- All 18 internal WebLingo.* assemblies are bundled into lib/net10.0/ below (PrivateAssets=all keeps them out of
+         the .nuspec dependencies while preserving the net10.0 dependency group); zero third-party NuGet dependencies
+         is enforced by MaxLingoEmbedTests.EmbedClosureHasZeroThirdPartyPackageDependencies. -->
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);CopyProjectReferencesToPackage</TargetsForTfmSpecificBuildOutput>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\WebLingo.Core\WebLingo.Core.csproj" />
-    <ProjectReference Include="..\WebLingo.Language\WebLingo.Language.csproj" />
-    <ProjectReference Include="..\WebLingo.Bytecode\WebLingo.Bytecode.csproj" />
-    <ProjectReference Include="..\WebLingo.Compiler\WebLingo.Compiler.csproj" />
-    <ProjectReference Include="..\WebLingo.Runtime\WebLingo.Runtime.csproj" />
-    <ProjectReference Include="..\WebLingo.VM\WebLingo.VM.csproj" />
-    <ProjectReference Include="..\WebLingo.Platform.Abstractions\WebLingo.Platform.Abstractions.csproj" />
-    <ProjectReference Include="..\WebLingo.Platform.DotNet\WebLingo.Platform.DotNet.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib\WebLingo.StdLib.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Console\WebLingo.StdLib.Console.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Math\WebLingo.StdLib.Math.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Path\WebLingo.StdLib.Path.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Csv\WebLingo.StdLib.Csv.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Random\WebLingo.StdLib.Random.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Url\WebLingo.StdLib.Url.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Compression\WebLingo.StdLib.Compression.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Crypto\WebLingo.StdLib.Crypto.csproj" />
-    <ProjectReference Include="..\WebLingo.StdLib.Tasks\WebLingo.StdLib.Tasks.csproj" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <Target Name="CopyProjectReferencesToPackage" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths->WithMetadataValue('ReferenceSourceTarget', 'ProjectReference')->WithMetadataValue('Extension', '.dll'))" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="..\WebLingo.Core\WebLingo.Core.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.Language\WebLingo.Language.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.Bytecode\WebLingo.Bytecode.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.Compiler\WebLingo.Compiler.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.Runtime\WebLingo.Runtime.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.VM\WebLingo.VM.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.Platform.Abstractions\WebLingo.Platform.Abstractions.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.Platform.DotNet\WebLingo.Platform.DotNet.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib\WebLingo.StdLib.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Console\WebLingo.StdLib.Console.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Math\WebLingo.StdLib.Math.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Path\WebLingo.StdLib.Path.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Csv\WebLingo.StdLib.Csv.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Random\WebLingo.StdLib.Random.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Url\WebLingo.StdLib.Url.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Compression\WebLingo.StdLib.Compression.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Crypto\WebLingo.StdLib.Crypto.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\WebLingo.StdLib.Tasks\WebLingo.StdLib.Tasks.csproj" PrivateAssets="all" />
   </ItemGroup>
 </Project>

@@ -74,3 +74,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebLingo\build-embed.ps1
 Outputs `WebLingo/publish/embed/win-x64/maxlingo.dll` and `WebLingo/publish/embed/win-x86/maxlingo.dll` alongside `maxlingo.h` and `MaxLingo.pas`.
 
 - **Delphi 13 wrapper and tests:** `Bindings/Delphi/MaxLingo.pas` dynamically loads `maxlingo.dll` and exposes `TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoCall`, and `TMaxLingoResult` with Delphi anonymous-method callbacks. `Bindings/Delphi/Tests/MaxLingoTest.dpr` compiles with both `dcc32` (Win32) and `dcc64` (Win64) and verifies every ABI surface end to end against the matching 32-bit and 64-bit `maxlingo.dll`.
+- **Managed .NET 10 NuGet package (`WebLingo.Embed`):** Managed .NET hosts (both 32-bit and 64-bit processes) can consume `WebLingo.Embed` as a single self-contained AnyCPU `net10.0` NuGet package bundling all 19 `WebLingo.*` assemblies under the MIT license with zero third-party NuGet dependencies (only `.NET 10` / `Microsoft.NETCore.App`). Raise `<PackageVersion>` in `WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj`, commit, and pack with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File WebLingo\pack-embed.ps1
+```
+
+Pass `-Clients <path>` (for example `-Clients ..\ClientRepo`) to copy `WebLingo.Embed.<PackageVersion>.nupkg` into a client's `LocalPackages` folder, or `-CopyOnly -Clients <path>` to copy an already-packed version without repacking. `pack-embed.ps1` refuses uncommitted source changes and refuses to pack an existing version twice.

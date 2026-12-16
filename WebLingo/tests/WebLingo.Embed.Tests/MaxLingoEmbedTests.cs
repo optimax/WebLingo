@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Xml.Linq;
 using WebLingo.Embed;
 using Xunit;
 
@@ -271,5 +272,74 @@ public sealed class MaxLingoEmbedTests
         {
             engineDestroy(engine);
         }
+    }
+
+    [Fact]
+    public void EmbedProjectHasRequiredNuGetMetadata()
+    {
+        var solutionDir = FindSolutionDirectory();
+        var repoRoot = Directory.GetParent(solutionDir)!.FullName;
+        var embedDir = Path.Combine(solutionDir, "src", "WebLingo.Embed");
+        var csprojPath = Path.Combine(embedDir, "WebLingo.Embed.csproj");
+
+        var doc = XDocument.Load(csprojPath);
+        string? Prop(string name) => doc.Descendants(name).FirstOrDefault()?.Value.Trim();
+
+        Assert.Equal("true", Prop("IsPackable"));
+        Assert.Equal("WebLingo.Embed", Prop("PackageId"));
+        Assert.Matches(@"^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$", Prop("PackageVersion") ?? "");
+        Assert.Equal("MIT", Prop("PackageLicenseExpression"));
+        Assert.Equal("README.md", Prop("PackageReadmeFile"));
+        Assert.True(File.Exists(Path.Combine(embedDir, "README.md")), "WebLingo.Embed/README.md must exist.");
+        Assert.True(File.Exists(Path.Combine(repoRoot, "LICENSE")), "Repository LICENSE must exist.");
+    }
+
+    [Fact]
+    public void EmbedClosureHasZeroThirdPartyPackageDependencies()
+    {
+        var solutionDir = FindSolutionDirectory();
+        var startProject = Path.Combine(solutionDir, "src", "WebLingo.Embed", "WebLingo.Embed.csproj");
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>();
+        queue.Enqueue(Path.GetFullPath(startProject));
+        var packages = new List<string>();
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!visited.Add(current)) continue;
+
+            var doc = XDocument.Load(current);
+            var dir = Path.GetDirectoryName(current)!;
+
+            foreach (var pr in doc.Descendants("ProjectReference"))
+            {
+                var include = pr.Attribute("Include")?.Value;
+                if (string.IsNullOrWhiteSpace(include)) continue;
+                var normalized = include.Replace('\\', Path.DirectorySeparatorChar);
+                queue.Enqueue(Path.GetFullPath(Path.Combine(dir, normalized)));
+            }
+
+            foreach (var pkg in doc.Descendants("PackageReference"))
+            {
+                var include = pkg.Attribute("Include")?.Value ?? "(unknown)";
+                packages.Add($"{Path.GetFileName(current)} -> {include}");
+            }
+        }
+
+        Assert.Equal(19, visited.Count);
+        Assert.Empty(packages);
+    }
+
+    private static string FindSolutionDirectory()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "WebLingo.slnx"))) return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Could not locate WebLingo.slnx from test output directory.");
     }
 }
