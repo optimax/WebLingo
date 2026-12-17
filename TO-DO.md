@@ -2,7 +2,7 @@
 
 > **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
 
-## MaxLingo for HtmlTools: A Script's Functions Called Later, and a Cancel That Ends With Its Run
+## [WORKING] MaxLingo for HtmlTools: A Script's Functions Called Later, and a Cancel That Ends With Its Run
 
 The owner's request, 17 December 2026, in HtmlTools' session: a task in WebLingo for MaxLingo's callbacks and its kept cancel. Added by Claude, 2026-12-17.
 
