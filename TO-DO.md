@@ -2,7 +2,50 @@
 
 > **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
 
+## MaxLingo for HtmlTools: A Script's Functions Called Later, and a Cancel That Ends With Its Run
+
+The owner's request, 17 December 2026, in HtmlTools' session: a task in WebLingo for MaxLingo's callbacks and its kept cancel. Added by Claude, 2026-12-17.
+
+HtmlTools' binding of MaxLingo (`MaxHtml.Scripting.MaxLingo`, on `WebLingo.Embed` 0.26.0, packed in `fa046c4`) runs a page's `text/maxlingo` scripts, each of the DOM's functions a host function registered with `RegisterFunction`. It meets two limits of `WebLingo.Embed`'s (`WebLingo/src/WebLingo.Embed/MaxLingoEngine.cs`, as of `58f759f`):
+
+- **No function of a script's reaches the host.** `MaxLingoValueKind` has no kind for a function (one passed to a host function is `Other`), and the engine has no way to call one later. So HtmlTools refuses every DOM function that takes one: a page's MaxLingo scripts hear no event (`addEventListener("click", onClick)`), set no timer (`setTimeout(tick, 100)`) and wait for no promise.
+- **A cancel made during a run is kept for the next run.** `Cancel()` sets `_cancelRequested` as well as cancelling the running signal, and `ExecuteModule` clears the flag only as the next run starts, cancelling that run. HtmlTools cancels a run whose script passed one of the page's limits, so the page's next script would be cancelled before it began: after each cancelled run, it runs an empty program to use the cancel up.
+
+What HtmlTools needs:
+
+- A host function can take a script's function as an argument and keep it, and the host can call it later, any number of times, with arguments of the kinds a host function takes, and get back its result or its error, within the engine's limits, as `Run` does. The function sees the globals of the script that made it, so a run's heap lives on while the host holds a function of it; and the host can let a function go, and the heap with the last of them. The names and the shape of the API are WebLingo's to choose (for example, a value kind for a function, `MaxLingoCallContext.GetArgFunction(index)` giving a handle the host keeps, `MaxLingoEngine.Call(handle, ...)` giving a `MaxLingoResult` with the value, and a way to release the handle).
+- A cancel made during a run ends that run, and no later one. What a cancel made while nothing runs does stays as WebLingo decides: HtmlTools never makes one.
+- A new version of `WebLingo.Embed`, packed into HtmlTools' `LocalPackages` as 0.26.0 was (`WebLingo/pack-embed.bat`). HtmlTools uses the managed package alone: whether the C ABI and the Delphi binding get the same is WebLingo's to decide.
+
+Not asked here: one global scope shared by all of a page's scripts, as a browser's are, which "Pack MaxLingo for HtmlTools" named too. HtmlTools will ask for it in a task of its own if its binding comes to need it. Once the package has them, HtmlTools binds callbacks, events and timers, and drops its empty program.
+
 # TO-DO WASP Forum
+
+# END-OF-TO-DO
+
+## Rewrite the Links App
+
+Rewrite the classic ASP application Links into WASP. Run locally, against the local SQL Server.
+
+## [QUESTION] After M0.26: The Next Milestone
+
+Every milestone of the specification's roadmap is implemented, M0.26 the last (section 9), and what comes after is yours to choose, as M0.21 to M0.26 were ("The Next Milestone", A1). Each candidate below is something the specification leaves for later; each would be designed with you before it is built, in parts, as the milestones before it were. Added by Claude, 2026-11-27.
+
+**Q1: The next milestone, M0.27, or several in the order you want them, as you gave M0.21 to M0.26:**
+
+- (a) TLS in WebLingo's own server: `wasp serve` serving HTTPS itself, on .NET's `SslStream`, its certificate renewed without a restart, so that a site needs no proxy in front of it for TLS; HTTP/2 still not planned (M0.23's "a task of its own, later, if asked for").
+- (b) IIS running WebLingo's own server, the deferred task "IIS Running WebLingo's Own Server": IIS's ASP.NET Core Module passing requests to `wasp serve`'s standalone server out of process, as it passes them to Kestrel, so that IIS runs the server `wasp serve` runs by default, without ASP.NET Core.
+- (c) A site's own workers: `std:workers` under `wasp`, a page's work split across workers with heaps of their own, each limited by `wasp.config` as a request is (M0.26's "a site's pages' workers a task of its own, later").
+- (d) The native modules' contract: its version, so that a module built for another WebLingo is refused with a clear error, its calling convention, the threads its callbacks run on, who owns what it gives and takes, and its errors (open question 10). Native C# compiles native modules against this contract, and a 1.0 would freeze it.
+- (e) A foreign-function interface: a script calling a C library's functions directly, without a native module written for it (section 3.9, "still to be designed"), allowed by the site's configuration as COM's objects are.
+- (f) Cancellation and disposal: what an `async` `dispose()`, and a native resource's work still out on the host, do when a request is cancelled, by its time limit or a reload's drain (open question 5).
+- (g) Layout sections: a page giving its layout named parts, its scripts, its styles and its metadata, beside its body (section 13, "Named sections", a proposed extension).
+- (h) Mail's later parts: DKIM signatures, SMTPUTF8, and reading mail by IMAP and POP3 (section 7.17).
+- (i) Another, which you write in A1.
+
+I recommend (d) first: every native module, a foreign function interface among them, and Native C# depend on that contract. It is mostly design and a version check when a module loads, and it settles a contract before third-party modules depend on it as it is.
+
+A1: (e), (g), 
 
 ## [IDLE] BETA Release for Testers
 
@@ -45,25 +88,6 @@ I recommend (c) if you want testers to try the fast native runtime on Windows ri
 
 A2:
 
-## MaxLingo for HtmlTools: A Script's Functions Called Later, and a Cancel That Ends With Its Run
-
-The owner's request, 17 December 2026, in HtmlTools' session: a task in WebLingo for MaxLingo's callbacks and its kept cancel. Added by Claude, 2026-12-17.
-
-HtmlTools' binding of MaxLingo (`MaxHtml.Scripting.MaxLingo`, on `WebLingo.Embed` 0.26.0, packed in `fa046c4`) runs a page's `text/maxlingo` scripts, each of the DOM's functions a host function registered with `RegisterFunction`. It meets two limits of `WebLingo.Embed`'s (`WebLingo/src/WebLingo.Embed/MaxLingoEngine.cs`, as of `58f759f`):
-
-- **No function of a script's reaches the host.** `MaxLingoValueKind` has no kind for a function (one passed to a host function is `Other`), and the engine has no way to call one later. So HtmlTools refuses every DOM function that takes one: a page's MaxLingo scripts hear no event (`addEventListener("click", onClick)`), set no timer (`setTimeout(tick, 100)`) and wait for no promise.
-- **A cancel made during a run is kept for the next run.** `Cancel()` sets `_cancelRequested` as well as cancelling the running signal, and `ExecuteModule` clears the flag only as the next run starts, cancelling that run. HtmlTools cancels a run whose script passed one of the page's limits, so the page's next script would be cancelled before it began: after each cancelled run, it runs an empty program to use the cancel up.
-
-What HtmlTools needs:
-
-- A host function can take a script's function as an argument and keep it, and the host can call it later, any number of times, with arguments of the kinds a host function takes, and get back its result or its error, within the engine's limits, as `Run` does. The function sees the globals of the script that made it, so a run's heap lives on while the host holds a function of it; and the host can let a function go, and the heap with the last of them. The names and the shape of the API are WebLingo's to choose (for example, a value kind for a function, `MaxLingoCallContext.GetArgFunction(index)` giving a handle the host keeps, `MaxLingoEngine.Call(handle, ...)` giving a `MaxLingoResult` with the value, and a way to release the handle).
-- A cancel made during a run ends that run, and no later one. What a cancel made while nothing runs does stays as WebLingo decides: HtmlTools never makes one.
-- A new version of `WebLingo.Embed`, packed into HtmlTools' `LocalPackages` as 0.26.0 was (`WebLingo/pack-embed.bat`). HtmlTools uses the managed package alone: whether the C ABI and the Delphi binding get the same is WebLingo's to decide.
-
-Not asked here: one global scope shared by all of a page's scripts, as a browser's are, which "Pack MaxLingo for HtmlTools" named too. HtmlTools will ask for it in a task of its own if its binding comes to need it. Once the package has them, HtmlTools binds callbacks, events and timers, and drops its empty program.
-
-# END-OF-TO-DO
-
 ## [DEFER] Unify Managed and Native, Part 8: Native Linux and macOS Targets
 
 `Documents/unifying-managed-and-native.md`, section 4, Part 8: once `ncs` supports Linux (`x64`/`arm64`) and macOS (`arm64`/`x64`), enable `UnixProcessCapture.cs` in native Unix builds and add native archive outputs to `Installers/Linux/package.sh` and `Installers/macOS/package.sh`. Deferred until `ncs` targets Linux and macOS.
@@ -77,30 +101,6 @@ Deferred: nothing is frozen until the owner says the work is done (the owner's w
 ## [DEFER] IIS Running WebLingo's Own Server
 
 What "M0.23: A Standalone HTTP Host" left, A2's last words, "IIS's running the standalone server out of process a question for later": under IIS, `wasp serve` runs on ASP.NET Core's server, which IIS's ASP.NET Core Module talks to. Whether IIS should run WebLingo's own server instead, the module passing requests to it out of process as it passes them to Kestrel, is to be asked when the owner takes it up. Added by Claude, 2026-11-26.
-
-## [QUESTION] After M0.26: The Next Milestone
-
-Every milestone of the specification's roadmap is implemented, M0.26 the last (section 9), and what comes after is yours to choose, as M0.21 to M0.26 were ("The Next Milestone", A1). Each candidate below is something the specification leaves for later; each would be designed with you before it is built, in parts, as the milestones before it were. Added by Claude, 2026-11-27.
-
-**Q1: The next milestone, M0.27, or several in the order you want them, as you gave M0.21 to M0.26:**
-
-- (a) TLS in WebLingo's own server: `wasp serve` serving HTTPS itself, on .NET's `SslStream`, its certificate renewed without a restart, so that a site needs no proxy in front of it for TLS; HTTP/2 still not planned (M0.23's "a task of its own, later, if asked for").
-- (b) IIS running WebLingo's own server, the deferred task "IIS Running WebLingo's Own Server": IIS's ASP.NET Core Module passing requests to `wasp serve`'s standalone server out of process, as it passes them to Kestrel, so that IIS runs the server `wasp serve` runs by default, without ASP.NET Core.
-- (c) A site's own workers: `std:workers` under `wasp`, a page's work split across workers with heaps of their own, each limited by `wasp.config` as a request is (M0.26's "a site's pages' workers a task of its own, later").
-- (d) The native modules' contract: its version, so that a module built for another WebLingo is refused with a clear error, its calling convention, the threads its callbacks run on, who owns what it gives and takes, and its errors (open question 10). Native C# compiles native modules against this contract, and a 1.0 would freeze it.
-- (e) A foreign-function interface: a script calling a C library's functions directly, without a native module written for it (section 3.9, "still to be designed"), allowed by the site's configuration as COM's objects are.
-- (f) Cancellation and disposal: what an `async` `dispose()`, and a native resource's work still out on the host, do when a request is cancelled, by its time limit or a reload's drain (open question 5).
-- (g) Layout sections: a page giving its layout named parts, its scripts, its styles and its metadata, beside its body (section 13, "Named sections", a proposed extension).
-- (h) Mail's later parts: DKIM signatures, SMTPUTF8, and reading mail by IMAP and POP3 (section 7.17).
-- (i) Another, which you write in A1.
-
-I recommend (d) first: every native module, a foreign function interface among them, and Native C# depend on that contract. It is mostly design and a version check when a module loads, and it settles a contract before third-party modules depend on it as it is.
-
-A1: (e), (g), 
-
-## Rewrite the Links App
-
-Rewrite the classic ASP application Links into WASP. Run locally, against the local SQL Server.
 
 ## [DEFER] Serialization: Text That Rebuilds a Value
 
