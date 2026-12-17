@@ -1,3 +1,15 @@
+# MaxLingo Retained Script Callbacks & Run-Scoped Cancel (`WebLingo.Embed` 0.26.1 — 2026-12-17)
+
+**Objective achieved:** Added retained script function handles (`MaxLingoFunction`) and host-to-script invocation (`MaxLingoEngine.Call`) backed by `WebLingoVmSession`, fixed `MaxLingoEngine.Cancel()` so cancelling a run never cancels the next run, and packed `WebLingo.Embed` `0.26.1` into `WebLingo/packages/` and `..\HtmlTools\LocalPackages`.
+
+## Completed Work
+
+- **Portable VM session (`WebLingo.VM`):** Added `WebLingoVmSession` and `WebLingoVirtualMachine.ExecuteSession` / `InvokeHostCallback` keeping a script execution and its `WebLingoHeap` alive while host-retained handles exist, rooting retained values in `Execution.CopyRoots`, supporting both top-level (sync and `async`) and re-entrant callback invocations (with isolated exception boundaries and array-growth repinning), and tearing down immediately when no handles are retained or when the last handle is released.
+- **Embedding API (`WebLingo.Embed` `0.26.1`):** Added `MaxLingoValueKind.Function = 8` (synced in `Bindings/C/maxlingo.h`, `Bindings/Delphi/MaxLingo.pas`, and `Documents/maxlingo-embedding-abi.md`), `MaxLingoFunction : IDisposable` (explicit `Dispose()`, finalizer safety net, value-based `Equals`/`GetHashCode`), `MaxLingoValue`, `MaxLingoResult.ReturnValue`, `MaxLingoCallContext.GetArgFunction` / `ReturnFunction`, `MaxLingoEngine.Call` / `ReleaseFunction` / `Dispose`, and run-scoped `Cancel()` (active-signal tracking so cancelling a run never bleeds into subsequent runs).
+- **Verification (Windows x64):** `dotnet build WebLingo/WebLingo.slnx -c Release` (`0 warnings / 0 errors`), `WebLingo.Embed.Tests` (`19/19`), `WebLingo.Architecture.Tests` (`96/96`), `WebLingo.VM.Tests` (`308/308`), `WebLingo.Embed.0.26.1.nupkg` (`567.6 KB`, 19 AnyCPU `net10.0` assemblies, MIT, 0 third-party dependencies, offline consumer test passed, copied to `..\HtmlTools\LocalPackages`), `WebLingo/build-embed.bat` (`win-x64` 5.46 MB + `win-x86` 4.75 MB, `0 warnings / 0 errors`), and Delphi 13 `dcc32`/`dcc64` (`12/12` each, `0 hints / 0 warnings / 0 errors`). Not tried locally: Linux and macOS (CI on push).
+
+------
+
 # MaxLingo Managed NuGet Package (`WebLingo.Embed`) (Current State — 2026-12-16)
 
 **Objective achieved:** Packed `WebLingo.Embed` as a single self-contained managed AnyCPU `net10.0` NuGet package (`WebLingo.Embed.0.26.0.nupkg`) for managed .NET hosts such as HtmlTools, with independent pack versioning, duplicate-version refusal, client `LocalPackages` distribution (`WebLingo/pack-embed.ps1`), MIT license metadata, and zero third-party NuGet dependencies — without changing any existing WebLingo or NativeAOT `maxlingo.dll` build.

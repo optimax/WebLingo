@@ -46,13 +46,163 @@ public enum MaxLingoValueKind
     String = 4,
     Array = 5,
     Map = 6,
-    Other = 7
+    Other = 7,
+    Function = 8
+}
+
+/// <summary>
+/// Opaque handle to a retained script function (closure, bound method, or callable) kept alive across calls.
+/// Its originating script's heap and captured globals remain live until every retained handle for that run is
+/// disposed (or collected) or the owning <see cref="MaxLingoEngine"/> is disposed.
+/// </summary>
+public sealed class MaxLingoFunction : IDisposable
+{
+    private readonly MaxLingoEngine.RetainedSession _session;
+    private readonly WebLingoValue _rawValue;
+    private int _slot;
+    private int _released;
+
+    internal MaxLingoFunction(MaxLingoEngine.RetainedSession session, int slot, WebLingoValue rawValue)
+    {
+        _session = session;
+        _slot = slot;
+        _rawValue = rawValue;
+    }
+
+    internal MaxLingoEngine.RetainedSession Session => _session;
+    internal WebLingoValue RawValue => _rawValue;
+
+    public bool IsReleased => Volatile.Read(ref _released) != 0 || _session.IsDisposed;
+
+    internal bool TryGetTarget(out MaxLingoEngine.RetainedSession session, out WebLingoValue value)
+    {
+        if (Volatile.Read(ref _released) != 0 || _session.IsDisposed)
+        {
+            session = null!;
+            value = WebLingoValue.Null;
+            return false;
+        }
+        session = _session;
+        value = _rawValue;
+        return true;
+    }
+
+    public void Dispose()
+    {
+        ReleaseCore();
+        GC.SuppressFinalize(this);
+    }
+
+    ~MaxLingoFunction() => ReleaseCore();
+
+    private void ReleaseCore()
+    {
+        if (Interlocked.Exchange(ref _released, 1) != 0) return;
+        var slot = Interlocked.Exchange(ref _slot, -1);
+        if (slot >= 0) _session.ReleaseHandle(slot);
+    }
+
+    public override bool Equals(object? obj) =>
+        obj is MaxLingoFunction other
+        && !IsReleased && !other.IsReleased
+        && ReferenceEquals(_session, other._session)
+        && _rawValue.Equals(other._rawValue);
+
+    public override int GetHashCode() => HashCode.Combine(_session, _rawValue);
+}
+
+/// <summary>
+/// Managed value passed into <see cref="MaxLingoEngine.Call(MaxLingoFunction, MaxLingoValue[])"/> or returned in
+/// <see cref="MaxLingoResult.ReturnValue"/>.
+/// </summary>
+public readonly struct MaxLingoValue
+{
+    private readonly bool _isJsonPayload;
+
+    private MaxLingoValue(
+        MaxLingoValueKind kind,
+        bool boolValue = false,
+        long int64Value = 0,
+        double doubleValue = 0.0,
+        string? stringValue = null,
+        string? jsonValue = null,
+        MaxLingoFunction? functionValue = null,
+        bool isJsonPayload = false)
+    {
+        Kind = kind;
+        BoolValue = boolValue;
+        Int64Value = int64Value;
+        DoubleValue = doubleValue;
+        StringValue = stringValue ?? "";
+        JsonValue = jsonValue ?? "null";
+        FunctionValue = functionValue;
+        _isJsonPayload = isJsonPayload;
+    }
+
+    public MaxLingoValueKind Kind { get; }
+    public bool BoolValue { get; }
+    public long Int64Value { get; }
+    public double DoubleValue { get; }
+    public string StringValue { get; }
+    public string JsonValue { get; }
+    public MaxLingoFunction? FunctionValue { get; }
+    internal bool IsJsonPayload => _isJsonPayload;
+
+    public static MaxLingoValue Null => new(MaxLingoValueKind.Null, stringValue: "null", jsonValue: "null");
+
+    public static MaxLingoValue FromBool(bool value) =>
+        new(MaxLingoValueKind.Bool, boolValue: value, int64Value: value ? 1 : 0,
+            stringValue: value ? "true" : "false", jsonValue: value ? "true" : "false");
+
+    public static MaxLingoValue FromInt64(long value)
+    {
+        var text = value.ToString(CultureInfo.InvariantCulture);
+        return new(MaxLingoValueKind.Int64, int64Value: value, doubleValue: value, stringValue: text, jsonValue: text);
+    }
+
+    public static MaxLingoValue FromDouble(double value)
+    {
+        var text = value.ToString("R", CultureInfo.InvariantCulture);
+        var json = double.IsFinite(value) ? text : "null";
+        return new(MaxLingoValueKind.Double, int64Value: (long)value, doubleValue: value, stringValue: text, jsonValue: json);
+    }
+
+    public static MaxLingoValue FromString(string value) =>
+        new(MaxLingoValueKind.String, stringValue: value, jsonValue: MaxLingoCallContext.EscapeJsonString(value));
+
+    /// <summary>Creates an argument parsed from UTF-8 JSON into native WebLingo values (arrays, maps, primitives) on the target heap.</summary>
+    public static MaxLingoValue FromJson(string json) =>
+        new(MaxLingoValueKind.Other, stringValue: json, jsonValue: json, isJsonPayload: true);
+
+    public static MaxLingoValue FromFunction(MaxLingoFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        return new(MaxLingoValueKind.Function, stringValue: "function", jsonValue: "\"function\"", functionValue: function);
+    }
+
+    internal static MaxLingoValue FromRuntimeValue(WebLingoValue value, WebLingoHeap heap)
+    {
+        var kind = MaxLingoCallContext.Classify(value, heap);
+        var text = value.Kind == WebLingoValueKind.String ? heap.GetString(value) : WebLingoValueFormatter.Format(value, heap);
+        var builder = new WebLingoJsonBuilder(heap, value, WebLingoValue.FromInt64(0));
+        var json = builder.TryBuild(out _, out _) ? builder.Text : MaxLingoCallContext.EscapeJsonString(text);
+        return kind switch
+        {
+            MaxLingoValueKind.Null => Null,
+            MaxLingoValueKind.Bool => FromBool(value.AsBoolean),
+            MaxLingoValueKind.Int64 => FromInt64(value.AsInt64),
+            MaxLingoValueKind.Double => new(MaxLingoValueKind.Double, int64Value: (long)value.AsBinary64,
+                doubleValue: value.AsBinary64, stringValue: text, jsonValue: json),
+            MaxLingoValueKind.String => new(MaxLingoValueKind.String, stringValue: text, jsonValue: json),
+            _ => new(kind, stringValue: text, jsonValue: json)
+        };
+    }
 }
 
 /// <summary>One compiler or runtime diagnostic with 1-based line and column.</summary>
 public sealed record MaxLingoDiagnostic(string Code, string Message, int Line, int Column, string? Source = null);
 
-/// <summary>Outcome of compiling, checking, or running a script or bytecode module.</summary>
+/// <summary>Outcome of compiling, checking, running a script/bytecode module, or calling a retained function.</summary>
 public sealed class MaxLingoResult
 {
     public MaxLingoStatus Status { get; init; }
@@ -61,6 +211,7 @@ public sealed class MaxLingoResult
     public string ErrorText { get; init; } = "";
     public IReadOnlyList<MaxLingoDiagnostic> Diagnostics { get; init; } = [];
     public byte[] Bytecode { get; init; } = [];
+    public MaxLingoValue ReturnValue { get; init; } = MaxLingoValue.Null;
 
     public static MaxLingoResult Invalid(string message) => new()
     {
@@ -78,31 +229,50 @@ public sealed class MaxLingoCallContext
 {
     private readonly WebLingoValue[] _args;
     private readonly WebLingoHeap _heap;
+    private readonly MaxLingoEngine.RetainedSession? _session;
     private WebLingoValue _returnValue = WebLingoValue.Null;
     private WebLingoRuntimeError? _error;
 
-    internal MaxLingoCallContext(ReadOnlySpan<WebLingoValue> args, WebLingoHeap heap)
+    internal MaxLingoCallContext(ReadOnlySpan<WebLingoValue> args, WebLingoHeap heap, MaxLingoEngine.RetainedSession? session = null)
     {
         _args = args.ToArray();
         _heap = heap;
+        _session = session;
     }
 
     public int ArgCount => _args.Length;
 
+    internal static MaxLingoValueKind Classify(WebLingoValue value, WebLingoHeap heap) => value.Kind switch
+    {
+        WebLingoValueKind.Null => MaxLingoValueKind.Null,
+        WebLingoValueKind.Boolean => MaxLingoValueKind.Bool,
+        WebLingoValueKind.Int64 => MaxLingoValueKind.Int64,
+        WebLingoValueKind.Binary64 => MaxLingoValueKind.Double,
+        WebLingoValueKind.String => MaxLingoValueKind.String,
+        WebLingoValueKind.Array => MaxLingoValueKind.Array,
+        WebLingoValueKind.Map => MaxLingoValueKind.Map,
+        WebLingoValueKind.Function or WebLingoValueKind.BoundMethod or WebLingoValueKind.Builtin => MaxLingoValueKind.Function,
+        WebLingoValueKind.Instance when heap.IsCallable(value) => MaxLingoValueKind.Function,
+        _ => MaxLingoValueKind.Other
+    };
+
     public MaxLingoValueKind GetArgKind(int index)
     {
         if ((uint)index >= (uint)_args.Length) return MaxLingoValueKind.Null;
-        return _args[index].Kind switch
-        {
-            WebLingoValueKind.Null => MaxLingoValueKind.Null,
-            WebLingoValueKind.Boolean => MaxLingoValueKind.Bool,
-            WebLingoValueKind.Int64 => MaxLingoValueKind.Int64,
-            WebLingoValueKind.Binary64 => MaxLingoValueKind.Double,
-            WebLingoValueKind.String => MaxLingoValueKind.String,
-            WebLingoValueKind.Array => MaxLingoValueKind.Array,
-            WebLingoValueKind.Map => MaxLingoValueKind.Map,
-            _ => MaxLingoValueKind.Other
-        };
+        return Classify(_args[index], _heap);
+    }
+
+    /// <summary>
+    /// Retains the script function (closure, bound method, or callable) at <paramref name="index"/> so the host can
+    /// invoke it later via <see cref="MaxLingoEngine.Call(MaxLingoFunction, MaxLingoValue[])"/>. Returns <c>null</c>
+    /// if the argument is out of range or is not callable.
+    /// </summary>
+    public MaxLingoFunction? GetArgFunction(int index)
+    {
+        if ((uint)index >= (uint)_args.Length || _session is null) return null;
+        var value = _args[index];
+        if (Classify(value, _heap) != MaxLingoValueKind.Function) return null;
+        return _session.RetainFunction(value);
     }
 
     public bool GetArgBool(int index) =>
@@ -173,6 +343,24 @@ public sealed class MaxLingoCallContext
         return false;
     }
 
+    /// <summary>Returns a retained script function back to the calling script (or <c>null</c> if <paramref name="function"/> is null).</summary>
+    public bool ReturnFunction(MaxLingoFunction? function)
+    {
+        if (function is null)
+        {
+            _returnValue = WebLingoValue.Null;
+            return true;
+        }
+        if (!function.TryGetTarget(out var targetSession, out var raw) || !ReferenceEquals(targetSession, _session))
+        {
+            _error = new WebLingoRuntimeError(WebLingoDiagnosticCodes.InvalidOperation,
+                "Function handle is released or belongs to a different script execution.");
+            return false;
+        }
+        _returnValue = raw;
+        return true;
+    }
+
     public void SetError(string? code, string? message)
     {
         var effectiveCode = string.IsNullOrWhiteSpace(code) ? WebLingoDiagnosticCodes.InvalidOperation : code;
@@ -193,7 +381,7 @@ public sealed class MaxLingoCallContext
         return true;
     }
 
-    private static string EscapeJsonString(string value)
+    internal static string EscapeJsonString(string value)
     {
         var sb = new StringBuilder(value.Length + 2);
         sb.Append('"');
@@ -223,7 +411,7 @@ public sealed class MaxLingoCallContext
 /// Embeddable MaxLingo/WebLingo scripting engine with sandboxed built-in standard modules, host callback registration,
 /// virtual host modules, resource budgets, and cooperative cancellation.
 /// </summary>
-public sealed class MaxLingoEngine
+public sealed class MaxLingoEngine : IDisposable
 {
     public const int AbiVersion = 1;
 
@@ -244,8 +432,10 @@ public sealed class MaxLingoEngine
     private readonly Dictionary<string, string> _virtualModules = new(StringComparer.Ordinal);
     private readonly List<RegisteredHostFunction> _hostFunctions = [];
     private readonly object _cancelLock = new();
-    private WebLingoCancellationSignal? _activeSignal;
-    private bool _cancelRequested;
+    private readonly List<WebLingoCancellationSignal> _activeSignals = [];
+    private readonly object _sessionsLock = new();
+    private readonly HashSet<RetainedSession> _liveSessions = [];
+    [ThreadStatic] private static RetainedSession? t_activeSession;
 
     public long MaxInstructions { get; set; } = long.MaxValue;
     public int MaxCallDepth { get; set; } = WebLingoResourceBudget.Default.MaxCallDepth;
@@ -276,13 +466,54 @@ public sealed class MaxLingoEngine
         return true;
     }
 
+    /// <summary>
+    /// Cancels any script or callback currently executing on this engine. Does not affect subsequent runs or calls.
+    /// </summary>
     public void Cancel()
     {
         lock (_cancelLock)
         {
-            _cancelRequested = true;
-            _activeSignal?.Cancel();
+            for (var i = 0; i < _activeSignals.Count; i++)
+            {
+                _activeSignals[i].Cancel();
+            }
         }
+    }
+
+    /// <summary>Releases a retained script function handle (equivalent to <see cref="MaxLingoFunction.Dispose"/>).</summary>
+    public void ReleaseFunction(MaxLingoFunction? function) => function?.Dispose();
+
+    /// <summary>Invokes a retained script function with the given arguments within this engine's current limits.</summary>
+    public MaxLingoResult Call(MaxLingoFunction function, params MaxLingoValue[] arguments) =>
+        Call(function, "<callback>", arguments);
+
+    /// <summary>Invokes a retained script function with a diagnostic call name and arguments within this engine's current limits.</summary>
+    public MaxLingoResult Call(MaxLingoFunction function, string name, params MaxLingoValue[] arguments)
+    {
+        if (function is null) return MaxLingoResult.Invalid("Function handle is null.");
+        if (!function.TryGetTarget(out var session, out var callee))
+        {
+            return MaxLingoResult.Invalid("The MaxLingo function handle has been released.");
+        }
+        var callName = string.IsNullOrWhiteSpace(name) ? "<callback>" : name;
+        var args = arguments ?? [];
+        if (session.IsCurrentThreadActive)
+        {
+            return InvokeRetained(session, callee, args, callName);
+        }
+        return RunOnCompilerStack(() => InvokeRetained(session, callee, args, callName));
+    }
+
+    /// <summary>Disposes all live retained script sessions and frees their VM heaps immediately.</summary>
+    public void Dispose()
+    {
+        RetainedSession[] snapshot;
+        lock (_sessionsLock)
+        {
+            snapshot = [.. _liveSessions];
+            _liveSessions.Clear();
+        }
+        foreach (var session in snapshot) session.ForceDispose();
     }
 
     public MaxLingoResult Check(string source, string fileName = "script.maxl") =>
@@ -397,12 +628,7 @@ public sealed class MaxLingoEngine
 
         lock (_cancelLock)
         {
-            _activeSignal = signal;
-            if (_cancelRequested)
-            {
-                signal.Cancel();
-            }
-            _cancelRequested = false;
+            _activeSignals.Add(signal);
         }
 
         if (TimeoutMilliseconds > 0)
@@ -411,65 +637,423 @@ public sealed class MaxLingoEngine
                 signal, TimeoutMilliseconds, Timeout.Infinite);
         }
 
+        RetainedSession? retainedSession = null;
+        var prevActiveSession = t_activeSession;
         try
         {
-            var budget = WebLingoResourceBudget.Default with
-            {
-                MaxCallDepth = MaxCallDepth > 0 ? MaxCallDepth : WebLingoResourceBudget.Default.MaxCallDepth,
-                MaxHeapUnits = MaxHeapUnits > 0 ? MaxHeapUnits : WebLingoResourceBudget.Default.MaxHeapUnits
-            };
-            var context = new WebLingoExecutionContext(new WebLingoWorkerId(0))
-            {
-                Services = builtins,
-                Cancellation = signal,
-                InstructionBudget = MaxInstructions > 0 ? MaxInstructions : long.MaxValue,
-                Resources = budget,
-                Lines = (src, off) => locate(src, off).Line,
-                Clock = new CancellableExecutionClock(new DotNetClock(), signal),
-                WallClock = new DotNetClock(),
-                TimeZone = new DotNetTimeZone(),
-                Output = outputSink,
-                ErrorOutput = outputSink,
-                Parameters = new Dictionary<string, string>(_parameters, StringComparer.Ordinal),
-                Crypto = new DotNetCrypto(),
-                SchedulerHost = new DotNetSchedulerHost()
-            };
+            var context = CreateExecutionContext(builtins, signal, outputSink, locate);
             var loader = new WebLingoModuleLoader(options);
-            var execution = new WebLingoVirtualMachine { Loader = loader }.Execute(module, context);
-            var captured = outputBuffer.ToString();
-            if (execution.Succeeded)
+            var vm = new WebLingoVirtualMachine { Loader = loader };
+            var execution = vm.ExecuteSession(module, context, out var vmSession, created =>
             {
-                return new MaxLingoResult
-                {
-                    Status = MaxLingoStatus.Ok,
-                    Output = captured
-                };
-            }
-            var diag = execution.Error!;
-            var loc = locate(diag.Source, diag.Span.Start);
-            var file = diag.Source ?? mainName;
-            var status = diag.Code switch
-            {
-                WebLingoDiagnosticCodes.BudgetExceeded => MaxLingoStatus.BudgetExceeded,
-                WebLingoDiagnosticCodes.Cancelled => MaxLingoStatus.Cancelled,
-                _ => MaxLingoStatus.RuntimeError
-            };
-            var errorLine = $"{file}({loc.Line},{loc.Column}): ERROR {diag.Code}: {diag.Message}";
-            return new MaxLingoResult
-            {
-                Status = status,
-                Output = captured,
-                ErrorText = errorLine,
-                Diagnostics = [new MaxLingoDiagnostic(diag.Code, diag.Message, loc.Line, loc.Column, file)]
-            };
+                retainedSession = new RetainedSession(this, created, builtins, nativeResolver, mainName, locate);
+                retainedSession.BeginActiveCall();
+                t_activeSession = retainedSession;
+            });
+            _ = vmSession;
+            return BuildExecutionResult(execution, outputBuffer.ToString(), mainName, locate, MaxLingoValue.Null);
         }
         finally
         {
+            t_activeSession = prevActiveSession;
             timeoutTimer?.Dispose();
             lock (_cancelLock)
             {
-                if (ReferenceEquals(_activeSignal, signal)) _activeSignal = null;
+                _activeSignals.Remove(signal);
             }
+            if (retainedSession is not null)
+            {
+                retainedSession.FinishInitialRun();
+            }
+        }
+    }
+
+    private MaxLingoResult InvokeRetained(
+        RetainedSession session,
+        WebLingoValue callee,
+        MaxLingoValue[] arguments,
+        string callName)
+    {
+        if (!session.TryEnterCall(out var enteredReentrant))
+        {
+            return MaxLingoResult.Invalid("The MaxLingo function handle has been released.");
+        }
+
+        var outputBuffer = new StringBuilder();
+        var outputSink = new CallbackTextOutput(outputBuffer, OutputCallback);
+        var signal = new WebLingoCancellationSignal();
+        Timer? timeoutTimer = null;
+
+        lock (_cancelLock)
+        {
+            _activeSignals.Add(signal);
+        }
+
+        if (TimeoutMilliseconds > 0)
+        {
+            timeoutTimer = new Timer(static state => ((WebLingoCancellationSignal)state!).Cancel(),
+                signal, TimeoutMilliseconds, Timeout.Infinite);
+        }
+
+        var prevActiveSession = t_activeSession;
+        t_activeSession = session;
+        WebLingoValue[]? marshaledArgs = null;
+        try
+        {
+            var heap = session.VmSession.Heap;
+            marshaledArgs = arguments.Length == 0 ? [] : new WebLingoValue[arguments.Length];
+            if (marshaledArgs.Length > 0) heap.AddRoots(marshaledArgs);
+            try
+            {
+                for (var i = 0; i < arguments.Length; i++)
+                {
+                    if (!TryMarshalArgument(arguments[i], session, heap, out marshaledArgs[i], out var argError))
+                    {
+                        return MaxLingoResult.Invalid(argError);
+                    }
+                }
+
+                var context = CreateExecutionContext(session.Builtins, signal, outputSink, session.Locate);
+                var execution = session.VmSession.Invoke(callee, marshaledArgs, context, callName, out var rawReturn);
+                var managedReturn = execution.Succeeded
+                    ? MaxLingoValue.FromRuntimeValue(rawReturn, heap)
+                    : MaxLingoValue.Null;
+                return BuildExecutionResult(execution, outputBuffer.ToString(), session.MainName, session.Locate, managedReturn);
+            }
+            finally
+            {
+                if (marshaledArgs is { Length: > 0 }) heap.RemoveLastRoots(marshaledArgs);
+            }
+        }
+        finally
+        {
+            t_activeSession = prevActiveSession;
+            timeoutTimer?.Dispose();
+            lock (_cancelLock)
+            {
+                _activeSignals.Remove(signal);
+            }
+            session.ExitCall(enteredReentrant);
+        }
+    }
+
+    private WebLingoExecutionContext CreateExecutionContext(
+        WebLingoBuiltinRegistry builtins,
+        WebLingoCancellationSignal signal,
+        IWebLingoTextOutput outputSink,
+        Func<string?, int, WebLingoSourceLocation> locate)
+    {
+        var budget = WebLingoResourceBudget.Default with
+        {
+            MaxCallDepth = MaxCallDepth > 0 ? MaxCallDepth : WebLingoResourceBudget.Default.MaxCallDepth,
+            MaxHeapUnits = MaxHeapUnits > 0 ? MaxHeapUnits : WebLingoResourceBudget.Default.MaxHeapUnits
+        };
+        return new WebLingoExecutionContext(new WebLingoWorkerId(0))
+        {
+            Services = builtins,
+            Cancellation = signal,
+            InstructionBudget = MaxInstructions > 0 ? MaxInstructions : long.MaxValue,
+            Resources = budget,
+            Lines = (src, off) => locate(src, off).Line,
+            Clock = new CancellableExecutionClock(new DotNetClock(), signal),
+            WallClock = new DotNetClock(),
+            TimeZone = new DotNetTimeZone(),
+            Output = outputSink,
+            ErrorOutput = outputSink,
+            Parameters = new Dictionary<string, string>(_parameters, StringComparer.Ordinal),
+            Crypto = new DotNetCrypto(),
+            SchedulerHost = new DotNetSchedulerHost()
+        };
+    }
+
+    private static MaxLingoResult BuildExecutionResult(
+        WebLingoExecutionResult execution,
+        string captured,
+        string mainName,
+        Func<string?, int, WebLingoSourceLocation> locate,
+        MaxLingoValue returnValue)
+    {
+        if (execution.Succeeded)
+        {
+            return new MaxLingoResult
+            {
+                Status = MaxLingoStatus.Ok,
+                Output = captured,
+                ReturnValue = returnValue
+            };
+        }
+        var diag = execution.Error!;
+        var loc = locate(diag.Source, diag.Span.Start);
+        var file = diag.Source ?? mainName;
+        var status = diag.Code switch
+        {
+            WebLingoDiagnosticCodes.BudgetExceeded => MaxLingoStatus.BudgetExceeded,
+            WebLingoDiagnosticCodes.Cancelled => MaxLingoStatus.Cancelled,
+            _ => MaxLingoStatus.RuntimeError
+        };
+        var errorLine = $"{file}({loc.Line},{loc.Column}): ERROR {diag.Code}: {diag.Message}";
+        return new MaxLingoResult
+        {
+            Status = status,
+            Output = captured,
+            ErrorText = errorLine,
+            Diagnostics = [new MaxLingoDiagnostic(diag.Code, diag.Message, loc.Line, loc.Column, file)]
+        };
+    }
+
+    private static bool TryMarshalArgument(
+        MaxLingoValue argument,
+        RetainedSession targetSession,
+        WebLingoHeap heap,
+        out WebLingoValue value,
+        out string error)
+    {
+        error = "";
+        if (argument.IsJsonPayload)
+        {
+            if (WebLingoJsonParser.TryParse(argument.JsonValue, heap, out value, out var jsonErr)) return true;
+            value = WebLingoValue.Null;
+            error = jsonErr?.Message ?? "Invalid JSON argument.";
+            return false;
+        }
+        switch (argument.Kind)
+        {
+            case MaxLingoValueKind.Null:
+                value = WebLingoValue.Null;
+                return true;
+            case MaxLingoValueKind.Bool:
+                value = WebLingoValue.FromBoolean(argument.BoolValue);
+                return true;
+            case MaxLingoValueKind.Int64:
+                value = WebLingoValue.FromInt64(argument.Int64Value);
+                return true;
+            case MaxLingoValueKind.Double:
+                value = WebLingoValue.FromBinary64(argument.DoubleValue);
+                return true;
+            case MaxLingoValueKind.String:
+                if (heap.TryAllocateString(argument.StringValue, out value, out var strErr)) return true;
+                value = WebLingoValue.Null;
+                error = strErr?.Message ?? "Heap budget exceeded.";
+                return false;
+            case MaxLingoValueKind.Function:
+                if (argument.FunctionValue is not null
+                    && argument.FunctionValue.TryGetTarget(out var fnSession, out var rawFn)
+                    && ReferenceEquals(fnSession, targetSession))
+                {
+                    value = rawFn;
+                    return true;
+                }
+                value = WebLingoValue.Null;
+                error = "Function argument is released or belongs to a different script execution.";
+                return false;
+            default:
+                if (heap.TryAllocateString(argument.StringValue, out value, out var otherErr)) return true;
+                value = WebLingoValue.Null;
+                error = otherErr?.Message ?? "Heap budget exceeded.";
+                return false;
+        }
+    }
+
+    internal void RegisterLiveSession(RetainedSession session)
+    {
+        lock (_sessionsLock) _liveSessions.Add(session);
+    }
+
+    internal void UnregisterLiveSession(RetainedSession session)
+    {
+        lock (_sessionsLock) _liveSessions.Remove(session);
+    }
+
+    internal sealed class RetainedSession(
+        MaxLingoEngine owner,
+        WebLingoVmSession vmSession,
+        WebLingoBuiltinRegistry builtins,
+        EmbeddedNativeModuleResolver nativeResolver,
+        string mainName,
+        Func<string?, int, WebLingoSourceLocation> locate)
+    {
+        private readonly object _lock = new();
+        private readonly object _invokeGate = new();
+        private readonly List<int> _pendingReleaseSlots = [];
+        private int _liveHandles;
+        private int _activeCalls;
+        private int _activeThreadId;
+        private bool _initialRunFinished;
+        private bool _disposed;
+        private bool _vmDisposed;
+
+        public WebLingoVmSession VmSession => vmSession;
+        public WebLingoBuiltinRegistry Builtins => builtins;
+        public string MainName => mainName;
+        public Func<string?, int, WebLingoSourceLocation> Locate => locate;
+
+        public bool IsDisposed
+        {
+            get { lock (_lock) return _disposed; }
+        }
+
+        public bool IsCurrentThreadActive
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return !_disposed && _activeCalls > 0 && _activeThreadId == Environment.CurrentManagedThreadId;
+                }
+            }
+        }
+
+        public void BeginActiveCall()
+        {
+            lock (_lock)
+            {
+                _activeCalls++;
+                _activeThreadId = Environment.CurrentManagedThreadId;
+            }
+        }
+
+        public MaxLingoFunction RetainFunction(WebLingoValue value)
+        {
+            lock (_lock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                var slot = vmSession.Retain(value);
+                _liveHandles++;
+                return new MaxLingoFunction(this, slot, value);
+            }
+        }
+
+        public void ReleaseHandle(int slot)
+        {
+            var disposeNow = false;
+            lock (_lock)
+            {
+                if (_liveHandles > 0) _liveHandles--;
+                if (_vmDisposed) return;
+                if (_activeCalls > 0)
+                {
+                    _pendingReleaseSlots.Add(slot);
+                }
+                else
+                {
+                    vmSession.Release(slot);
+                    if (_initialRunFinished && _liveHandles == 0)
+                    {
+                        _disposed = true;
+                        _vmDisposed = true;
+                        disposeNow = true;
+                    }
+                }
+            }
+            if (disposeNow) DisposeVmSession();
+        }
+
+        public void FinishInitialRun()
+        {
+            var disposeNow = false;
+            var keepAlive = false;
+            lock (_lock)
+            {
+                _initialRunFinished = true;
+                _activeCalls--;
+                if (_activeCalls == 0)
+                {
+                    _activeThreadId = 0;
+                    DrainPendingReleasesLocked();
+                }
+                if (!_vmDisposed && _activeCalls == 0 && (_disposed || _liveHandles == 0))
+                {
+                    _disposed = true;
+                    _vmDisposed = true;
+                    disposeNow = true;
+                }
+                else if (!_disposed)
+                {
+                    keepAlive = true;
+                }
+            }
+            if (keepAlive) owner.RegisterLiveSession(this);
+            if (disposeNow) DisposeVmSession();
+        }
+
+        public bool TryEnterCall(out bool reentrant)
+        {
+            reentrant = false;
+            lock (_lock)
+            {
+                if (_disposed) return false;
+                if (_activeCalls > 0 && _activeThreadId == Environment.CurrentManagedThreadId)
+                {
+                    _activeCalls++;
+                    reentrant = true;
+                    return true;
+                }
+            }
+            Monitor.Enter(_invokeGate);
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    Monitor.Exit(_invokeGate);
+                    return false;
+                }
+                _activeCalls++;
+                _activeThreadId = Environment.CurrentManagedThreadId;
+                DrainPendingReleasesLocked();
+                return true;
+            }
+        }
+
+        public void ExitCall(bool reentrant)
+        {
+            var disposeNow = false;
+            lock (_lock)
+            {
+                _activeCalls--;
+                if (_activeCalls == 0)
+                {
+                    _activeThreadId = 0;
+                    DrainPendingReleasesLocked();
+                    if (!_vmDisposed && (_disposed || (_initialRunFinished && _liveHandles == 0)))
+                    {
+                        _disposed = true;
+                        _vmDisposed = true;
+                        disposeNow = true;
+                    }
+                }
+            }
+            if (!reentrant) Monitor.Exit(_invokeGate);
+            if (disposeNow) DisposeVmSession();
+        }
+
+        public void ForceDispose()
+        {
+            var disposeNow = false;
+            lock (_lock)
+            {
+                _disposed = true;
+                if (!_vmDisposed && _activeCalls == 0)
+                {
+                    _vmDisposed = true;
+                    disposeNow = true;
+                }
+            }
+            if (disposeNow) DisposeVmSession();
+        }
+
+        private void DrainPendingReleasesLocked()
+        {
+            for (var i = 0; i < _pendingReleaseSlots.Count; i++)
+            {
+                vmSession.Release(_pendingReleaseSlots[i]);
+            }
+            _pendingReleaseSlots.Clear();
+        }
+
+        private void DisposeVmSession()
+        {
+            owner.UnregisterLiveSession(this);
+            vmSession.Dispose();
             _ = nativeResolver;
         }
     }
@@ -585,7 +1169,7 @@ public sealed class MaxLingoEngine
 
         public bool TryInvoke(ReadOnlySpan<WebLingoValue> arguments, WebLingoHeap heap, out WebLingoValue result, out WebLingoRuntimeError? error)
         {
-            var context = new MaxLingoCallContext(arguments, heap);
+            var context = new MaxLingoCallContext(arguments, heap, t_activeSession);
             var ok = callback(context);
             if (!ok)
             {
@@ -646,7 +1230,7 @@ public sealed class MaxLingoEngine
     /// <summary>
     /// NativeAOT-safe static registry for sandboxed standard modules (zero reflection, zero external assembly loading).
     /// </summary>
-    private sealed class EmbeddedNativeModuleResolver(WebLingoBuiltinRegistry builtins) : IWebLingoNativeResolver
+    internal sealed class EmbeddedNativeModuleResolver(WebLingoBuiltinRegistry builtins) : IWebLingoNativeResolver
     {
         private static readonly Dictionary<string, Func<IWebLingoNativeModule>> Factories = new(StringComparer.Ordinal)
         {

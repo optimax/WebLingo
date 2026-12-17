@@ -1,6 +1,6 @@
 # WebLingo.Embed
 
-Managed, AnyCPU embeddable MaxLingo/WebLingo scripting engine for .NET 10 (`net10.0`), exposing `MaxLingoEngine`, `MaxLingoCallContext`, `MaxLingoResult`, and `MaxLingoDiagnostic` from a single NuGet package with zero native binaries and zero third-party NuGet dependencies.
+Managed, AnyCPU embeddable MaxLingo/WebLingo scripting engine for .NET 10 (`net10.0`), exposing `MaxLingoEngine`, `MaxLingoCallContext`, `MaxLingoFunction`, `MaxLingoValue`, `MaxLingoResult`, and `MaxLingoDiagnostic` from a single NuGet package with zero native binaries and zero third-party NuGet dependencies.
 
 ## License and Third-Party Notices
 

@@ -39,7 +39,8 @@ type
     mlkString = 4,
     mlkArray = 5,
     mlkMap = 6,
-    mlkOther = 7
+    mlkOther = 7,
+    mlkFunction = 8
   );
 
   TMaxLingoOutputCallback = procedure(

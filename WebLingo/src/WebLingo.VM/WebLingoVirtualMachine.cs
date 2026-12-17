@@ -49,11 +49,70 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
 
     public WebLingoExecutionResult Execute(WebLingoCompiledModule module, WebLingoExecutionContext context)
     {
+        if (!TryPrepareExecution(module, context, out var execution, out var heap, out var failure))
+        {
+            return failure!;
+        }
+        return Run(execution!, heap!, resuming: false);
+    }
+
+    /// <summary>
+    /// Executes <paramref name="module"/> and returns a live <see cref="WebLingoVmSession"/> keeping its execution
+    /// and heap alive until the caller disposes it. <paramref name="onSessionCreated"/> (when supplied) is invoked
+    /// before top-level code runs so host built-ins called during execution can retain script functions immediately.
+    /// </summary>
+    public WebLingoExecutionResult ExecuteSession(
+        WebLingoCompiledModule module,
+        WebLingoExecutionContext context,
+        out WebLingoVmSession? session,
+        Action<WebLingoVmSession>? onSessionCreated = null)
+    {
+        if (!TryPrepareExecution(module, context, out var execution, out var heap, out var failure))
+        {
+            session = null;
+            return failure!;
+        }
+        var created = CreateSession(execution!, heap!);
+        session = created;
+        onSessionCreated?.Invoke(created);
+        var result = execution!.Run(resuming: false);
+        while (result.Succeeded && execution.GoesOn(result)) result = execution.Run(resuming: true);
+        return result;
+    }
+
+    private static WebLingoVmSession CreateSession(Execution execution, WebLingoHeap heap) =>
+        new(
+            heap,
+            execution.RetainHostValue,
+            execution.ReleaseHostValue,
+            execution.GetRetainedHostValue,
+            execution.InvokeHostCallback,
+            () =>
+            {
+                var framesToFree = execution.DetachFromHeap();
+                heap.ReleaseAll();
+                heap.Free();
+                execution.FreeInternal(framesToFree);
+                execution.Free();
+            });
+
+    private bool TryPrepareExecution(
+        WebLingoCompiledModule module,
+        WebLingoExecutionContext context,
+        out Execution? preparedExecution,
+        out WebLingoHeap? preparedHeap,
+        out WebLingoExecutionResult? failure)
+    {
+        preparedExecution = null;
+        preparedHeap = null;
+        failure = null;
+
         var verification = _verifier.Verify(module);
         if (!verification.IsValid)
         {
-            return Failure(WebLingoDiagnosticCodes.BytecodeVerificationFailure,
+            failure = Failure(WebLingoDiagnosticCodes.BytecodeVerificationFailure,
                 $"The module failed verification: {verification.Error}", new WebLingoSourceSpan(0, 0));
+            return false;
         }
 
         var largest = module.EntryPoint;
@@ -63,9 +122,10 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
         }
         if (largest.RegisterCount > context.Resources.MaxRegisters)
         {
-            return Failure(WebLingoDiagnosticCodes.BudgetExceeded,
+            failure = Failure(WebLingoDiagnosticCodes.BudgetExceeded,
                 $"'{largest.Name}' needs {largest.RegisterCount} registers; this execution allows {context.Resources.MaxRegisters}.",
                 new WebLingoSourceSpan(0, 0));
+            return false;
         }
 
         var builtins = new IWebLingoBuiltinFunction[module.Imports.Count];
@@ -74,8 +134,9 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
             var import = module.Imports[i];
             if (!WebLingoIntrinsicBuiltins.TryResolve(context.Services, import.Name, out var builtin) || builtin.Arity != import.Arity)
             {
-                return Failure(WebLingoDiagnosticCodes.UndefinedIdentifier,
+                failure = Failure(WebLingoDiagnosticCodes.UndefinedIdentifier,
                     $"This host has no built-in '{import.Name}' taking {import.Arity} arguments.", new WebLingoSourceSpan(0, 0));
+                return false;
             }
             builtins[i] = builtin;
         }
@@ -116,7 +177,8 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 {
                     heap.ReleaseAll();
                     heap.Free();
-                    return Failure(error!.Code, error.Message, new WebLingoSourceSpan(0, 0));
+                    failure = Failure(error!.Code, error.Message, new WebLingoSourceSpan(0, 0));
+                    return false;
                 }
                 heap.ScalarCount(constants[i]);
                 continue;
@@ -127,7 +189,8 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 {
                     heap.ReleaseAll();
                     heap.Free();
-                    return Failure(decimalError!.Code, decimalError.Message, new WebLingoSourceSpan(0, 0));
+                    failure = Failure(decimalError!.Code, decimalError.Message, new WebLingoSourceSpan(0, 0));
+                    return false;
                 }
                 continue;
             }
@@ -163,7 +226,9 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
             Debugger = Debugger
         };
         Debugger?.ModuleLoaded(module);
-        return Run(execution, heap, resuming: false);
+        preparedExecution = execution;
+        preparedHeap = heap;
+        return true;
     }
 
     /// <summary>The execution that waits (<see cref="WebLingoExecutionResult.Waiting"/>), and its heap, until it is resumed.</summary>
@@ -911,6 +976,299 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 if (clearEnd > maxTop) Array.Clear(stack, maxTop, clearEnd - maxTop);
                 _regHighWater = maxTop;
             }
+            for (var i = 0; i < _hostRetained.Count; i++)
+            {
+                var v = _hostRetained[i];
+                if (v.Kind != WebLingoValueKind.Null) roots.Add(v);
+            }
+        }
+
+        private int _baseDepth;
+        private bool _inRunLoop;
+        private WebLingoValue _lastReturnValue;
+        private readonly List<WebLingoValue> _hostRetained = [];
+        private readonly List<int> _hostRetainedFree = [];
+        private readonly List<int> _trampolineOffsets = [];
+        private int _hostInvokeNesting;
+
+        public int RetainHostValue(WebLingoValue value)
+        {
+            if (_hostRetainedFree.Count > 0)
+            {
+                var slot = _hostRetainedFree[^1];
+                _hostRetainedFree.RemoveAt(_hostRetainedFree.Count - 1);
+                _hostRetained[slot] = value;
+                return slot;
+            }
+            var index = _hostRetained.Count;
+            _hostRetained.Add(value);
+            return index;
+        }
+
+        public WebLingoValue GetRetainedHostValue(int slot) =>
+            (uint)slot < (uint)_hostRetained.Count ? _hostRetained[slot] : WebLingoValue.Null;
+
+        public void ReleaseHostValue(int slot)
+        {
+            if ((uint)slot >= (uint)_hostRetained.Count) return;
+            if (_hostRetained[slot].Kind == WebLingoValueKind.Null) return;
+            _hostRetained[slot] = WebLingoValue.Null;
+            _hostRetainedFree.Add(slot);
+        }
+
+        private bool IsAsyncCallee(WebLingoValue callee)
+        {
+            while (true)
+            {
+                if (callee.Kind == WebLingoValueKind.BoundMethod)
+                {
+                    (_, callee) = heap.GetBoundMethod(callee);
+                    continue;
+                }
+                if (callee.Kind == WebLingoValueKind.Instance && heap.IsCallable(callee))
+                {
+                    callee = heap.Held(callee);
+                    continue;
+                }
+                if (callee.Kind == WebLingoValueKind.Function)
+                {
+                    return _callables[heap.GetClosureFunctionFast(callee)].IsAsync;
+                }
+                return false;
+            }
+        }
+
+        private int GetOrCreateTrampoline(int nesting)
+        {
+            while (_trampolineOffsets.Count <= nesting)
+            {
+                var offset = _allCode.Length;
+                Array.Resize(ref _allCode, offset + 3);
+                Array.Resize(ref _memberSites, _allCode.Length);
+                _trampolineOffsets.Add(offset);
+            }
+            return _trampolineOffsets[nesting];
+        }
+
+        public WebLingoExecutionResult InvokeHostCallback(
+            WebLingoValue callee,
+            ReadOnlySpan<WebLingoValue> arguments,
+            WebLingoExecutionContext callContext,
+            string callName,
+            out WebLingoValue returnValue)
+        {
+            returnValue = WebLingoValue.Null;
+            var isCallable = callee.Kind is WebLingoValueKind.Function or WebLingoValueKind.BoundMethod or WebLingoValueKind.Builtin
+                || (callee.Kind == WebLingoValueKind.Instance && heap.IsCallable(callee));
+            if (!isCallable)
+            {
+                var err = NotAFunctionError(callee);
+                return Failure(err.Code, err.Message, new WebLingoSourceSpan(0, 0));
+            }
+
+            var reentrant = _inRunLoop;
+            var savedBaseDepth = _baseDepth;
+            var savedDepth = _depth;
+            var savedResuming = _resuming;
+            var savedHasDebugger = _hasDebugger;
+            var savedMaxCallDepth = _maxCallDepth;
+            var savedPendingAction = _pendingAction;
+            var savedSavedRemaining = _savedRemaining;
+            var savedPendingReturnValue = _pendingReturnValue;
+            var savedChunkEnd = _chunkEnd;
+            var savedBudget = _budget;
+            var savedNextCancelAt = _nextCancelAt;
+            var savedExecuted = _executed;
+            var savedThrown = _thrown;
+            var savedThrownError = _thrownError;
+            var savedOrigin = _origin;
+            var savedReturned = _returned;
+            var savedLastReturnValue = _lastReturnValue;
+            var savedEnded = _ended;
+            var savedWaits = _waits;
+            var savedDrains = _drains;
+            var savedStopDepth = _stopDepth;
+            var savedLeft = _left;
+            var savedCancelling = _cancelling;
+            var savedGraceBudget = _graceBudget;
+            var savedCleanupDeadline = _graceTime;
+            var savedMain = _main[0];
+            var savedContext = context;
+            var savedOutput = heap.Output;
+            var savedErrorOutput = heap.ErrorOutput;
+            var savedScheduler = _scheduler;
+
+            var baseDepth = reentrant ? savedDepth + 1 : 0;
+            if (baseDepth >= callContext.Resources.MaxCallDepth)
+            {
+                var err = MaxCallDepthError(callContext.Resources.MaxCallDepth);
+                return Failure(err.Code, err.Message, new WebLingoSourceSpan(0, 0));
+            }
+
+            var regCount = 2 + arguments.Length;
+            if (regCount > callContext.Resources.MaxRegisters)
+            {
+                return Failure(WebLingoDiagnosticCodes.BudgetExceeded,
+                    $"'{callName}' needs {regCount} registers; this execution allows {callContext.Resources.MaxRegisters}.",
+                    new WebLingoSourceSpan(0, 0));
+            }
+
+            var regBase = reentrant ? _callStack[savedDepth].RegBase + _callStack[savedDepth].RegLength : 0;
+            var neededRegs = regBase + regCount;
+            if (_regStack.Length < neededRegs) GrowRegisters(neededRegs);
+            if (_frames.Length <= baseDepth)
+            {
+                var nextLen = Math.Max(32, _frames.Length);
+                while (nextLen <= baseDepth) nextLen *= 2;
+                Array.Resize(ref _frames, nextLen);
+                if (_callStack.Length < nextLen) Array.Resize(ref _callStack, nextLen);
+            }
+
+            var nesting = _hostInvokeNesting++;
+            var trampOffset = GetOrCreateTrampoline(nesting);
+            var isAsyncTopLevel = !reentrant && IsAsyncCallee(callee);
+            var trampLen = isAsyncTopLevel ? 3 : 2;
+            _allCode[trampOffset] = new WebLingoInstruction(WebLingoOpCode.Call, 0, 1, 2, arguments.Length);
+            if (isAsyncTopLevel)
+            {
+                _allCode[trampOffset + 1] = new WebLingoInstruction(WebLingoOpCode.Await, 0, 0, 0);
+                _allCode[trampOffset + 2] = new WebLingoInstruction(WebLingoOpCode.ReturnValue, 0, 0, 0);
+            }
+            else
+            {
+                _allCode[trampOffset + 1] = new WebLingoInstruction(WebLingoOpCode.ReturnValue, 0, 0, 0);
+            }
+
+            var savedBaseFrame = _frames[baseDepth];
+            var savedBaseCallFrame = _callStack.Length > baseDepth ? _callStack[baseDepth] : default;
+
+            try
+            {
+                context = callContext;
+                heap.Output = callContext.Output;
+                heap.ErrorOutput = callContext.ErrorOutput;
+                if (!reentrant)
+                {
+                    if (_scheduler is not null)
+                    {
+                        _scheduler.FreeInternal();
+                        _scheduler.Free();
+                    }
+                    _scheduler = new WebLingoScheduler(heap, callContext.Clock) { Suspends = callContext.Suspends };
+                    heap.Scheduler = _scheduler;
+                    savedScheduler = _scheduler;
+                }
+
+                _executed = 0;
+                _cancelling = false;
+                _graceBudget = 0;
+                _graceTime = 0;
+                _ended = null;
+                _waits = false;
+                _drains = false;
+                _stopDepth = -1;
+                _left = null;
+                _thrown = WebLingoValue.Null;
+                _thrownError = null;
+                _origin = 0;
+                _returned = WebLingoValue.Null;
+                _lastReturnValue = WebLingoValue.Null;
+                if (!reentrant) _main[0] = WebLingoValue.Null;
+
+                var trampFunc = new WebLingoFunction(callName, regCount, 0, []);
+                var trampFrame = new Frame
+                {
+                    Function = trampFunc,
+                    CodeBase = trampOffset,
+                    CodeLength = trampLen,
+                    RegBase = regBase,
+                    RegLength = regCount,
+                    Pc = 0
+                };
+                _frames[baseDepth] = trampFrame;
+
+                _regStack[regBase] = WebLingoValue.Null;
+                _regStack[regBase + 1] = callee;
+                for (var i = 0; i < arguments.Length; i++) _regStack[regBase + 2 + i] = arguments[i];
+                if (neededRegs > _regHighWater) _regHighWater = neededRegs;
+
+                if (isAsyncTopLevel && !TryStartMain(trampFrame))
+                {
+                    return _ended!;
+                }
+                WriteCallFrame(baseDepth, trampFrame, flags: 2);
+
+                _baseDepth = baseDepth;
+                _depth = baseDepth;
+                _resuming = false;
+                _inRunLoop = true;
+
+                var result = RunLoop(baseDepth);
+                if (!reentrant)
+                {
+                    while (result.Succeeded && GoesOn(result))
+                    {
+                        _resuming = true;
+                        result = Run(resuming: true);
+                    }
+                }
+                if (result.Succeeded)
+                {
+                    if (isAsyncTopLevel && _main[0].Kind == WebLingoValueKind.Task
+                        && heap.GetTask(_main[0]) is { State: WebLingoTaskState.Done } doneTask)
+                    {
+                        returnValue = doneTask.Result;
+                    }
+                    else
+                    {
+                        returnValue = _lastReturnValue;
+                    }
+                }
+                return result;
+            }
+            finally
+            {
+                _hostInvokeNesting--;
+                var clearEnd = Math.Min(_regHighWater, _regStack.Length);
+                if (clearEnd > regBase) Array.Clear(_regStack, regBase, clearEnd - regBase);
+                _regHighWater = regBase;
+
+                if (_frames.Length > baseDepth) _frames[baseDepth] = savedBaseFrame;
+                if (_callStack.Length > baseDepth) _callStack[baseDepth] = savedBaseCallFrame;
+
+                _inRunLoop = reentrant;
+                _baseDepth = savedBaseDepth;
+                _depth = savedDepth;
+                _resuming = savedResuming;
+                _hasDebugger = savedHasDebugger;
+                _maxCallDepth = savedMaxCallDepth;
+                _pendingAction = savedPendingAction;
+                _savedRemaining = savedSavedRemaining;
+                _pendingReturnValue = savedPendingReturnValue;
+                _chunkEnd = savedChunkEnd;
+                _budget = savedBudget;
+                _nextCancelAt = savedNextCancelAt;
+                _executed = savedExecuted;
+                _thrown = savedThrown;
+                _thrownError = savedThrownError;
+                _origin = savedOrigin;
+                _returned = savedReturned;
+                _lastReturnValue = savedLastReturnValue;
+                _ended = savedEnded;
+                _waits = savedWaits;
+                _drains = savedDrains;
+                _stopDepth = savedStopDepth;
+                _left = savedLeft;
+                _cancelling = savedCancelling;
+                _graceBudget = savedGraceBudget;
+                _graceTime = savedCleanupDeadline;
+                _main[0] = savedMain;
+                context = savedContext;
+                heap.Output = savedOutput;
+                heap.ErrorOutput = savedErrorOutput;
+                _scheduler = savedScheduler;
+                heap.Scheduler = savedScheduler;
+            }
         }
 
         /// <summary>The frames and parallel call-stack, twice as many, which <see cref="_frames"/> and <see cref="_callStack"/> then hold.</summary>
@@ -1076,6 +1434,7 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
             }
 
             _resuming = resuming;
+            _inRunLoop = true;
             try
             {
                 return RunLoop(depth);
@@ -1087,6 +1446,10 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                 return Failure(WebLingoDiagnosticCodes.BytecodeVerificationFailure,
                     $"The bytecode is invalid: {exception.Message}", failedFrame.Function, failedFrame.Pc)
                     with { Instructions = _executed };
+            }
+            finally
+            {
+                _inRunLoop = false;
             }
         }
 
@@ -2005,6 +2368,17 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                                     goto text;
                                 }
                                 error = CallBuiltin(builtins[ins.B], _regStack, regBase, ins);
+                                if (_regStack.Length != _stackLen || _callStack.Length != _callStackLen || _allCode.Length != _allCodeLen)
+                                {
+                                    if (error is not null)
+                                    {
+                                        _pendingAction = 1;
+                                        _savedRemaining = remaining;
+                                        remaining = 0;
+                                    }
+                                    else pc++;
+                                    goto repin;
+                                }
                                 if (error is not null) break;
                                 pc++;
                                 continue;
@@ -2759,7 +3133,13 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                                 continue;
                             }
                             var frame = _frames[depth];
-                            if (depth == 0 && frame.Task.Kind != WebLingoValueKind.Task) return Finish(_chunkEnd - remaining);
+                            if (depth == _baseDepth && frame.Task.Kind != WebLingoValueKind.Task)
+                            {
+                                _lastReturnValue = result;
+                                return _baseDepth == 0
+                                    ? Finish(_chunkEnd - remaining)
+                                    : WebLingoExecutionResult.Success with { Instructions = _chunkEnd - remaining };
+                            }
                             if (frame.Waiter is not null && frame.Waiter is CallsWaiting { FastSort: { } fastSort }
                                 && fastSort.TryStepFast(result, out var nx, out var ny))
                             {
@@ -2829,8 +3209,24 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                         {
                             var bState = CallBuiltinValueSlow(callee, argSource, firstArgument, argumentCount, arg0, arg1,
                                 activeWork, resultRegister, out var builtinResult, out error);
-                            if (bState < 0) goto failed;
+                            if (bState < 0)
+                            {
+                                if (_regStack.Length != _stackLen || _callStack.Length != _callStackLen || _allCode.Length != _allCodeLen)
+                                {
+                                    _pendingAction = 1;
+                                    _savedRemaining = remaining;
+                                    remaining = 0;
+                                    goto repin;
+                                }
+                                goto failed;
+                            }
                             if (bState > 0) goto text;
+                            if (_regStack.Length != _stackLen || _callStack.Length != _callStackLen || _allCode.Length != _allCodeLen)
+                            {
+                                _regStack[regBase + resultRegister] = builtinResult;
+                                pc++;
+                                goto repin;
+                            }
                             regPtr[resultRegister] = builtinResult;
                             pc++;
                             continue;
@@ -2865,6 +3261,17 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                                 if (TryCallNativeSlow(function, self, withThis, argSource, firstArgument, argumentCount,
                                         arg0, arg1, activeWork, regBase + resultRegister, constructed, depth, out error))
                                 {
+                                    if (_regStack.Length != _stackLen || _callStack.Length != _callStackLen || _allCode.Length != _allCodeLen)
+                                    {
+                                        if (error is not null)
+                                        {
+                                            _pendingAction = 1;
+                                            _savedRemaining = remaining;
+                                            remaining = 0;
+                                        }
+                                        else pc++;
+                                        goto repin;
+                                    }
                                     if (error is not null) goto failed;
                                     pc++;
                                     continue;
@@ -3352,9 +3759,9 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
                                 goto nextDisposal;
                             }
                             if (tFrame.Task.Kind == WebLingoValueKind.Task && found != Unwinds) goto faulted;
-                            if (depth == 0)
+                            if (depth == _baseDepth)
                             {
-                                if (found != Unwinds) return Uncaught(_chunkEnd - remaining);
+                                if (found != Unwinds || _baseDepth > 0) return Uncaught(_chunkEnd - remaining);
                                 Array.Clear(_regStack, regBase, _callStack[depth].RegLength);
                                 tFrame.Waiter?.Unroot(heap);
                                 Release(tFrame);
@@ -6376,6 +6783,9 @@ public sealed partial class WebLingoVirtualMachine : IWebLingoVirtualMachine
             _unitClosures.Free();
             _toClean.Free();
             _layouts.Free();
+            _hostRetained.Free();
+            _hostRetainedFree.Free();
+            _trampolineOffsets.Free();
             if (_nameTexts is not null)
             {
                 _nameTexts.Free();

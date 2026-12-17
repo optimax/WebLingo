@@ -332,6 +332,324 @@ public sealed class MaxLingoEmbedTests
         Assert.Empty(packages);
     }
 
+    [Fact]
+    public void CancelDuringRunEndsOnlyThatRunAndDoesNotCancelNextRun()
+    {
+        using var engine = new MaxLingoEngine();
+        engine.RegisterFunction("stop_now", 0, call =>
+        {
+            engine.Cancel();
+            call.SetError("Stopped", "Limit reached.");
+            return false;
+        });
+
+        var first = engine.Run("""
+            try { stop_now(); } catch (e) { }
+            var i = 0;
+            while (true) { i++; }
+            """);
+        Assert.False(first.Ok);
+        Assert.Equal(MaxLingoStatus.Cancelled, first.Status);
+
+        var second = engine.Run("""
+            import { writeLn } from "std:console";
+            writeLn("still-alive");
+            """);
+        Assert.True(second.Ok, second.ErrorText);
+        Assert.Equal("still-alive\n", second.Output.Replace("\r\n", "\n"));
+
+        // Cancel while nothing is running does not cancel a later run either.
+        engine.Cancel();
+        var third = engine.Run("""
+            import { writeLn } from "std:console";
+            writeLn("after-idle-cancel");
+            """);
+        Assert.True(third.Ok, third.ErrorText);
+        Assert.Equal("after-idle-cancel\n", third.Output.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void RetainedScriptFunctionIsCallableLaterWithCapturedGlobalsAndTypedValues()
+    {
+        using var engine = new MaxLingoEngine();
+        MaxLingoFunction? listener = null;
+
+        engine.RegisterFunction("add_listener", 1, call =>
+        {
+            Assert.Equal(MaxLingoValueKind.Function, call.GetArgKind(0));
+            listener = call.GetArgFunction(0);
+            Assert.NotNull(listener);
+            call.ReturnNull();
+            return true;
+        });
+
+        var run = engine.Run("""
+            import { writeLn } from "std:console";
+            var total = 10;
+            function onEvent(delta, label, flag, payload) {
+                total = total + delta;
+                writeLn(label + ":" + total.toString() + ":" + flag.toString() + ":" + payload["k"].toString());
+                return { sum: total, ok: flag, name: label };
+            }
+            add_listener(onEvent);
+            """);
+        Assert.True(run.Ok, run.ErrorText);
+        Assert.NotNull(listener);
+
+        var r1 = engine.Call(listener!,
+            MaxLingoValue.FromInt64(5),
+            MaxLingoValue.FromString("click"),
+            MaxLingoValue.FromBool(true),
+            MaxLingoValue.FromJson("{\"k\":7}"));
+        Assert.True(r1.Ok, r1.ErrorText);
+        Assert.Equal("click:15:true:7\n", r1.Output.Replace("\r\n", "\n"));
+        Assert.Equal(MaxLingoValueKind.Map, r1.ReturnValue.Kind);
+        Assert.Contains("\"sum\":15", r1.ReturnValue.JsonValue, StringComparison.Ordinal);
+
+        var r2 = engine.Call(listener!,
+            MaxLingoValue.FromInt64(27),
+            MaxLingoValue.FromString("tick"),
+            MaxLingoValue.FromBool(false),
+            MaxLingoValue.FromJson("{\"k\":9}"));
+        Assert.True(r2.Ok, r2.ErrorText);
+        Assert.Equal("tick:42:false:9\n", r2.Output.Replace("\r\n", "\n"));
+        Assert.Contains("\"sum\":42", r2.ReturnValue.JsonValue, StringComparison.Ordinal);
+
+        // Releasing the last handle frees the session; subsequent calls report InvalidArgument.
+        engine.ReleaseFunction(listener);
+        Assert.True(listener!.IsReleased);
+        var afterRelease = engine.Call(listener);
+        Assert.False(afterRelease.Ok);
+        Assert.Equal(MaxLingoStatus.InvalidArgument, afterRelease.Status);
+    }
+
+    [Fact]
+    public void BoundMethodsEqualityAndFunctionRoundTripThroughHostWork()
+    {
+        using var engine = new MaxLingoEngine();
+        MaxLingoFunction? first = null;
+        MaxLingoFunction? second = null;
+        MaxLingoFunction? other = null;
+        MaxLingoFunction? stored = null;
+
+        engine.RegisterFunction("reg", 2, call =>
+        {
+            var tag = call.GetArgString(0);
+            var fn = call.GetArgFunction(1);
+            if (tag == "first") first = fn;
+            else if (tag == "second") second = fn;
+            else if (tag == "other") other = fn;
+            else if (tag == "store") stored = fn;
+            call.ReturnNull();
+            return true;
+        });
+        engine.RegisterFunction("get_stored", 0, call => call.ReturnFunction(stored));
+
+        var run = engine.Run("""
+            class Counter {
+                constructor(start) { this.value = start; }
+                bump(n) { this.value = this.value + n; return this.value; }
+            }
+            var c = new Counter(100);
+            var f = c.bump;
+            function helper(x) { return x * 3; }
+            reg("first", f);
+            reg("second", f);
+            reg("other", helper);
+            reg("store", helper);
+            var back = get_stored();
+            import { writeLn } from "std:console";
+            writeLn("roundtrip=" + back(7).toString());
+            """);
+        Assert.True(run.Ok, run.ErrorText);
+        Assert.Equal("roundtrip=21\n", run.Output.Replace("\r\n", "\n"));
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.NotNull(other);
+        Assert.Equal(first, second);
+        Assert.Equal(first!.GetHashCode(), second!.GetHashCode());
+        Assert.NotEqual(first, other);
+
+        var r1 = engine.Call(first, MaxLingoValue.FromInt64(5));
+        Assert.True(r1.Ok, r1.ErrorText);
+        Assert.Equal(MaxLingoValueKind.Int64, r1.ReturnValue.Kind);
+        Assert.Equal(105, r1.ReturnValue.Int64Value);
+
+        // Passing a retained function as an argument into another retained function.
+        MaxLingoFunction? caller = null;
+        engine.RegisterFunction("keep_caller", 1, call =>
+        {
+            caller = call.GetArgFunction(0);
+            call.ReturnNull();
+            return true;
+        });
+        var run2 = engine.Run("""
+            function apply(fn, v) { return fn(v); }
+            function dbl(x) { return x * 2; }
+            keep_caller(apply);
+            reg("store", dbl);
+            """);
+        Assert.True(run2.Ok, run2.ErrorText);
+        var applied = engine.Call(caller!, MaxLingoValue.FromFunction(stored!), MaxLingoValue.FromInt64(21));
+        Assert.True(applied.Ok, applied.ErrorText);
+        Assert.Equal(42, applied.ReturnValue.Int64Value);
+    }
+
+    [Fact]
+    public void ReentrantCallbackDuringRunPreservesOuterExecutionAndIsolatesErrors()
+    {
+        using var engine = new MaxLingoEngine();
+        MaxLingoFunction? handler = null;
+        MaxLingoFunction? throwingHandler = null;
+        string? innerError = null;
+
+        engine.RegisterFunction("on_click", 1, call =>
+        {
+            handler = call.GetArgFunction(0);
+            call.ReturnNull();
+            return true;
+        });
+        engine.RegisterFunction("on_bad", 1, call =>
+        {
+            throwingHandler = call.GetArgFunction(0);
+            call.ReturnNull();
+            return true;
+        });
+        engine.RegisterFunction("dispatch_click", 1, call =>
+        {
+            var res = engine.Call(handler!, "click", MaxLingoValue.FromInt64(call.GetArgInt64(0)));
+            if (!res.Ok)
+            {
+                call.SetError("DISPATCH", res.ErrorText);
+                return false;
+            }
+            call.ReturnInt64(res.ReturnValue.Int64Value);
+            return true;
+        });
+        engine.RegisterFunction("dispatch_bad", 0, call =>
+        {
+            var res = engine.Call(throwingHandler!, "bad");
+            innerError = res.Ok ? null : res.ErrorText;
+            call.ReturnBool(!res.Ok && res.Status == MaxLingoStatus.RuntimeError);
+            return true;
+        });
+
+        var run = engine.Run("""
+            import { writeLn } from "std:console";
+            function recurse(n) {
+                if (n <= 0) { return 1; }
+                return 1 + recurse(n - 1);
+            }
+            on_click(function(depth) { return recurse(depth); });
+            on_bad(function() { throw new Error("boom-inside-listener"); });
+            var caughtOuter = false;
+            var got = 0;
+            var badReported = false;
+            try {
+                got = dispatch_click(80);
+                badReported = dispatch_bad();
+            } catch (e) {
+                caughtOuter = true;
+            }
+            writeLn("got=" + got.toString() + ";bad=" + badReported.toString() + ";outer=" + caughtOuter.toString());
+            """);
+
+        Assert.True(run.Ok, run.ErrorText);
+        Assert.Equal("got=81;bad=true;outer=false\n", run.Output.Replace("\r\n", "\n"));
+        Assert.NotNull(innerError);
+        Assert.Contains("boom-inside-listener", innerError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AsyncRetainedCallbackAwaitsTasksAndEnforcesLimits()
+    {
+        using var engine = new MaxLingoEngine();
+        MaxLingoFunction? asyncFn = null;
+        MaxLingoFunction? loopFn = null;
+
+        engine.RegisterFunction("keep", 2, call =>
+        {
+            asyncFn = call.GetArgFunction(0);
+            loopFn = call.GetArgFunction(1);
+            call.ReturnNull();
+            return true;
+        });
+
+        var run = engine.Run("""
+            async function delayedAdd(a, b) {
+                await delay(10);
+                return a + b;
+            }
+            function spin() {
+                var i = 0;
+                while (true) { i++; }
+            }
+            keep(delayedAdd, spin);
+            """);
+        Assert.True(run.Ok, run.ErrorText);
+
+        var ok = engine.Call(asyncFn!, MaxLingoValue.FromInt64(19), MaxLingoValue.FromInt64(23));
+        Assert.True(ok.Ok, ok.ErrorText);
+        Assert.Equal(MaxLingoValueKind.Int64, ok.ReturnValue.Kind);
+        Assert.Equal(42, ok.ReturnValue.Int64Value);
+
+        engine.MaxInstructions = 5_000;
+        var budget = engine.Call(loopFn!);
+        Assert.False(budget.Ok);
+        Assert.Equal(MaxLingoStatus.BudgetExceeded, budget.Status);
+
+        engine.MaxInstructions = long.MaxValue;
+        engine.TimeoutMilliseconds = 75;
+        var timedOut = engine.Call(loopFn!);
+        Assert.False(timedOut.Ok);
+        Assert.Equal(MaxLingoStatus.Cancelled, timedOut.Status);
+
+        // Next call after timeout still succeeds cleanly.
+        engine.TimeoutMilliseconds = 0;
+        var recovered = engine.Call(asyncFn!, MaxLingoValue.FromInt64(1), MaxLingoValue.FromInt64(2));
+        Assert.True(recovered.Ok, recovered.ErrorText);
+        Assert.Equal(3, recovered.ReturnValue.Int64Value);
+    }
+
+    [Fact]
+    public void CallbackCanRetainAnotherCallbackAndKeepHeapAliveAfterFirstIsReleased()
+    {
+        using var engine = new MaxLingoEngine();
+        MaxLingoFunction? first = null;
+        MaxLingoFunction? second = null;
+
+        engine.RegisterFunction("set_first", 1, call =>
+        {
+            first = call.GetArgFunction(0);
+            call.ReturnNull();
+            return true;
+        });
+        engine.RegisterFunction("set_second", 1, call =>
+        {
+            second = call.GetArgFunction(0);
+            call.ReturnNull();
+            return true;
+        });
+
+        var run = engine.Run("""
+            var n = 5;
+            set_first(function() {
+                n = n + 10;
+                set_second(function() { return n * 2; });
+            });
+            """);
+        Assert.True(run.Ok, run.ErrorText);
+
+        var r1 = engine.Call(first!);
+        Assert.True(r1.Ok, r1.ErrorText);
+        Assert.NotNull(second);
+
+        first!.Dispose();
+        var r2 = engine.Call(second!);
+        Assert.True(r2.Ok, r2.ErrorText);
+        Assert.Equal(30, r2.ReturnValue.Int64Value);
+    }
+
     private static string FindSolutionDirectory()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

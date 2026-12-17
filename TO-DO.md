@@ -2,23 +2,6 @@
 
 > **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
 
-## [WORKING] MaxLingo for HtmlTools: A Script's Functions Called Later, and a Cancel That Ends With Its Run
-
-The owner's request, 17 December 2026, in HtmlTools' session: a task in WebLingo for MaxLingo's callbacks and its kept cancel. Added by Claude, 2026-12-17.
-
-HtmlTools' binding of MaxLingo (`MaxHtml.Scripting.MaxLingo`, on `WebLingo.Embed` 0.26.0, packed in `fa046c4`) runs a page's `text/maxlingo` scripts, each of the DOM's functions a host function registered with `RegisterFunction`. It meets two limits of `WebLingo.Embed`'s (`WebLingo/src/WebLingo.Embed/MaxLingoEngine.cs`, as of `58f759f`):
-
-- **No function of a script's reaches the host.** `MaxLingoValueKind` has no kind for a function (one passed to a host function is `Other`), and the engine has no way to call one later. So HtmlTools refuses every DOM function that takes one: a page's MaxLingo scripts hear no event (`addEventListener("click", onClick)`), set no timer (`setTimeout(tick, 100)`) and wait for no promise.
-- **A cancel made during a run is kept for the next run.** `Cancel()` sets `_cancelRequested` as well as cancelling the running signal, and `ExecuteModule` clears the flag only as the next run starts, cancelling that run. HtmlTools cancels a run whose script passed one of the page's limits, so the page's next script would be cancelled before it began: after each cancelled run, it runs an empty program to use the cancel up.
-
-What HtmlTools needs:
-
-- A host function can take a script's function as an argument and keep it, and the host can call it later, any number of times, with arguments of the kinds a host function takes, and get back its result or its error, within the engine's limits, as `Run` does. The function sees the globals of the script that made it, so a run's heap lives on while the host holds a function of it; and the host can let a function go, and the heap with the last of them. The names and the shape of the API are WebLingo's to choose (for example, a value kind for a function, `MaxLingoCallContext.GetArgFunction(index)` giving a handle the host keeps, `MaxLingoEngine.Call(handle, ...)` giving a `MaxLingoResult` with the value, and a way to release the handle).
-- A cancel made during a run ends that run, and no later one. What a cancel made while nothing runs does stays as WebLingo decides: HtmlTools never makes one.
-- A new version of `WebLingo.Embed`, packed into HtmlTools' `LocalPackages` as 0.26.0 was (`WebLingo/pack-embed.bat`). HtmlTools uses the managed package alone: whether the C ABI and the Delphi binding get the same is WebLingo's to decide.
-
-Not asked here: one global scope shared by all of a page's scripts, as a browser's are, which "Pack MaxLingo for HtmlTools" named too. HtmlTools will ask for it in a task of its own if its binding comes to need it. Once the package has them, HtmlTools binds callbacks, events and timers, and drops its empty program.
-
 # TO-DO WASP Forum
 
 # END-OF-TO-DO

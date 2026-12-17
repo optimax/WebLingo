@@ -43,7 +43,8 @@
 | `4` | `MAXLINGO_KIND_STRING` | UTF-8 string |
 | `5` | `MAXLINGO_KIND_ARRAY` | WebLingo array (readable via `maxlingo_call_arg_json`) |
 | `6` | `MAXLINGO_KIND_MAP` | WebLingo map (readable via `maxlingo_call_arg_json`) |
-| `7` | `MAXLINGO_KIND_OTHER` | Any other runtime value (object, set, date, decimal, bytes, function, etc.; formatted string via `arg_string` or JSON via `arg_json`) |
+| `7` | `MAXLINGO_KIND_OTHER` | Any other runtime value (object, set, date, decimal, bytes, etc.; formatted string via `arg_string` or JSON via `arg_json`) |
+| `8` | `MAXLINGO_KIND_FUNCTION` | Callable script function, closure, bound method, or built-in (managed hosts retain via `MaxLingoCallContext.GetArgFunction` and invoke via `MaxLingoEngine.Call`) |
 
 ------
 

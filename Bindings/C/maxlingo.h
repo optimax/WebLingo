@@ -54,7 +54,8 @@ typedef enum maxlingo_value_kind {
     MAXLINGO_KIND_STRING = 4,
     MAXLINGO_KIND_ARRAY = 5,
     MAXLINGO_KIND_MAP = 6,
-    MAXLINGO_KIND_OTHER = 7
+    MAXLINGO_KIND_OTHER = 7,
+    MAXLINGO_KIND_FUNCTION = 8
 } maxlingo_value_kind;
 
 typedef void (MAXLINGO_CALL *maxlingo_output_fn)(
