@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Native WebLingo + WASP Windows Installer (WiX 5.0.2): per-machine install into Program Files\WebLingo (x64) or
+     Program Files (x86)\WebLingo (x86), zero .NET runtime dependency, adds the install folder to the machine PATH,
+     registers the .wlg file association (opening with weblingow.exe), and shows the MIT LICENSE for acceptance. -->
+
+<?if $(sys.BUILDARCH) = x86 ?>
+  <?define ProductName = "WebLingo (x86)" ?>
+  <?define UpgradeCode = "{9C181BBC-D000-408B-93F7-BB79140EAA2E}" ?>
+<?else?>
+  <?define ProductName = "WebLingo" ?>
+  <?define UpgradeCode = "{F65D0948-5DF0-4C76-8171-44DA99E04EE1}" ?>
+<?endif?>
+
+<?define Manufacturer = "The WebLingo Authors" ?>
+
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="$(var.ProductName)"
+           Manufacturer="$(var.Manufacturer)"
+           Version="$(var.InstallerVersion)"
+           UpgradeCode="$(var.UpgradeCode)"
+           Scope="perMachine">
+
+    <!-- Any build replaces an earlier, same, or newer installed build of the same architecture cleanly. -->
+    <MajorUpgrade AllowDowngrades="yes"
+                  Schedule="afterInstallInitialize" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+<?if $(sys.BUILDARCH) = x86 ?>
+    <StandardDirectory Id="ProgramFilesFolder">
+      <Directory Id="INSTALLFOLDER" Name="WebLingo" />
+    </StandardDirectory>
+<?else?>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="WebLingo" />
+    </StandardDirectory>
+<?endif?>
+
+    <!-- System PATH registration (removed automatically on uninstall). -->
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="{67FFBB39-692D-4549-A778-10EB95421E32}">
+      <CreateFolder />
+      <Environment Id="WebLingoPath"
+                   Name="PATH"
+                   Value="[INSTALLFOLDER]"
+                   Part="last"
+                   Action="set"
+                   System="yes"
+                   Permanent="no" />
+    </Component>
+
+    <!-- Machine-wide .wlg script association matching Scripts/add-wlg-file-type.wlg (runs via weblingow.exe). -->
+    <Component Id="WlgFileAssociation" Directory="INSTALLFOLDER" Guid="{6BB5BEDB-C1EC-4BB9-BDC2-C87F0559180D}">
+      <RegistryValue Root="HKLM" Key="Software\Classes\.wlg" Type="string" Value="WebLingo.Script" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.wlg" Name="PerceivedType" Type="string" Value="text" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.wlg" Name="Content Type" Type="string" Value="text/plain" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.wlg\OpenWithProgids" Name="WebLingo.Script" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\WebLingo.Script" Type="string" Value="WebLingo Script" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\WebLingo.Script\DefaultIcon" Type="string" Value="[INSTALLFOLDER]weblingow.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\WebLingo.Script\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]weblingow.exe&quot; &quot;%1&quot; %*" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\WebLingo.Script\shell\edit\command" Type="string" Value="notepad.exe &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Applications\weblingo.exe\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]weblingow.exe&quot; &quot;%1&quot; %*" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Applications\weblingo.exe\SupportedTypes" Name=".wlg" Type="string" Value="" />
+    </Component>
+
+    <Feature Id="MainFeature" Title="$(var.ProductName)" Level="1" AllowAbsent="no">
+      <Files Directory="INSTALLFOLDER" Include="$(var.PayloadDir)\**" />
+      <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="WlgFileAssociation" />
+    </Feature>
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+  </Package>
+</Wix>

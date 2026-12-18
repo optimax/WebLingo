@@ -129,3 +129,4 @@ Databases/
 Installers/*.zip
 Installers/*.tar.gz
 Installers/*.deb
+Installers/*.msi
