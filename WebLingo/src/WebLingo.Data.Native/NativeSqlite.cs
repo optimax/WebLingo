@@ -35,39 +35,45 @@ internal static unsafe class NativeSqlite
     private static bool s_loaded;
     private static nint s_module;
 
-    private static delegate* unmanaged<byte*, nint*, int, byte*, int> s_open_v2;
-    private static delegate* unmanaged<nint, int> s_close_v2;
-    private static delegate* unmanaged<nint, int, int> s_busy_timeout;
-    private static delegate* unmanaged<byte*> s_libversion;
-    private static delegate* unmanaged<nint, byte*> s_errmsg;
-    private static delegate* unmanaged<nint, int> s_changes;
-    private static delegate* unmanaged<nint, byte*, int, nint*, byte**, int> s_prepare_v2;
-    private static delegate* unmanaged<nint, int> s_step;
-    private static delegate* unmanaged<nint, int> s_finalize;
-    private static delegate* unmanaged<nint, int> s_column_count;
-    private static delegate* unmanaged<nint, int, byte*> s_column_name;
-    private static delegate* unmanaged<nint, int, byte*> s_column_decltype;
-    private static delegate* unmanaged<nint, int, int> s_column_type;
-    private static delegate* unmanaged<nint, int, long> s_column_int64;
-    private static delegate* unmanaged<nint, int, double> s_column_double;
-    private static delegate* unmanaged<nint, int, byte*> s_column_text;
-    private static delegate* unmanaged<nint, int, void*> s_column_blob;
-    private static delegate* unmanaged<nint, int, int> s_column_bytes;
-    private static delegate* unmanaged<nint, byte*, int> s_bind_parameter_index;
-    private static delegate* unmanaged<nint, int, int> s_bind_null;
-    private static delegate* unmanaged<nint, int, long, int> s_bind_int64;
-    private static delegate* unmanaged<nint, int, double, int> s_bind_double;
-    private static delegate* unmanaged<nint, int, byte*, int, nint, int> s_bind_text;
-    private static delegate* unmanaged<nint, int, byte*, int, nint, int> s_bind_blob;
+    private static delegate* unmanaged[Cdecl]<byte*, nint*, int, byte*, int> s_open_v2;
+    private static delegate* unmanaged[Cdecl]<nint, int> s_close_v2;
+    private static delegate* unmanaged[Cdecl]<nint, int, int> s_busy_timeout;
+    private static delegate* unmanaged[Cdecl]<byte*> s_libversion;
+    private static delegate* unmanaged[Cdecl]<nint, byte*> s_errmsg;
+    private static delegate* unmanaged[Cdecl]<nint, int> s_changes;
+    private static delegate* unmanaged[Cdecl]<nint, byte*, int, nint*, byte**, int> s_prepare_v2;
+    private static delegate* unmanaged[Cdecl]<nint, int> s_step;
+    private static delegate* unmanaged[Cdecl]<nint, int> s_finalize;
+    private static delegate* unmanaged[Cdecl]<nint, int> s_column_count;
+    private static delegate* unmanaged[Cdecl]<nint, int, byte*> s_column_name;
+    private static delegate* unmanaged[Cdecl]<nint, int, byte*> s_column_decltype;
+    private static delegate* unmanaged[Cdecl]<nint, int, int> s_column_type;
+    private static delegate* unmanaged[Cdecl]<nint, int, long> s_column_int64;
+    private static delegate* unmanaged[Cdecl]<nint, int, double> s_column_double;
+    private static delegate* unmanaged[Cdecl]<nint, int, byte*> s_column_text;
+    private static delegate* unmanaged[Cdecl]<nint, int, void*> s_column_blob;
+    private static delegate* unmanaged[Cdecl]<nint, int, int> s_column_bytes;
+    private static delegate* unmanaged[Cdecl]<nint, byte*, int> s_bind_parameter_index;
+    private static delegate* unmanaged[Cdecl]<nint, int, int> s_bind_null;
+    private static delegate* unmanaged[Cdecl]<nint, int, long, int> s_bind_int64;
+    private static delegate* unmanaged[Cdecl]<nint, int, double, int> s_bind_double;
+    private static delegate* unmanaged[Cdecl]<nint, int, byte*, int, nint, int> s_bind_text;
+    private static delegate* unmanaged[Cdecl]<nint, int, byte*, int, nint, int> s_bind_blob;
 
-#if MACOS
+#if UNIX
     private const int RtldNow = 2;
+#if MACOS
     private const int RtldLocal = 4;
+    private const string LibDl = "libSystem.B.dylib";
+#else
+    private const int RtldLocal = 0;
+    private const string LibDl = "libdl";
+#endif
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibDl)]
     private static extern nint dlopen(byte* path, int mode);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibDl)]
     private static extern nint dlsym(nint handle, byte* symbol);
 #else
     [DllImport("kernel32.dll")]
@@ -92,10 +98,27 @@ internal static unsafe class NativeSqlite
                 "/usr/lib/libsqlite3.dylib",
                 "libsqlite3.dylib"
             ];
+#elif LINUX
+            [
+                Path.Combine(baseDir, "libe_sqlite3.so"),
+                Path.Combine(baseDir, "libsqlite3.so.0"),
+                Path.Combine(baseDir, "libsqlite3.so"),
+                "libsqlite3.so.0",
+                "libsqlite3.so",
+                "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0",
+                "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0",
+                "/usr/lib64/libsqlite3.so.0"
+            ];
 #else
             [
                 Path.Combine(baseDir, "e_sqlite3.dll"),
+#if WIN32
+                Path.Combine(baseDir, "runtimes", "win-x86", "native", "e_sqlite3.dll"),
+#elif ARM64
+                Path.Combine(baseDir, "runtimes", "win-arm64", "native", "e_sqlite3.dll"),
+#else
                 Path.Combine(baseDir, "runtimes", "win-x64", "native", "e_sqlite3.dll"),
+#endif
                 Path.Combine(baseDir, "sqlite3.dll"),
                 "e_sqlite3.dll",
                 "sqlite3.dll"
@@ -112,42 +135,44 @@ internal static unsafe class NativeSqlite
                 throw new InvalidOperationException(
 #if MACOS
                     "Native SQLite library (libsqlite3.dylib or libe_sqlite3.dylib) was not found.");
+#elif LINUX
+                    "Native SQLite library (libsqlite3.so.0, libsqlite3.so, or libe_sqlite3.so) was not found.");
 #else
                     "Native SQLite library (e_sqlite3.dll or sqlite3.dll) was not found beside the executable or on PATH.");
 #endif
             }
             s_module = mod;
-            s_open_v2 = (delegate* unmanaged<byte*, nint*, int, byte*, int>)Resolve(mod, "sqlite3_open_v2");
-            s_close_v2 = (delegate* unmanaged<nint, int>)Resolve(mod, "sqlite3_close_v2");
-            s_busy_timeout = (delegate* unmanaged<nint, int, int>)Resolve(mod, "sqlite3_busy_timeout");
-            s_libversion = (delegate* unmanaged<byte*>)Resolve(mod, "sqlite3_libversion");
-            s_errmsg = (delegate* unmanaged<nint, byte*>)Resolve(mod, "sqlite3_errmsg");
-            s_changes = (delegate* unmanaged<nint, int>)Resolve(mod, "sqlite3_changes");
-            s_prepare_v2 = (delegate* unmanaged<nint, byte*, int, nint*, byte**, int>)Resolve(mod, "sqlite3_prepare_v2");
-            s_step = (delegate* unmanaged<nint, int>)Resolve(mod, "sqlite3_step");
-            s_finalize = (delegate* unmanaged<nint, int>)Resolve(mod, "sqlite3_finalize");
-            s_column_count = (delegate* unmanaged<nint, int>)Resolve(mod, "sqlite3_column_count");
-            s_column_name = (delegate* unmanaged<nint, int, byte*>)Resolve(mod, "sqlite3_column_name");
-            s_column_decltype = (delegate* unmanaged<nint, int, byte*>)Resolve(mod, "sqlite3_column_decltype");
-            s_column_type = (delegate* unmanaged<nint, int, int>)Resolve(mod, "sqlite3_column_type");
-            s_column_int64 = (delegate* unmanaged<nint, int, long>)Resolve(mod, "sqlite3_column_int64");
-            s_column_double = (delegate* unmanaged<nint, int, double>)Resolve(mod, "sqlite3_column_double");
-            s_column_text = (delegate* unmanaged<nint, int, byte*>)Resolve(mod, "sqlite3_column_text");
-            s_column_blob = (delegate* unmanaged<nint, int, void*>)Resolve(mod, "sqlite3_column_blob");
-            s_column_bytes = (delegate* unmanaged<nint, int, int>)Resolve(mod, "sqlite3_column_bytes");
-            s_bind_parameter_index = (delegate* unmanaged<nint, byte*, int>)Resolve(mod, "sqlite3_bind_parameter_index");
-            s_bind_null = (delegate* unmanaged<nint, int, int>)Resolve(mod, "sqlite3_bind_null");
-            s_bind_int64 = (delegate* unmanaged<nint, int, long, int>)Resolve(mod, "sqlite3_bind_int64");
-            s_bind_double = (delegate* unmanaged<nint, int, double, int>)Resolve(mod, "sqlite3_bind_double");
-            s_bind_text = (delegate* unmanaged<nint, int, byte*, int, nint, int>)Resolve(mod, "sqlite3_bind_text");
-            s_bind_blob = (delegate* unmanaged<nint, int, byte*, int, nint, int>)Resolve(mod, "sqlite3_bind_blob");
+            s_open_v2 = (delegate* unmanaged[Cdecl]<byte*, nint*, int, byte*, int>)Resolve(mod, "sqlite3_open_v2");
+            s_close_v2 = (delegate* unmanaged[Cdecl]<nint, int>)Resolve(mod, "sqlite3_close_v2");
+            s_busy_timeout = (delegate* unmanaged[Cdecl]<nint, int, int>)Resolve(mod, "sqlite3_busy_timeout");
+            s_libversion = (delegate* unmanaged[Cdecl]<byte*>)Resolve(mod, "sqlite3_libversion");
+            s_errmsg = (delegate* unmanaged[Cdecl]<nint, byte*>)Resolve(mod, "sqlite3_errmsg");
+            s_changes = (delegate* unmanaged[Cdecl]<nint, int>)Resolve(mod, "sqlite3_changes");
+            s_prepare_v2 = (delegate* unmanaged[Cdecl]<nint, byte*, int, nint*, byte**, int>)Resolve(mod, "sqlite3_prepare_v2");
+            s_step = (delegate* unmanaged[Cdecl]<nint, int>)Resolve(mod, "sqlite3_step");
+            s_finalize = (delegate* unmanaged[Cdecl]<nint, int>)Resolve(mod, "sqlite3_finalize");
+            s_column_count = (delegate* unmanaged[Cdecl]<nint, int>)Resolve(mod, "sqlite3_column_count");
+            s_column_name = (delegate* unmanaged[Cdecl]<nint, int, byte*>)Resolve(mod, "sqlite3_column_name");
+            s_column_decltype = (delegate* unmanaged[Cdecl]<nint, int, byte*>)Resolve(mod, "sqlite3_column_decltype");
+            s_column_type = (delegate* unmanaged[Cdecl]<nint, int, int>)Resolve(mod, "sqlite3_column_type");
+            s_column_int64 = (delegate* unmanaged[Cdecl]<nint, int, long>)Resolve(mod, "sqlite3_column_int64");
+            s_column_double = (delegate* unmanaged[Cdecl]<nint, int, double>)Resolve(mod, "sqlite3_column_double");
+            s_column_text = (delegate* unmanaged[Cdecl]<nint, int, byte*>)Resolve(mod, "sqlite3_column_text");
+            s_column_blob = (delegate* unmanaged[Cdecl]<nint, int, void*>)Resolve(mod, "sqlite3_column_blob");
+            s_column_bytes = (delegate* unmanaged[Cdecl]<nint, int, int>)Resolve(mod, "sqlite3_column_bytes");
+            s_bind_parameter_index = (delegate* unmanaged[Cdecl]<nint, byte*, int>)Resolve(mod, "sqlite3_bind_parameter_index");
+            s_bind_null = (delegate* unmanaged[Cdecl]<nint, int, int>)Resolve(mod, "sqlite3_bind_null");
+            s_bind_int64 = (delegate* unmanaged[Cdecl]<nint, int, long, int>)Resolve(mod, "sqlite3_bind_int64");
+            s_bind_double = (delegate* unmanaged[Cdecl]<nint, int, double, int>)Resolve(mod, "sqlite3_bind_double");
+            s_bind_text = (delegate* unmanaged[Cdecl]<nint, int, byte*, int, nint, int>)Resolve(mod, "sqlite3_bind_text");
+            s_bind_blob = (delegate* unmanaged[Cdecl]<nint, int, byte*, int, nint, int>)Resolve(mod, "sqlite3_bind_blob");
             Volatile.Write(ref s_loaded, true);
         }
     }
 
     private static nint LoadDll(string path)
     {
-#if MACOS
+#if UNIX
         byte[] utf8 = ToUtf8Null(path);
         fixed (byte* p = utf8) return dlopen(p, RtldNow | RtldLocal);
 #else
@@ -159,7 +184,7 @@ internal static unsafe class NativeSqlite
     {
         byte[] ascii = ToUtf8Null(export);
         nint proc;
-#if MACOS
+#if UNIX
         fixed (byte* p = ascii) proc = dlsym(module, p);
 #else
         fixed (byte* p = ascii) proc = GetProcAddress(module, p);

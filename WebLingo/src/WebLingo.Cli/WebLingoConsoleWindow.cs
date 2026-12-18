@@ -22,7 +22,7 @@ public static class WebLingoConsoleWindow
     /// <summary>Whether this process is the only one attached to its console, which was then opened for it.</summary>
     private static unsafe bool IsOwn()
     {
-#if MACOS
+#if UNIX
         return false;
 #else
         uint* processes = stackalloc uint[2];
@@ -30,7 +30,7 @@ public static class WebLingoConsoleWindow
 #endif
     }
 
-#if !MACOS
+#if !UNIX
     [DllImport("kernel32.dll")]
     private static extern unsafe uint GetConsoleProcessList(uint* processes, uint count);
 #endif

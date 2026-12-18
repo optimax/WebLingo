@@ -6,11 +6,7 @@ Use native (self-hosted) `ncs` to make MaxLingo, WebLingo, and WASP completely n
 
 2026-12-18 (Gemini 4 Neon High): Approved decisions recorded in `Documents/unifying-managed-and-native.md`, section 5; split into Parts 1–3 below. Waits for its parts.
 
-## [WORKING] Native Compilation for All Targets, Part 1: Native WebLingo and WASP for All 7 Targets
-
-`Documents/unifying-managed-and-native.md`, section 5, Part 1: generalize Unix/Linux/Win32/Win-ARM64 source guards and dynamic loaders (`UNIX`, `LINUX`, `MACOS`, `WIN32`, `ARM64`, Linux `libdl.so.2`/`libsqlite3.so.0`, Windows `win-x64`/`win-x86`/`win-arm64` `e_sqlite3.dll`, Win32 `stdcall` COM vtables, and 32-bit safety), extend `WebLingo/build-native.ps1` to all 7 targets with platform-aware `ncs` and `linux-sysroot-*` discovery, and build and verify all 7 targets (executing `win-x64` and `win-x86` natively on Windows, binary-verifying cross targets, and verifying the 4 targets supported by the installed self-hosted `ncs`).
-
-## Native Compilation for All Targets, Part 2: Native `ncs`-Built MaxLingo Library for All 7 Targets
+## [WORKING] Native Compilation for All Targets, Part 2: Native `ncs`-Built MaxLingo Library for All 7 Targets
 
 `Documents/unifying-managed-and-native.md`, section 5, Part 2: make `WebLingo.Embed` (`MaxLingoEngine.cs` and `MaxLingoExports.cs`) dual-compilable under `#if NATIVE_CSHARP` and `.NET 10`, replace `.NET NativeAOT` in `WebLingo/build-embed.ps1` / `build-embed.bat` with `ncs --target dll` for all 7 targets (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`), verify `win-x64` and `win-x86` end-to-end with Delphi 13 (`dcc64` and `dcc32` `MaxLingoTest.dpr`), verify cross-target exports and self-hosted `ncs` builds, and confirm managed `WebLingo.Embed` tests and NuGet packing remain green.
 

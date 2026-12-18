@@ -1,4 +1,4 @@
-#if !MACOS
+#if !UNIX
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;

@@ -90,13 +90,13 @@ public sealed class WebLingoConsoleSession
 
     /// <summary>Whether the process has a console, or a standard output or error a file or a pipe takes, as its parent gave it.</summary>
     private static bool HasConsoleOrHandles() =>
-#if MACOS
+#if UNIX
         true;
 #else
         GetConsoleWindow() != IntPtr.Zero || IsUsable(GetStdHandle(StandardOutput)) || IsUsable(GetStdHandle(StandardError));
 #endif
 
-#if !MACOS
+#if !UNIX
     private static bool IsUsable(IntPtr handle) => handle != IntPtr.Zero && handle != new IntPtr(-1) && GetFileType(handle) != FileTypeUnknown;
 #endif
 
@@ -106,7 +106,7 @@ public sealed class WebLingoConsoleSession
     /// </summary>
     private static unsafe bool MakeConsole()
     {
-#if MACOS
+#if UNIX
         return false;
 #else
         string dllName = "kernel32.dll";
@@ -123,7 +123,7 @@ public sealed class WebLingoConsoleSession
                     {
                         var options = new AllocConsoleOptions { Mode = AllocConsoleNewWindow };
                         int result = 0;
-                        var fn = (delegate* unmanaged<AllocConsoleOptions*, int*, int>)proc;
+                        var fn = (delegate* unmanaged[Stdcall]<AllocConsoleOptions*, int*, int>)proc;
                         if (fn(&options, &result) >= 0) return result is AllocConsoleNewConsole or AllocConsoleExistingConsole;
                     }
                 }
@@ -136,7 +136,7 @@ public sealed class WebLingoConsoleSession
     /// <summary>A failure's text in a message box, its title the program's, for a command line that has no console to write it to.</summary>
     private static unsafe void Show(string text)
     {
-#if !MACOS
+#if !UNIX
         const uint iconError = 0x10;
         var title = Path.GetFileNameWithoutExtension(Environment.ProcessPath) is { Length: > 0 } name ? name : "weblingo";
         var trimmed = text.TrimEnd();
@@ -199,7 +199,7 @@ public sealed class WebLingoConsoleSession
         private static IOException NoConsole() => new("this program has no console");
     }
 
-#if !MACOS
+#if !UNIX
     private const int StandardOutput = -11;
     private const int StandardError = -12;
     private const uint FileTypeUnknown = 0;

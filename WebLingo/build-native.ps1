@@ -3,20 +3,23 @@ param(
     [switch]$Trace,
     [switch]$RebuildCore,
     [string]$NcsPath = "",
-    [ValidateSet("win-x64", "macos-arm64", "macos-x64")]
+    [ValidateSet("win-x64", "win-x86", "win-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64")]
     [string]$Platform = "win-x64",
     [string]$MacOsSdk = "",
+    [string]$LinuxSysroot = "",
     [string]$OutputDir = "",
     [string]$BuildStamp = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-$isWindowsTarget = ($Platform -eq "win-x64")
+$isWindowsTarget = ($Platform -like "win-*")
+$isMacTarget = ($Platform -like "macos-*")
+$isLinuxTarget = ($Platform -like "linux-*")
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
 $srcRoot = Join-Path $scriptDir "src"
-$baseVariant = if ($isWindowsTarget) { "native" } else { "native-$Platform" }
+$baseVariant = if ($Platform -eq "win-x64") { "native" } else { "native-$Platform" }
 $variant = if ($Trace) { "$baseVariant-trace" } else { $baseVariant }
 $objRoot = Join-Path $scriptDir "obj\$variant"
 $pubRoot = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir } else { Join-Path $scriptDir "publish\$variant" }
@@ -24,6 +27,23 @@ $stdObjRoot = Join-Path $objRoot "std"
 $stdPubRoot = Join-Path $pubRoot "std"
 $winObjRoot = Join-Path $objRoot "windows"
 $winPubRoot = Join-Path $pubRoot "windows"
+
+function Test-NcsSupportsPlatform([string]$exe, [string]$targetPlatform) {
+    $help = (& $exe --help 2>&1) -join "`n"
+    if ($help -notmatch '--platform') { return $false }
+    if ($targetPlatform -like 'linux-*') {
+        return ($help -match [regex]::Escape($targetPlatform))
+    }
+    if ($targetPlatform -eq 'win-x86') {
+        if ($help -match 'win-x86') { return $true }
+        $ver = (& $exe --version 2>&1) -join "`n"
+        if ($ver -match 'HNIR format (\d+)') {
+            return ([int]$Matches[1] -ge 44)
+        }
+        return $false
+    }
+    return ($help -match [regex]::Escape($targetPlatform))
+}
 
 if ([string]::IsNullOrWhiteSpace($NcsPath)) {
     if (-not [string]::IsNullOrWhiteSpace($env:NCS_EXE)) {
@@ -39,8 +59,7 @@ if ([string]::IsNullOrWhiteSpace($NcsPath)) {
         foreach ($cand in $candidates) {
             if (-not (Test-Path $cand)) { continue }
             if ([string]::IsNullOrWhiteSpace($fallback)) { $fallback = $cand }
-            $help = (& $cand --help 2>&1) -join "`n"
-            if ($help -match '--platform') { $NcsPath = $cand; break }
+            if (Test-NcsSupportsPlatform $cand $Platform) { $NcsPath = $cand; break }
         }
         if ([string]::IsNullOrWhiteSpace($NcsPath)) { $NcsPath = $fallback }
     }
@@ -48,6 +67,7 @@ if ([string]::IsNullOrWhiteSpace($NcsPath)) {
 if ([string]::IsNullOrWhiteSpace($NcsPath) -or -not (Test-Path $NcsPath)) {
     throw "ncs.exe not found. Install ncs on PATH, set NCS_EXE, or pass -NcsPath."
 }
+Write-Host "Using ncs: $NcsPath"
 if ([string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_CORE)) {
     $parentDir = Split-Path -Parent $repoRoot
     $siblingCore = Join-Path $parentDir "DevTools\runtime\NativeCore"
@@ -55,8 +75,8 @@ if ([string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_CORE)) {
         $env:NATIVE_COMPILER_CORE = $siblingCore
     }
 }
-if (-not $isWindowsTarget) {
-    $parentDir = Split-Path -Parent $repoRoot
+$parentDir = Split-Path -Parent $repoRoot
+if ($isMacTarget) {
     if ([string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_LLVM)) {
         $ncsRoot = Split-Path -Parent (Split-Path -Parent $NcsPath)
         $localLd64 = Join-Path $ncsRoot "toolchains\LLVM-23.1.4\bin\ld64.lld.exe"
@@ -74,6 +94,15 @@ if (-not $isWindowsTarget) {
         }
     }
 }
+if ($isLinuxTarget) {
+    $linuxArch = if ($Platform -eq "linux-arm64") { "arm64" } else { "x64" }
+    if ([string]::IsNullOrWhiteSpace($LinuxSysroot) -and [string]::IsNullOrWhiteSpace($env:NATIVE_COMPILER_LINUX_SYSROOT)) {
+        $siblingSysroot = Join-Path $parentDir "DevTools\toolchains\linux-sysroot-$linuxArch"
+        if (Test-Path $siblingSysroot) {
+            $LinuxSysroot = $siblingSysroot
+        }
+    }
+}
 
 New-Item -ItemType Directory -Force -Path $objRoot, $pubRoot, $stdObjRoot, $stdPubRoot | Out-Null
 if ($isWindowsTarget) {
@@ -83,6 +112,7 @@ if ($isWindowsTarget) {
 $optFlag = if ($O0) { "-O0" } else { "-O2" }
 $commonFlags = @($optFlag, "--platform", $Platform, "--nullable", "enable", "-d", "NATIVE_CSHARP")
 if (-not [string]::IsNullOrWhiteSpace($MacOsSdk)) { $commonFlags += @("--macos-sdk", $MacOsSdk) }
+if (-not [string]::IsNullOrWhiteSpace($LinuxSysroot)) { $commonFlags += @("--linux-sysroot", $LinuxSysroot) }
 if ($Trace) { $commonFlags += "--trace" }
 
 # 1. Implicit global usings matching Microsoft.NET.Sdk (<ImplicitUsings>enable</ImplicitUsings>)
@@ -196,7 +226,7 @@ function Invoke-Ncs([string]$label, [string[]]$argsList) {
 # 2. Emit shared NativeCore library + .nlib
 $coreDir = Join-Path $objRoot "core"
 New-Item -ItemType Directory -Force -Path $coreDir | Out-Null
-$coreFileName = if ($isWindowsTarget) { "NativeCore.dll" } else { "libNativeCore.dylib" }
+$coreFileName = if ($isWindowsTarget) { "NativeCore.dll" } elseif ($isMacTarget) { "libNativeCore.dylib" } else { "libNativeCore.so" }
 $coreNlibName = "NativeCore.nlib"
 $coreDll = Join-Path $coreDir $coreFileName
 $coreNlib = Join-Path $coreDir $coreNlibName
@@ -218,7 +248,7 @@ $engineProjects = @(
     "WebLingo.VM",
     "WebLingo.Platform.Abstractions"
 )
-$engineFileName = if ($isWindowsTarget) { "WebLingo.Engine.dll" } else { "libWebLingo.Engine.dylib" }
+$engineFileName = if ($isWindowsTarget) { "WebLingo.Engine.dll" } elseif ($isMacTarget) { "libWebLingo.Engine.dylib" } else { "libWebLingo.Engine.so" }
 $engineNlibName = if ($isWindowsTarget) { "WebLingo.Engine.nlib" } else { "libWebLingo.Engine.nlib" }
 $engineDll = Join-Path $objRoot $engineFileName
 $engineNlib = Join-Path $objRoot $engineNlibName
@@ -234,7 +264,7 @@ Invoke-Ncs "WebLingo.Engine" $engineArgs.ToArray()
 Copy-Item -Force $engineDll (Join-Path $pubRoot $engineFileName)
 
 # 4. Build each std module as a separate native library
-$modExt = if ($isWindowsTarget) { ".dll" } else { ".dylib" }
+$modExt = if ($isWindowsTarget) { ".dll" } elseif ($isMacTarget) { ".dylib" } else { ".so" }
 $exeExt = if ($isWindowsTarget) { ".exe" } else { "" }
 $stdModules = @(
     @{ Project = "WebLingo.StdLib";             Stem = "system";       ExtraLibs = @(); Wlg = $null },
@@ -370,14 +400,19 @@ Invoke-Ncs "wasp" $waspArgs.ToArray()
 # 6. Copy native SQLite DLL (e_sqlite3.dll) beside the native Windows executables
 if ($isWindowsTarget) {
     $sqliteCandidates = @(
-        (Join-Path $scriptDir "src\WebLingo.Cli\bin\Release\net10.0\runtimes\win-x64\native\e_sqlite3.dll"),
-        (Join-Path $env:USERPROFILE ".nuget\packages\sqlitepclraw.lib.e_sqlite3\2.1.13\runtimes\win-x64\native\e_sqlite3.dll")
+        (Join-Path $scriptDir "src\WebLingo.Cli\bin\Release\net10.0\runtimes\$Platform\native\e_sqlite3.dll"),
+        (Join-Path $env:USERPROFILE ".nuget\packages\sqlitepclraw.lib.e_sqlite3\2.1.13\runtimes\$Platform\native\e_sqlite3.dll")
     )
+    $copiedSqlite = $false
     foreach ($cand in $sqliteCandidates) {
         if (Test-Path $cand) {
             Copy-Item -Force $cand (Join-Path $pubRoot "e_sqlite3.dll")
+            $copiedSqlite = $true
             break
         }
+    }
+    if (-not $copiedSqlite) {
+        Write-Warning "e_sqlite3.dll for $Platform was not found; SQLite will require e_sqlite3.dll on PATH."
     }
 }
 

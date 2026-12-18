@@ -269,7 +269,7 @@ internal sealed class UnixProcessCapture(int pid, Stream output, Stream error) :
     [DllImport("libc")]
     private static extern int kill(int pid, int signal);
 }
-#elif MACOS
+#elif UNIX
 using System.Collections;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -279,7 +279,7 @@ using Microsoft.Win32.SafeHandles;
 namespace WebLingo.Platform.DotNet;
 
 /// <summary>
-/// Native C# macOS POSIX process capture using blittable <c>libSystem.B.dylib</c> P/Invokes: runs the child as a
+/// Native C# POSIX process capture (macOS and Linux) using blittable C library P/Invokes: runs the child as a
 /// process group leader with piped stdout/stderr so stopping it stops descendants as well.
 /// </summary>
 internal sealed class UnixProcessCapture(int pid, Stream output, Stream error) : IDisposable
@@ -287,7 +287,13 @@ internal sealed class UnixProcessCapture(int pid, Stream output, Stream error) :
     private const short SetProcessGroup = 2;
     private const int SetDescriptorFlags = 2;
     private const int CloseOnExecFlag = 1;
+#if MACOS
     private const int DuplicateCloseOnExec = 67;
+    private const string LibC = "libSystem.B.dylib";
+#else
+    private const int DuplicateCloseOnExec = 1030;
+    private const string LibC = "libc";
+#endif
     private const int ExecuteAccess = 1;
     private const int NoHang = 1;
     private const int Interrupted = 4;
@@ -482,7 +488,11 @@ internal sealed class UnixProcessCapture(int pid, Stream output, Stream error) :
         if (result != 0) throw new Win32Exception(result);
     }
 
+#if MACOS
     private static unsafe int Errno() => *__error();
+#else
+    private static unsafe int Errno() => *__errno_location();
+#endif
 
     private static byte[] ToUtf8Null(string text)
     {
@@ -527,49 +537,54 @@ internal sealed class UnixProcessCapture(int pid, Stream output, Stream error) :
         }
     }
 
-    [DllImport("libSystem.B.dylib")]
+#if MACOS
+    [DllImport(LibC)]
     private static extern unsafe int* __error();
+#else
+    [DllImport(LibC)]
+    private static extern unsafe int* __errno_location();
+#endif
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern unsafe int pipe(int* descriptors);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int fcntl(int descriptor, int command, int argument);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern unsafe int access(byte* path, int mode);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawnattr_init(nint attributes);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawnattr_destroy(nint attributes);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawnattr_setflags(nint attributes, short flags);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawnattr_setpgroup(nint attributes, int group);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawn_file_actions_init(nint actions);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawn_file_actions_destroy(nint actions);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern unsafe int posix_spawn_file_actions_addopen(nint actions, int descriptor, byte* path, int flags, int mode);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int posix_spawn_file_actions_adddup2(nint actions, int source, int destination);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern unsafe int posix_spawn(int* pid, byte* executable, nint actions, nint attributes, nint* arguments, nint* environment);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern unsafe int waitpid(int pid, int* status, int options);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibC)]
     private static extern int kill(int pid, int signal);
 }
 #endif

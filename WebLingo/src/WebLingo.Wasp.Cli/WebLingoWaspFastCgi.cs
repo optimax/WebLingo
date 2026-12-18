@@ -95,7 +95,7 @@ public static class WebLingoWaspFastCgi
             {
                 log.WriteLine($"WASP serving FastCGI on its standard input ({environment}).");
                 log.Flush();
-#if !MACOS
+#if !UNIX
                 if (OperatingSystem.IsWindows()) server.ServePipeAsync(new SafePipeHandle(StandardInput(), ownsHandle: false), stopping.Token).GetAwaiter().GetResult();
                 else
 #endif
@@ -148,7 +148,7 @@ public static class WebLingoWaspFastCgi
     /// </summary>
     private static bool FromWebServer()
     {
-#if !MACOS
+#if !UNIX
         if (OperatingSystem.IsWindows())
         {
             var input = StandardInput();
@@ -166,7 +166,7 @@ public static class WebLingoWaspFastCgi
         }
     }
 
-#if !MACOS
+#if !UNIX
     private static nint StandardInput() => GetStdHandle(-10);
 
     [DllImport("kernel32.dll")]

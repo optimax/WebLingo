@@ -44,7 +44,7 @@ public sealed class DotNetNetwork(IReadOnlyCollection<string>? allowed = null) :
             throw new WebLingoNetworkException(WebLingoNetworkErrorKind.InvalidAddress, $"'{request.Url}' is not an http or https address");
         }
         Check(address.Host);
-#if NATIVE_CSHARP && MACOS
+#if NATIVE_CSHARP && UNIX
         return SendNativeHttp(request, address);
 #elif NATIVE_CSHARP
         return SendWinHttp(request, address);
@@ -92,7 +92,7 @@ public sealed class DotNetNetwork(IReadOnlyCollection<string>? allowed = null) :
                 exception is TaskCanceledException or OperationCanceledException ? $"'{request.Url}' did not answer in time" : $"'{request.Url}': {exception.Message}");
         }
     }
-#elif MACOS
+#elif UNIX
     private static WebLingoHttpIncoming SendNativeHttp(WebLingoHttpOutgoing request, Uri address)
     {
         bool isHttps = string.Equals(address.Scheme, "https", StringComparison.OrdinalIgnoreCase);

@@ -1,24 +1,34 @@
 #!/usr/bin/env bash
-# Builds WebLingo and WASP using the native self-hosted C# compiler (ncs) on macOS.
-# Supports native macOS targets (macos-arm64, macos-x64) and Windows cross-compilation (win-x64).
+# Builds WebLingo and WASP using the native self-hosted C# compiler (ncs) on Linux or macOS.
+# Supports all 7 concrete targets: win-x64, win-x86, win-arm64, linux-x64, linux-arm64, macos-arm64, macos-x64.
 # Usage:
-#   WebLingo/build-native.sh [--platform macos-arm64|macos-x64|win-x64] [--ncs <path>]
-#       [--macos-sdk <path>] [--output <dir>] [--rebuild-core] [-O0] [--trace]
+#   WebLingo/build-native.sh [--platform win-x64|win-x86|win-arm64|linux-x64|linux-arm64|macos-arm64|macos-x64]
+#       [--ncs <path>] [--macos-sdk <path>] [--linux-sysroot <path>] [--output <dir>] [--rebuild-core] [-O0] [--trace]
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd "$script_dir/.." && pwd)
 src_root="$script_dir/src"
 
+host_os=$(uname -s)
 host_arch=$(uname -m)
-if [ "$host_arch" = "arm64" ]; then
-  platform="macos-arm64"
+if [ "$host_os" = "Linux" ]; then
+  if [ "$host_arch" = "aarch64" ] || [ "$host_arch" = "arm64" ]; then
+    platform="linux-arm64"
+  else
+    platform="linux-x64"
+  fi
 else
-  platform="macos-x64"
+  if [ "$host_arch" = "arm64" ] || [ "$host_arch" = "aarch64" ]; then
+    platform="macos-arm64"
+  else
+    platform="macos-x64"
+  fi
 fi
 
 ncs_path=""
 macos_sdk=""
+linux_sysroot=""
 custom_output=""
 rebuild_core=0
 incremental=0
@@ -33,6 +43,8 @@ while [ $# -gt 0 ]; do
       ncs_path="$2"; shift 2 ;;
     --macos-sdk)
       macos_sdk="$2"; shift 2 ;;
+    --linux-sysroot)
+      linux_sysroot="$2"; shift 2 ;;
     --output)
       custom_output="$2"; shift 2 ;;
     --rebuild-core)
@@ -50,9 +62,9 @@ while [ $# -gt 0 ]; do
 done
 
 case "$platform" in
-  macos-arm64|macos-x64|win-x64) ;;
+  win-x64|win-x86|win-arm64|linux-x64|linux-arm64|macos-arm64|macos-x64) ;;
   *)
-    echo "build-native.sh: unsupported --platform '$platform' (expected macos-arm64, macos-x64, or win-x64)" >&2
+    echo "build-native.sh: unsupported --platform '$platform'" >&2
     exit 2 ;;
 esac
 
@@ -100,9 +112,13 @@ else
 fi
 
 is_windows=0
-if [ "$platform" = "win-x64" ]; then
-  is_windows=1
-fi
+is_macos=0
+is_linux=0
+case "$platform" in
+  win-*) is_windows=1 ;;
+  macos-*) is_macos=1 ;;
+  linux-*) is_linux=1 ;;
+esac
 
 std_obj_root="$obj_root/std"
 std_pub_root="$pub_root/std"
@@ -118,6 +134,9 @@ fi
 common_flags=("$opt_flag" "--platform" "$platform" "--nullable" "enable" "-d" "NATIVE_CSHARP")
 if [ -n "$macos_sdk" ]; then
   common_flags+=("--macos-sdk" "$macos_sdk")
+fi
+if [ -n "$linux_sysroot" ]; then
+  common_flags+=("--linux-sysroot" "$linux_sysroot")
 fi
 if [ "$trace_flag" -eq 1 ]; then
   common_flags+=("--trace")
@@ -247,7 +266,7 @@ if [ "$is_windows" -eq 1 ]; then
   engine_pub="$pub_root/WebLingo.Engine.dll"
   mod_ext=".dll"
   exe_ext=".exe"
-else
+elif [ "$is_macos" -eq 1 ]; then
   core_lib="$core_dir/libNativeCore.dylib"
   core_nlib="$core_dir/NativeCore.nlib"
   core_pub="$pub_root/libNativeCore.dylib"
@@ -255,6 +274,15 @@ else
   engine_nlib="$obj_root/libWebLingo.Engine.nlib"
   engine_pub="$pub_root/libWebLingo.Engine.dylib"
   mod_ext=".dylib"
+  exe_ext=""
+else
+  core_lib="$core_dir/libNativeCore.so"
+  core_nlib="$core_dir/NativeCore.nlib"
+  core_pub="$pub_root/libNativeCore.so"
+  engine_lib="$obj_root/libWebLingo.Engine.so"
+  engine_nlib="$obj_root/libWebLingo.Engine.nlib"
+  engine_pub="$pub_root/libWebLingo.Engine.so"
+  mod_ext=".so"
   exe_ext=""
 fi
 

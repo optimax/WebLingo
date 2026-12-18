@@ -49,7 +49,7 @@ public static class WebLingoConsoleText
             error.WriteLine($"{location}: {bold} {description}");
             return;
         }
-#if !MACOS
+#if !UNIX
         const int standardError = -12;
         const uint virtualTerminal = 0x0004;
         var handle = GetStdHandle(standardError);

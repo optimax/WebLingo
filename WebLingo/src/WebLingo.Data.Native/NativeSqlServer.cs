@@ -690,7 +690,7 @@ internal static class NativeSqlServer
     /// </summary>
     private sealed unsafe class SspiNegotiateClient : IDisposable
     {
-#if MACOS
+#if UNIX
         public SspiNegotiateClient(string spn)
         {
             _ = spn;

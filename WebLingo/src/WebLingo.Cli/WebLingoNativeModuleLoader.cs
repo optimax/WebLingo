@@ -24,6 +24,8 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
 {
 #if NATIVE_CSHARP && MACOS
     private const string Extension = ".dylib";
+#elif NATIVE_CSHARP && LINUX
+    private const string Extension = ".so";
 #else
     private const string Extension = ".dll";
 #endif
@@ -335,7 +337,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         IntPtr library;
         IntPtr proc;
         ReadOnlySpan<byte> entryName = "weblingo_native_module\0"u8;
-#if MACOS
+#if UNIX
         var pathBytes = new byte[System.Text.Encoding.UTF8.GetByteCount(file) + 1];
         System.Text.Encoding.UTF8.GetBytes(file, 0, file.Length, pathBytes, 0);
         fixed (byte* pathPtr = pathBytes)
@@ -369,7 +371,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         var handle = GCHandle.Alloc(context);
         try
         {
-            var register = (delegate* unmanaged<IntPtr, int>)proc;
+            var register = (delegate* unmanaged[Stdcall]<IntPtr, int>)proc;
             var status = register(GCHandle.ToIntPtr(handle));
             if (status != 0)
             {
@@ -385,9 +387,15 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         }
     }
 
-#if MACOS
+#if UNIX
     private const int RtldNow = 2;
+#if MACOS
     private const int RtldLocal = 4;
+    private const string LibDl = "libSystem.B.dylib";
+#else
+    private const int RtldLocal = 0;
+    private const string LibDl = "libdl";
+#endif
 
     private static unsafe string PtrToUtf8(byte* ptr)
     {
@@ -396,13 +404,13 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         return len == 0 ? "" : System.Text.Encoding.UTF8.GetString(ptr, len);
     }
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibDl)]
     private static extern unsafe IntPtr dlopen(byte* path, int mode);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibDl)]
     private static extern unsafe IntPtr dlsym(IntPtr handle, byte* symbol);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(LibDl)]
     private static extern unsafe byte* dlerror();
 #else
     [DllImport("kernel32.dll")]

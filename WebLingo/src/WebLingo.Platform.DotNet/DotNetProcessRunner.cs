@@ -13,12 +13,12 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
         {
             if (OperatingSystem.IsWindows())
             {
-#if !MACOS
+#if !UNIX
                 using var child = WindowsProcessCapture.Start(program, arguments);
                 return Capture(child.Output, child.Error, child.WaitForExitAsync, child.Stop, timeoutMs, maxOutputBytes);
 #endif
             }
-#if !NATIVE_CSHARP || MACOS
+#if !NATIVE_CSHARP || UNIX
             if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             {
                 using var child = UnixProcessCapture.Start(program, arguments);
@@ -28,7 +28,7 @@ public sealed class DotNetProcessRunner : IWebLingoProcessRunner
 #if !NATIVE_CSHARP
             return RunManaged(program, arguments, timeoutMs, maxOutputBytes);
 #else
-            throw new PlatformNotSupportedException("Native process capture is currently implemented on Windows and macOS.");
+            throw new PlatformNotSupportedException("Native process capture is currently implemented on Windows, Linux, and macOS.");
 #endif
         }
         catch (Exception failure) when (failure is Win32Exception or IOException or InvalidOperationException or NotSupportedException)
