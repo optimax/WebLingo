@@ -1,6 +1,8 @@
 # TO-DO WebLingo
 
-# TO-DO WASP Forum
+## Native Compilation for All Targets
+
+Use native (self-hosted) ncs to compile MaxLingo/WebLingo/WASP for all targets.
 
 # END-OF-TO-DO
 
