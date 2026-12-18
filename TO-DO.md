@@ -1,8 +1,28 @@
 # TO-DO WebLingo
 
-## Native Compilation for All Targets
+## [QUESTION] Native Compilation for All Targets
 
 Use native (self-hosted) ncs to compile MaxLingo/WebLingo/WASP for all targets.
+
+**Q1: How should we handle the targets (`win-x86`, `linux-x64`, `linux-arm64`) that are not yet in the installed self-hosted `ncs` binary?** The installed self-hosted `ncs` (`2026.12.16.1257-3170067`) supports only `win-x64`, `win-arm64`, `macos-arm64`, `macos-x64`, and `macos-universal`. Support for `win-x86`, `linux-x64`, and `linux-arm64` already landed in the compiler repository (`688124d`, 2026-12-18) with its cross-linking toolchains and sysroots on disk, but only the `.NET`-hosted compiler binary has been built at `688124d` so far — the self-hosted `ncs` distribution has not yet been rebuilt and reinstalled from `688124d`, and repository rules forbid changing another project from here. What is being decided: which compiler to use while bringing up all targets in WebLingo.
+
+- (a) Implement and verify all 7 targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`) in WebLingo now using the `688124d` compiler binary, and also verify the 4 targets supported by the currently installed self-hosted `ncs` (`win-x64`, `win-arm64`, `macos-arm64`, `macos-x64`), so that WebLingo's scripts automatically run on self-hosted `ncs` for all 7 targets as soon as you rebuild and reinstall it.
+- (b) Pause this task until you rebuild and reinstall self-hosted `ncs` (`688124d` or later), then run all implementation and verification strictly with that self-hosted `ncs`.
+- (c) Limit this task to the 4 concrete targets the currently installed self-hosted `ncs` already supports (`win-x64`, `win-arm64`, `macos-arm64`, `macos-x64`), and leave `win-x86`, `linux-x64`, and `linux-arm64` for a follow-up task after self-hosted `ncs` is updated.
+
+I recommend (a): it unblocks all WebLingo code, build scripts, and packaging work right away without modifying another repository, and requires no further WebLingo changes once self-hosted `ncs` is reinstalled. Assumed until answered: waiting before editing code or build scripts.
+
+A1:
+
+**Q2: Which targets and MaxLingo deliverables should this task cover?** Today, `WebLingo/build-embed.ps1` compiles `maxlingo.dll` (`win-x64` and `win-x86`) with `.NET 10 NativeAOT`, `WebLingo/pack-embed.ps1` packs the managed `WebLingo.Embed` NuGet package for `.NET` hosts, `WebLingo/build-native.ps1` compiles native `weblingo` and `wasp` for `win-x64`, `macos-arm64`, and `macos-x64`, and standalone `maxlingo` CLI support (`.maxl`/`.maxb`) has open design questions in `Documents/maxlingo.md`. The `ncs` compiler supports `--target dll` (`[UnmanagedCallersOnly]` C-ABI exports with joined runtime) on all 7 concrete targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`) plus `macos-universal`. What is being decided: the exact set of targets and MaxLingo outputs to build and package natively in this task.
+
+- (a) Replace `.NET NativeAOT` with `ncs --target dll` for the MaxLingo embedding shared library (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`) and build/package native `weblingo`, `wasp`, and `maxlingo` for all 7 concrete targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`), while keeping the managed `WebLingo.Embed` NuGet package for `.NET` hosts and leaving the standalone `maxlingo` CLI (`.maxl`/`.maxb`) for a separate task.
+- (b) Everything in (a), plus `macos-universal` universal binaries/archives for macOS alongside (or in place of) separate `macos-arm64` and `macos-x64` archives.
+- (c) Build and package native `weblingo`, `wasp`, and `ncs`-built `maxlingo` only for `win-x64`, `win-x86`, `macos-arm64`, `macos-x64`, and `linux-x64` (omitting `win-arm64` and `linux-arm64` for now).
+
+I recommend (a): it matches WebLingo's full 7-target distribution matrix, removes `.NET NativeAOT` from `maxlingo.dll` completely, and keeps the open standalone `maxlingo` CLI design questions cleanly separated. Assumed until answered: waiting before editing code or build scripts.
+
+A2:
 
 # END-OF-TO-DO
 
