@@ -1,28 +1,22 @@
 # TO-DO WebLingo
 
-## Native Compilation for All Targets
+## [IDLE] Native Compilation for All Targets
 
 Use native (self-hosted) `ncs` to make MaxLingo, WebLingo, and WASP completely native for all 7 concrete targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`), replacing `.NET NativeAOT` with `ncs --target dll` for the native MaxLingo embedding library (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`). Retain the fully managed WebLingo, MaxLingo (`WebLingo.Embed`), and WASP libraries and packages (including `WebLingo.Hosting.AspNetCore`) as a supported alternative for embedding into managed `.NET` projects, keeping the unified source dual-compilable under both `ncs` and `.NET 10`.
 
-Q1: How should we handle the targets (`win-x86`, `linux-x64`, `linux-arm64`) that are not yet in the installed self-hosted `ncs` binary? The installed self-hosted `ncs` (`2026.12.16.1257-3170067`) supports only `win-x64`, `win-arm64`, `macos-arm64`, `macos-x64`, and `macos-universal`. Support for `win-x86`, `linux-x64`, and `linux-arm64` already landed in the compiler repository (`688124d`, 2026-12-18) with its cross-linking toolchains and sysroots on disk, but only the `.NET`-hosted compiler binary has been built at `688124d` so far — the self-hosted `ncs` distribution has not yet been rebuilt and reinstalled from `688124d`, and repository rules forbid changing another project from here. What is being decided: which compiler to use while bringing up all targets in WebLingo.
+2026-12-18 (Gemini 4 Neon High): Approved decisions recorded in `Documents/unifying-managed-and-native.md`, section 5; split into Parts 1–3 below. Waits for its parts.
 
-- (a) Implement and verify all 7 targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`) in WebLingo now using the `688124d` compiler binary, and also verify the 4 targets supported by the currently installed self-hosted `ncs` (`win-x64`, `win-arm64`, `macos-arm64`, `macos-x64`), so that WebLingo's scripts automatically run on self-hosted `ncs` for all 7 targets as soon as you rebuild and reinstall it.
-- (b) Pause this task until you rebuild and reinstall self-hosted `ncs` (`688124d` or later), then run all implementation and verification strictly with that self-hosted `ncs`.
-- (c) Limit this task to the 4 concrete targets the currently installed self-hosted `ncs` already supports (`win-x64`, `win-arm64`, `macos-arm64`, `macos-x64`), and leave `win-x86`, `linux-x64`, and `linux-arm64` for a follow-up task after self-hosted `ncs` is updated.
+## [WORKING] Native Compilation for All Targets, Part 1: Native WebLingo and WASP for All 7 Targets
 
-I recommend (a): it unblocks all WebLingo code, build scripts, and packaging work right away without modifying another repository, and requires no further WebLingo changes once self-hosted `ncs` is reinstalled. Assumed until answered: waiting before editing code or build scripts.
+`Documents/unifying-managed-and-native.md`, section 5, Part 1: generalize Unix/Linux/Win32/Win-ARM64 source guards and dynamic loaders (`UNIX`, `LINUX`, `MACOS`, `WIN32`, `ARM64`, Linux `libdl.so.2`/`libsqlite3.so.0`, Windows `win-x64`/`win-x86`/`win-arm64` `e_sqlite3.dll`, Win32 `stdcall` COM vtables, and 32-bit safety), extend `WebLingo/build-native.ps1` to all 7 targets with platform-aware `ncs` and `linux-sysroot-*` discovery, and build and verify all 7 targets (executing `win-x64` and `win-x86` natively on Windows, binary-verifying cross targets, and verifying the 4 targets supported by the installed self-hosted `ncs`).
 
-A1: (a)
+## Native Compilation for All Targets, Part 2: Native `ncs`-Built MaxLingo Library for All 7 Targets
 
-Q2: Which targets and MaxLingo deliverables should this task cover? Today, `WebLingo/build-embed.ps1` compiles `maxlingo.dll` (`win-x64` and `win-x86`) with `.NET 10 NativeAOT`, `WebLingo/pack-embed.ps1` packs the managed `WebLingo.Embed` NuGet package for `.NET` hosts, `WebLingo/build-native.ps1` compiles native `weblingo` and `wasp` for `win-x64`, `macos-arm64`, and `macos-x64`, and standalone `maxlingo` CLI support (`.maxl`/`.maxb`) has open design questions in `Documents/maxlingo.md`. The `ncs` compiler supports `--target dll` (`[UnmanagedCallersOnly]` C-ABI exports with joined runtime) on all 7 concrete targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`) plus `macos-universal`. What is being decided: the exact set of targets and MaxLingo outputs to build and package natively in this task.
+`Documents/unifying-managed-and-native.md`, section 5, Part 2: make `WebLingo.Embed` (`MaxLingoEngine.cs` and `MaxLingoExports.cs`) dual-compilable under `#if NATIVE_CSHARP` and `.NET 10`, replace `.NET NativeAOT` in `WebLingo/build-embed.ps1` / `build-embed.bat` with `ncs --target dll` for all 7 targets (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`), verify `win-x64` and `win-x86` end-to-end with Delphi 13 (`dcc64` and `dcc32` `MaxLingoTest.dpr`), verify cross-target exports and self-hosted `ncs` builds, and confirm managed `WebLingo.Embed` tests and NuGet packing remain green.
 
-- (a) Replace `.NET NativeAOT` with `ncs --target dll` for the MaxLingo embedding shared library (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`) and build/package native `weblingo`, `wasp`, and `maxlingo` for all 7 concrete targets (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`), while keeping the managed `WebLingo.Embed` NuGet package for `.NET` hosts and leaving the standalone `maxlingo` CLI (`.maxl`/`.maxb`) for a separate task.
-- (b) Everything in (a), plus `macos-universal` universal binaries/archives for macOS alongside (or in place of) separate `macos-arm64` and `macos-x64` archives.
-- (c) Build and package native `weblingo`, `wasp`, and `ncs`-built `maxlingo` only for `win-x64`, `win-x86`, `macos-arm64`, `macos-x64`, and `linux-x64` (omitting `win-arm64` and `linux-arm64` for now).
+## Native Compilation for All Targets, Part 3: Native Packaging and Documentation for All 7 Targets
 
-I recommend (a): it matches WebLingo's full 7-target distribution matrix, removes `.NET NativeAOT` from `maxlingo.dll` completely, and keeps the open standalone `maxlingo` CLI design questions cleanly separated. Assumed until answered: waiting before editing code or build scripts.
-
-A2: (a) — retain fully managed WebLingo, MaxLingo (`WebLingo.Embed`), and WASP (including `WebLingo.Hosting.AspNetCore`) as an alternative for embedding into managed `.NET` projects.
+`Documents/unifying-managed-and-native.md`, section 5, Part 3: extend `Installers/Windows/package-native.ps1` (and `package-native.bat`) to cover Windows (`win-x64`, `win-x86`, `win-arm64`), macOS (`macos-arm64`, `macos-x64`), Linux (`linux-x64`, `linux-arm64`, via `Installers/Linux/package-native.ps1` and `Installers/Linux/readme-native.md`), and MaxLingo native archives (`maxlingo-<ver>-<platform>-native.zip` / `.tar.gz`), verify all archives, and update `Documents/maxlingo-embedding-abi.md`, `Documents/maxlingo.md`, `implementation.md`, and `HANDOFF.md`.
 
 # END-OF-TO-DO
 
