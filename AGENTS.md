@@ -1,15 +1,17 @@
 # Agent Instructions
 
+**Check that you have all of this file.** Some tools give an agent only the beginning of a long rule file, without saying so. This file ends with the line "End of AGENTS.md." If you do not see that line, read the whole file from disk before you do anything else.
+
 ## Purpose
 
-This file holds the general rules for coding agents working in this repository: how to start and end a session, how to change source, how to verify and deliver changes, and when to ask. Nothing in it is specific to this repository's project: it is a copy of one master, the same in every project of the user's (section 14, "This File Is a Copy").
+This file holds the general rules for coding agents working in this repository: how to start and end a session, how to change source, how to verify and deliver changes, how to work through `TO-DO.md`, and when to ask. Nothing in it is specific to this repository's project: it is a copy of one master, the same in every project of the user's (section 14, "This File Is a Copy").
 
 What is specific lives beside the code:
 
 - `implementation.md` at the root describes the project as a whole: what it is, its documents, its layout and projects, its development environment, its design decisions and conventions, how it is built and tested, what to do after each task, its known traps, and the choices not to change without asking.
 - An `implementation.md` in a project's folder, where there is one, describes that project: its conventions, the user's requirements for it, and how it is built.
 - `HANDOFF.md` at the root, and in a project's folder where there is one, records the current state of the work and its next steps.
-- `TO-DO.md` holds the tasks in order of priority, worked as `TO-DO-INSTRUCTIONS.md` describes; `DONE.md` holds the tasks that are done.
+- `TO-DO.md` holds the tasks in order of priority, worked as section 19 describes; `DONE.md` holds the tasks that are done.
 
 Every coding agent working on this repository should read this file completely before modifying the project.
 
@@ -94,8 +96,8 @@ Always separate presentation from program logic. Do not clutter the presentation
 The design of a project, and who decided what, is recorded in its design documents, which `implementation.md` names along with how they mark the status of a decision.
 
 - Implement what the user has approved. Do not change an approved decision, or work around it, without the user's explicit approval.
-- When you interpret a decision of the user's and it does not seem to make sense, do not follow it blindly: you may have misread it, or the user may not have seen what follows from it. Question it: ask the user to confirm it, explain why it does not seem to make sense, and offer alternatives that do (`TO-DO-INSTRUCTIONS.md` says how to ask). Once the user confirms it, follow it.
-- Do not treat a proposal, a recommendation, or a deliberately open question as decided: not in code, in tests, in comments, or in documents. Where a task needs one settled, ask (`TO-DO-INSTRUCTIONS.md` says how). Until it is answered, build so that the choice stays easy to change, and say which choice you made.
+- When you interpret a decision of the user's and it does not seem to make sense, do not follow it blindly: you may have misread it, or the user may not have seen what follows from it. Question it: ask the user to confirm it, explain why it does not seem to make sense, and offer alternatives that do (section 19, "Questions", says how to ask). Once the user confirms it, follow it.
+- Do not treat a proposal, a recommendation, or a deliberately open question as decided: not in code, in tests, in comments, or in documents. Where a task needs one settled, ask (section 19, "Questions", says how). Until it is answered, build so that the choice stays easy to change, and say which choice you made.
 - Where the design documents are silent and the work needs a decision that users or other components will depend on (semantics, file and wire formats, protocols, public interfaces), do not invent it: ask. Record a choice made only to unblock work as a proposal, where `implementation.md` says.
 - Before asking which way to do something, check that it can be done at all: walk each option through every host, platform and mode the project supports, and against what its platforms fix (what is decided only when a process starts, what is shared between sites or users). Where the premise itself fails, say so in the question, why, and offer what would work instead, as one of its options, rather than options that each fail.
 - When the user approves a decision, record it in the design documents in the same change, with the date.
@@ -421,7 +423,7 @@ Update an `implementation.md` when the work changes a convention, requirement, d
 
 ## This File Is a Copy
 
-This `AGENTS.md`, like `TO-DO-INSTRUCTIONS.md`, is a copy of a master kept in the user's `.projects` repository, in its `Templates` folder. Every project's copy is identical to the master.
+This `AGENTS.md` is a copy of a master kept in the user's `.projects` repository, in its `Templates` folder. Every project's copy is identical to the master.
 
 - Do not change the copy in a project. What is specific to a project goes into its `implementation.md`.
 - A rule that should hold in every project is changed in the master, and the master is then copied to every project. Propose such a change to the user rather than making it on your own.
@@ -453,7 +455,7 @@ When running autonomously on a series of tasks and the current session reaches 9
 
 When working on an assigned task, work in a git branch specific to that task, with a name starting with `claude/`. Commit changes to git when you are done with a task.
 
-When the task is done, land its branch in `main` as a fast-forward (`git merge --ff-only`; if `main` has moved on in the meantime, first rebase the branch onto it with `git rebase main`, reconciling any conflicts), so that the history stays a straight line with no merge commits, then delete the branch. This holds for every task, whether or not it came from `TO-DO.md`; `TO-DO-INSTRUCTIONS.md` gives the steps for one that did. Where a repository's main branch has another name, its `implementation.md` says which.
+When the task is done, land its branch in `main` as a fast-forward (`git merge --ff-only`; if `main` has moved on in the meantime, first rebase the branch onto it with `git rebase main`, reconciling any conflicts), so that the history stays a straight line with no merge commits, then delete the branch. This holds for every task, whether or not it came from `TO-DO.md`; section 19 says what else a task from there needs. Where a repository's main branch has another name, its `implementation.md` says which.
 
 Stage the files you changed for the task by their paths (`git add <file> ...`). Never use `git add -A`, `git add .` or `git commit -a`. Do not commit changes you did not make, such as the user's uncommitted work or the by-products of builds and of the IDE, unless they are part of the task. If a file you must change already holds uncommitted changes that are not yours, stage only your own and tell the user what you left uncommitted.
 
@@ -482,11 +484,116 @@ When instructions conflict, use the following priority:
 1. The user's explicit instruction in the current task.
 2. A project's own `implementation.md`.
 3. The root `implementation.md`, and the decisions the user approved in the design documents it names.
-4. `TO-DO-INSTRUCTIONS.md`, while working through `TO-DO.md`.
-5. This `AGENTS.md`.
-6. `HANDOFF.md` files, for current-state information.
-7. Existing conventions inferred from source.
+4. This `AGENTS.md`.
+5. `HANDOFF.md` files, for current-state information.
+6. Existing conventions inferred from source.
 
 The current source tree remains authoritative regarding what is actually implemented.
 
 When uncertain about a design decision that could materially affect existing behavior, ask before making the change.
+
+------
+
+# 19. Working Through TO-DO.md
+
+The file `TO-DO.md` contains tasks that are to be performed top-to-bottom, in order of their priority. Only when the user tells you to, process and implement all TO-DO items that are not marked DONE, DEFER, STOP, IGNORE, or QUESTION, one by one.
+
+What this section leaves to the project, such as what to do after each task and where new tasks come from, is in `implementation.md`.
+
+**IMPORTANT**: Do not stop mid turn. Continue until you have resolved all tasks in the TO-DO, or until there are no more tasks that are still open. Monitor your own actions and **absolutely make sure the user never waits for an update from you longer than 5 minutes**. A user interrupt without any specific message means "Report now and continue working."
+
+Always start and re-start after completing each task from the top to pick up the highest priority tasks.
+
+When reading TO-DO, read it in its entirety and analyze which tasks are related, so that you don't make design decisions that you are going to regret further down the line. Understand that some tasks may be related to other tasks and choices you make for one may conflict with the best choices for a future task. Where `implementation.md` says that parts of the work build on one another, read what the design documents say about the later parts too before settling a data structure or a contract.
+
+## Marks
+
+A mark goes at the beginning of a task's heading, *before* the task's title: `## [WORKING] Title`.
+
+| Mark | Set by | Meaning |
+|---|---|---|
+| `[WORKING]` | the agent | Being worked on right now |
+| `[IDLE]` | the agent | Started, and waiting for something; a dated line under it says for what |
+| `[PAUSED]` | the agent | Started and interrupted; the agent continues it |
+| `[QUESTION]` | the agent | Has a question for the user; left alone until the user removes the mark |
+| `[DONE]` | the agent | Finished and landed in `main` |
+| `[STOP]` | the user | The agent stops here and waits |
+| `[DEFER]` | the user | Not now: skipped until the user brings it back |
+| `[IGNORE]` | the user | Not to be done: skipped, and kept for the record |
+
+As soon as you start ***considering*** a TO-DO item, mark it [WORKING]. Don't wait until you start making actual changes.
+
+[WORKING] means that the task is being worked on right now: considered, designed, coded or checked, by you or by one of your subagents. A task whose work has stopped for the time being, because it waits to land in `main`, waits for main's checks, or is queued behind another task or behind a subagent busy with something else, is marked [IDLE] instead, with a dated line under it saying what it waits for. Mark it [WORKING] again when work on it resumes.
+
+When you encounter a task marked [STOP], stop the execution (do not process this task) and wait for user commands.
+
+A task marked [PAUSED] was started and then paused by the agent (for example, when the work had to stop for a move to another machine, or when the session reached its usage limits, section 15), not by the user: it is not done, and the agent must continue it. Treat it as an open task in its place in the order: mark it [WORKING] again when you take it up, and go on from where its notes in `TO-DO.md` say it stands. It is unlike [STOP], which the user sets to make the agent stop and wait.
+
+Skip a task marked [DEFER] or [IGNORE]. Both are the user's marks, and only the user removes them.
+
+## Large Tasks
+
+A task too large to land in one piece is split into tasks of its own, one per part, each placed in `TO-DO.md` in its order and each marked [DONE] when its part lands. Define the parts in a permanent document first (section 14, "Referring to Work"). The parent task keeps the user's requirement and points to that document and to its parts' tasks; it is marked [IDLE] while any of its parts is open, and [DONE] when the last one is done.
+
+## Questions
+
+Do not hesitate to ask the user any questions when something is unclear, or when you are faced with a design decision. A task that needs a decision the design documents leave open, as a proposal, as deliberately undecided, or by not making it at all, needs the user's answer: do not settle it yourself (section 3). When you need to ask the user a clarifying question, do not pop a modal blocking dialog in the interactive chat. Ask it by placing it in `TO-DO.md`, underneath the relevant task description, formatted in **bold**, and continue with other TO-DOs in the meantime, while waiting for the user's answers. When an answer approves a decision, record it in the design documents as part of that task.
+
+Write each question so that the user can answer it without asking for an explanation:
+
+- Start with the situation in plain words, with a small example where one helps (a few lines of code or of a document, a concrete case), before any internal names.
+- Say what is actually being decided, in one sentence.
+- Give each choice in a short line or two of plain words: what happens for the user, not how the code does it. Implementation details (class names, internal function names) go after the choices, only where they change the decision.
+- Say which choice is recommended and why, in one or two sentences, and what is assumed until the user answers.
+- Keep it short. Split a question that holds several decisions into separate questions.
+- Do not ask a question whose recommendation would be none of its options: ask instead about what would work, or whether its premise should be dropped (section 3).
+
+Do not mark tasks that have active/unanswered questions on them as [DONE] — mark them as [QUESTION], also when the question is about a task you have not started yet. As long as the heading is marked a [QUESTION], do not try to ingest the answers or act on them — leave that task alone. The user is still actively editing it and the answer may still change. Once the user removes [QUESTION] from the task, it is considered answered. Make sure answered questions are not formatted bold any more.
+
+## Working a Task
+
+When working on a task, create and work in a temporary git branch off of `main`, named `claude/` followed by a name whose relation to the task is obvious (section 16).
+
+Have at most four subagents at work at the same time. Every build and check shares the machine's cores and memory, and more work at once makes each task's checks slower, so finish and land work before starting more.
+
+When you are truly done and complete with each task, commit that task's work, pull `main`, and land your branch in `main` as section 16 says: as a fast-forward, after which the branch is deleted. Then mark that task [DONE] in the TO-DO itself. DO NOT mark the task [DONE] while you are still working on it — only when you are completely done with it!
+
+A task is done when its work has landed in `main` and passed what `implementation.md` asks under "After Each Task". Reuse test results when `main` fast-forwards to the verified tree. If integration changes the tree, run any tests whose results those changes could affect. Do not keep a landed task open for anything that comes up later, a follow-on from an answer to one of its questions included: make that a new task of its own, and mark the landed one [DONE].
+
+## After Each Task
+
+After completing each task, do what the project's `implementation.md` says under "After Each Task": its checks, its build, and its publish step. Where it has no such section, build the solution in Release mode and select tests according to section 7. Say in the task's notes which checks could not be run, and on which platforms the work was not tried (section 11).
+
+After a change to documents alone, section 7 says how little of this is left.
+
+Then push `main`, as section 16 says.
+
+## Done Tasks
+
+Once a task is marked as [DONE], move it to the end of `DONE.md`, removing it from `TO-DO.md`.
+
+To reject a done task, the user moves it back into `TO-DO.md` without its [DONE] mark, with a line saying what is wrong. It is then an open task again, in the place the user gave it.
+
+## TO-DO.md and DONE.md in git
+
+Your own edits to `TO-DO.md` and `DONE.md` (marks, questions, moving a done task) go into the task's commit, with you as the author. Edits of the user's that you find uncommitted in either file are committed first, on their own, with the user as the author (section 16).
+
+TO-DO list is a live document. Be careful to verify that `TO-DO.md` hasn't changed in the meantime before you make any changes to it, or undertake a new task. The user may be editing it: adding tasks, answering questions, moving a rejected task back. Be very careful when switching branches: it must not overwrite the user's, or another agent's, uncommitted edits to it or to any other file they are editing.
+
+Monitor for TO-DO changes as you are working through a task. When you detect changes, re-read the TO-DO **from the beginning**, as instructions may have changed, and the highest priority tasks are always at the top.
+
+## Where a Run Ends
+
+Proceed until the end, or until you encounter the line `# END-OF-TO-DO`, or `# STOP` whichever comes first. Do NOT work on TO-DO items beyond one of these markers.
+
+## Proceed Autonomously
+
+Continue generating tasks for what needs to be done next, without waiting for any approval or decision. Take them from where `implementation.md` says the project's planned work is recorded, in the order it gives; where it names no such place, from what the user's tasks and the project's documents call for next. Turn the open questions recorded there into questions for the user when the work reaches them. Insert all the tasks you know you are going to follow, as many as you can reasonably predict at a time, into `TO-DO.md`, below the open tasks there and above `# END-OF-TO-DO`.
+
+Make reasonable guesses about implementation details when needed, and say in the task's notes what you guessed. A guess never settles a decision the design documents leave open, nor changes one the user approved (section 3): ask about those, as above, and continue with other work while waiting for the answer.
+
+The run ends when nothing more follows from the user's tasks and the project's documents. Do not invent work to keep it going.
+
+------
+
+End of AGENTS.md.
