@@ -1,13 +1,13 @@
 # MaxLingo Embedding C ABI (v1)
 
-**Date:** 2026-12-13
-**Status:** Approved direction (owner's answer A1 (b), 13 December 2026: thin Delphi wrapper over a C-ABI `maxlingo.dll` built from the single C# engine via .NET 10 NativeAOT for Win32 and Win64)
+**Date:** 2026-12-13 (updated 2026-12-18)
+**Status:** Approved direction (owner's answer A1 (b), 13 December 2026: thin Delphi wrapper over a C-ABI `maxlingo.dll`; updated 18 December 2026, A1 (a) & A2 (a) on `Native Compilation for All Targets`: compiled directly with `ncs --target dll` across all 7 native targets with zero `.NET` dependency, while retaining managed `WebLingo.Embed` NuGet for `.NET 10` hosts)
 
 ------
 
 ## 1. Overview
 
-`maxlingo.dll` exposes the single C# WebLingo/MaxLingo compiler, WLBC bytecode serializer, runtime, register VM, and sandboxed standard modules to native hosts written in Delphi (32-bit and 64-bit), C, C++, or any language that speaks the C ABI. Built with .NET 10 NativeAOT (`PublishAot=true`, `NativeLib=Shared`), the DLL requires no installed .NET runtime on the host machine and supports both `win-x86` (32-bit MarkPad) and `win-x64` (64-bit MarkPad), as well as Linux and macOS shared libraries.
+`maxlingo` exposes the single C# WebLingo/MaxLingo compiler, WLBC bytecode serializer, runtime, register VM, and sandboxed standard modules to native hosts written in Delphi (32-bit and 64-bit), C, C++, Python, or any language that speaks the C ABI. Compiled directly with `ncs --target dll` (joining `NativeCore` in-process with zero `.NET` runtime dependency), the shared library supports all 7 concrete native targets: Windows (`win-x64`, `win-x86`, `win-arm64` -> `maxlingo.dll`), Linux (`linux-x64`, `linux-arm64` -> `libmaxlingo.so`), and macOS (`macos-arm64`, `macos-x64` -> `libmaxlingo.dylib`). Managed `.NET 10` hosts continue to consume the same engine as the AnyCPU `WebLingo.Embed` NuGet package.
 
 - **Calling convention:** `cdecl` on all platforms (no Win32 `stdcall` `@N` name decoration).
 - **Strings:** UTF-8 everywhere (`const char*`). Input string parameters accept a `byte_len` parameter; pass `-1` for NUL-terminated UTF-8 strings or an explicit non-negative byte length (allowing embedded NULs or non-terminated slices).
@@ -50,7 +50,7 @@
 
 ## 3. Built-In Sandboxed Modules and Host Extensions
 
-Because NativeAOT does not dynamically load external .NET assemblies at run time, `maxlingo.dll` statically registers WebLingo's safe, non-web standard modules in-process with zero disk, network, process, or COM capabilities by default:
+Because the embedded library does not dynamically load external modules at run time, `maxlingo` statically registers WebLingo's safe, non-web standard modules in-process with zero disk, network, process, or COM capabilities by default:
 
 - `std:system` (implicit `delay`), `std:console` (`write`, `writeLn`, `writeError`, `writeErrorLn` routed to the engine's captured output / streaming callback), `std:math`, `std:path`, `std:csv`, `std:random`, `std:url`, `std:compression`, `std:crypto`, and `std:tasks`.
 - Built-in language classes (`String`, `Array`, `Map`, `Set`, `Json`, `DateTime`, `Regex`, `Bytes`, `BytesBuilder`, `Decimal`, `Error`, `Iterator`) are always available.
@@ -66,7 +66,7 @@ Hosts extend the scripting environment in three ways:
 ## 4. Building and Testing
 
 - **C# library & tests:** `WebLingo/src/WebLingo.Embed` and `WebLingo/tests/WebLingo.Embed.Tests` are part of `WebLingo/WebLingo.slnx` and build/test normally on Windows, Linux, and macOS without requiring C++ linkers.
-- **NativeAOT DLL build (Windows Win32 + Win64):** run `WebLingo\build-embed.bat` (from any directory or by double-clicking it). Outputs `WebLingo/publish/embed/win-x64/maxlingo.dll` and `WebLingo/publish/embed/win-x86/maxlingo.dll` alongside `maxlingo.h` and `MaxLingo.pas`.
+- **Native C-ABI shared library build (`ncs --target dll`, all 7 targets):** run `WebLingo\build-embed.bat` (from any directory or by double-clicking it; pass `-Targets all|windows|linux|macos|win-x64|win-x86|win-arm64|linux-x64|linux-arm64|macos-arm64|macos-x64`). Outputs `WebLingo/publish/embed/<target>/maxlingo.dll` (Windows), `libmaxlingo.so` (Linux), or `libmaxlingo.dylib` (macOS) alongside `maxlingo.h` and `MaxLingo.pas`, with zero `.NET` runtime dependency. Distribution archives (`MaxLingo-<ver>-<target>-native.zip` / `maxlingo-<ver>-<target>-native.tar.gz`) are produced by `Installers\Windows\package-native.bat`.
 
 - **Delphi 13 wrapper and tests:** `Bindings/Delphi/MaxLingo.pas` dynamically loads `maxlingo.dll` and exposes `TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoCall`, and `TMaxLingoResult` with Delphi anonymous-method callbacks. `Bindings/Delphi/Tests/MaxLingoTest.dpr` compiles with both `dcc32` (Win32) and `dcc64` (Win64) and verifies every ABI surface end to end against the matching 32-bit and 64-bit `maxlingo.dll`.
 - **Managed .NET 10 NuGet package (`WebLingo.Embed`):** Managed .NET hosts (both 32-bit and 64-bit processes) can consume `WebLingo.Embed` as a single self-contained AnyCPU `net10.0` NuGet package bundling all 19 `WebLingo.*` assemblies under the MIT license with zero third-party NuGet dependencies (only `.NET 10` / `Microsoft.NETCore.App`). Raise `<PackageVersion>` in `WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj`, commit, and run `WebLingo\pack-embed.bat` (from any directory or by double-clicking it). It writes `WebLingo.Embed.<PackageVersion>.nupkg` into `WebLingo/packages/` and copies it into any sibling client repository's `LocalPackages` folder (pass `-CopyOnly` to distribute an already-packed version without repacking, `-NoCopy` to skip client copying, or `-Clients <paths>` for explicit targets). `pack-embed.ps1` refuses uncommitted source changes and refuses to pack an existing version twice.
