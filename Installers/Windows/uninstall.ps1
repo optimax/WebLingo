@@ -347,7 +347,8 @@ function Remove-Runtime([string] $folder, $inventory, [bool] $legacy) {
     Assert-NoLink $folder
     $controls = @('Uninstall WebLingo.bat', 'uninstall.ps1')
     foreach ($control in @($inventoryName, $pathRecord, 'wasp.exe')) { Assert-NoLink (Join-Path $folder $control) }
-    $hasWasp = Test-Path -LiteralPath (Join-Path $folder 'wasp.exe') -PathType Leaf
+    $bundlesWasp = [bool]$inventory.files.PSObject.Properties['wasp.exe']
+    $hasSeparateWasp = !$bundlesWasp -and (Test-Path -LiteralPath (Join-Path $folder 'wasp.exe') -PathType Leaf)
     $original = if (Test-Path -LiteralPath (Join-Path $folder $pathRecord)) {
         Get-Content -LiteralPath (Join-Path $folder $pathRecord) -Raw | ConvertFrom-Json
     }
@@ -362,7 +363,7 @@ function Remove-Runtime([string] $folder, $inventory, [bool] $legacy) {
         $file = [IO.Path]::GetFullPath((Join-Path $folder $name))
         if (!$file.StartsWith($folder + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Invalid install path: $file" }
         Assert-NoLink $file
-        if ($hasWasp -and $inventory.shared -contains $name) { continue }
+        if ($hasSeparateWasp -and $inventory.shared -contains $name) { continue }
         for ($dir = [IO.Path]::GetDirectoryName($file); $dir -ne $folder; $dir = [IO.Path]::GetDirectoryName($dir)) {
             [void]$dirs.Add($dir)
         }
@@ -383,8 +384,12 @@ function Remove-Runtime([string] $folder, $inventory, [bool] $legacy) {
     }
     $exe = Join-Path $folder 'weblingo.exe'
     $windowed = Join-Path $folder 'weblingow.exe'
-    if (Get-Process -Name weblingo, weblingow -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $exe, $windowed }) {
-        throw "Close scripts or debugger sessions running $exe or $windowed, then run uninstall again."
+    $wasp = Join-Path $folder 'wasp.exe'
+    $watchedNames = if ($bundlesWasp) { @('weblingo', 'weblingow', 'wasp') } else { @('weblingo', 'weblingow') }
+    $watchedPaths = if ($bundlesWasp) { @($exe, $windowed, $wasp) } else { @($exe, $windowed) }
+    if (Get-Process -Name $watchedNames -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $watchedPaths }) {
+        $runningTarget = if ($bundlesWasp) { "$exe, $windowed or $wasp" } else { "$exe or $windowed" }
+        throw "Close scripts, sites or debugger sessions running $runningTarget, then run uninstall again."
     }
     # Keep the inventory and launcher available for retry if a file is locked.
     $receipt = Join-Path $folder $inventoryName
@@ -393,8 +398,9 @@ function Remove-Runtime([string] $folder, $inventory, [bool] $legacy) {
         [IO.File]::WriteAllText($receipt, ($inventory | ConvertTo-Json -Depth 4))
     }
     foreach ($file in $files) { if ($controls -notcontains [IO.Path]::GetFileName($file)) { [IO.File]::Delete($file) } }
-    if ($hasWasp) { Write-Host 'Keeping the WASP runtime, shared files and machine PATH.' }
-    else { Remove-PathEntry $folder $original }
+    if ($hasSeparateWasp -or (Test-Path -LiteralPath $wasp -PathType Leaf)) {
+        Write-Host 'Keeping the WASP runtime, shared files and machine PATH.'
+    } else { Remove-PathEntry $folder $original }
     foreach ($dir in $dirs | Sort-Object Length -Descending) { Remove-EmptyDirectory $dir }
     foreach ($control in $controls) {
         $file = Join-Path $folder $control

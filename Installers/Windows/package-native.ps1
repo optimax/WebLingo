@@ -272,7 +272,7 @@ function New-VSCodePackage([string]$stagingDir) {
     return $vsixPath
 }
 
-function Invoke-Smoke([string]$exe, [string]$arguments, [string]$cwd) {
+function Invoke-Smoke([string]$exe, [string]$arguments, [string]$cwd, [string]$stdIn = $null) {
     $psi = [System.Diagnostics.ProcessStartInfo]::new($exe)
     $psi.Arguments = $arguments
     $psi.WorkingDirectory = $cwd
@@ -280,7 +280,14 @@ function Invoke-Smoke([string]$exe, [string]$arguments, [string]$cwd) {
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    if ($null -ne $stdIn) {
+        $psi.RedirectStandardInput = $true
+    }
     $p = [System.Diagnostics.Process]::Start($psi)
+    if ($null -ne $stdIn) {
+        $p.StandardInput.Write($stdIn)
+        $p.StandardInput.Close()
+    }
     $stdout = $p.StandardOutput.ReadToEnd()
     $stderr = $p.StandardError.ReadToEnd()
     if (-not $p.WaitForExit(30000)) {
@@ -340,7 +347,7 @@ foreach ($winTarget in $winTargets) {
         $editor = New-Item -ItemType Directory -Path (Join-Path $runtime 'VSCode') -Force
         Copy-Item -LiteralPath $vsixPath -Destination $editor.FullName
 
-        foreach ($script in 'setup.wlg', 'install.wlg', 'add-wlg-file-type.wlg', 'add-wasp-site.wlg', 'windows.wlg', 'weblingo.config') {
+        foreach ($script in 'setup.wlg', 'install.wlg', 'add-wlg-file-type.wlg', 'add-wasp-site.wlg', 'iis.wlg', 'windows.wlg', 'weblingo.config') {
             $src = Join-Path $repository "Scripts/$script"
             if (Test-Path -LiteralPath $src) {
                 Copy-Item -LiteralPath $src -Destination $root
@@ -430,7 +437,27 @@ await fs.writeText("$escapedMarker", "win-ok");
                     throw "wasp ($winTarget) run smoke failed (exit $($r.ExitCode)): out='$($r.StdOut)' err='$($r.StdErr)'"
                 }
 
-                Write-Host "    verified ($winTarget): 28 PE binaries, weblingo (--version, console+crypto+sqlite), weblingow (fs), wasp (--version, template run), VSCode\WebLingo.vsix"
+                foreach ($script in 'setup.wlg', 'install.wlg', 'add-wlg-file-type.wlg', 'add-wasp-site.wlg', 'iis.wlg', 'windows.wlg') {
+                    $r = Invoke-Smoke $extWebLingo "check `"$script`"" $verifyDir
+                    if ($r.ExitCode -ne 0) {
+                        throw "weblingo ($winTarget) check $script failed (exit $($r.ExitCode)): out='$($r.StdOut)' err='$($r.StdErr)'"
+                    }
+                }
+
+                $expectedBase = if ($winTarget -eq 'win-x86' -and [Environment]::Is64BitOperatingSystem) {
+                    ${env:ProgramFiles(x86)}
+                } elseif (-not [string]::IsNullOrWhiteSpace($env:ProgramW6432)) {
+                    $env:ProgramW6432
+                } else {
+                    $env:ProgramFiles
+                }
+                $expectedInstall = Join-Path $expectedBase 'WebLingo'
+                $r = Invoke-Smoke $extWebLingo 'run setup.wlg' $verifyDir "q`r`n"
+                if ($r.ExitCode -ne 0 -or -not $r.StdOut.Contains("Install WebLingo in $expectedInstall") -or -not $r.StdOut.Contains('Setup canceled.')) {
+                    throw "weblingo ($winTarget) setup.wlg smoke failed (exit $($r.ExitCode)): out='$($r.StdOut)' err='$($r.StdErr)'"
+                }
+
+                Write-Host "    verified ($winTarget): 28 PE binaries, weblingo (--version, console+crypto+sqlite), weblingow (fs), wasp (--version, template run), setup/install scripts, VSCode\WebLingo.vsix"
             } else {
                 Write-Host "    verified ($winTarget): 28 PE ARM64 binaries, VSCode\WebLingo.vsix, Install/Uninstall scripts (not executed on x64 host)"
             }

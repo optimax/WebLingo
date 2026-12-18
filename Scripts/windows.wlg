@@ -8,6 +8,7 @@ import { Environment } from "std:env";
 import { DateTime } from "std:datetime";
 import { Regex } from "std:regex";
 import { Json } from "std:json";
+import { BytesBuilder } from "std:bytes";
 
 const shell = com.create("WScript.Shell");
 
@@ -99,11 +100,58 @@ function pathEntry(entry) {
     return text.endsWith("\\") ? text.slice(0, text.length - 1) : text;
 }
 
-// The architecture a published program is for, "x64", "x86" or "arm64", from the runtime its .deps.json names,
-// ".NETCoreApp,Version=v10.0/win-x86"; "x64" where it names none, as a program published for any machine.
+// Reads exactly count bytes from an open binary file, or returns null if the file ends first.
+async function readExact(file, count) {
+    var builder = new BytesBuilder();
+    while (builder.length < count) {
+        var chunk = await file.read(count - builder.length);
+        if (chunk == null) return null;
+        builder.add(chunk);
+    }
+    return builder.toBytes();
+}
+
+// The architecture of a Windows PE binary, "x64", "x86" or "arm64", from its COFF machine field.
+async function peArchitectureOf(exe) {
+    using (var file = await fs.File.open(exe, "rb")) {
+        var dos = await readExact(file, 64);
+        if (dos == null || dos[0] != 0x4D || dos[1] != 0x5A) {
+            throw new Error($"{exe} is not a Windows PE executable.");
+        }
+        var peOffset = dos[60] + dos[61] * 256 + dos[62] * 65536 + dos[63] * 16777216;
+        if (peOffset < 64) {
+            throw new Error($"{exe} has an invalid PE header offset.");
+        }
+        var skip = peOffset - 64;
+        while (skip > 0) {
+            var chunk = await file.read(skip > 4096 ? 4096 : skip);
+            if (chunk == null) {
+                throw new Error($"{exe} has a truncated PE header.");
+            }
+            skip -= chunk.length;
+        }
+        var pe = await readExact(file, 6);
+        if (pe == null || pe[0] != 0x50 || pe[1] != 0x45 || pe[2] != 0 || pe[3] != 0) {
+            throw new Error($"{exe} has an invalid PE signature.");
+        }
+        var machine = pe[4] + pe[5] * 256;
+        if (machine == 0x014C) return "x86";
+        if (machine == 0xAA64) return "arm64";
+        if (machine == 0x8664) return "x64";
+        throw new Error($"{exe} targets an unsupported processor architecture (machine {machine}).");
+    }
+}
+
+// The architecture a published program is for, "x64", "x86" or "arm64": from the runtime its .deps.json names
+// (".NETCoreApp,Version=v10.0/win-x86"; "x64" where it names none, as a program published for any machine), or from
+// the PE header of <program>.exe for native builds, which have no .deps.json.
 export async function architectureOf(folder, program) {
-    var target = Json.parse(await fs.readText($"{folder}\\{program}.deps.json"))["runtimeTarget"]["name"];
-    return target.endsWith("/win-x86") ? "x86" : target.endsWith("/win-arm64") ? "arm64" : "x64";
+    var deps = $"{folder}\\{program}.deps.json";
+    if (await fs.exists(deps)) {
+        var target = Json.parse(await fs.readText(deps))["runtimeTarget"]["name"];
+        return target.endsWith("/win-x86") ? "x86" : target.endsWith("/win-arm64") ? "arm64" : "x64";
+    }
+    return await peArchitectureOf($"{folder}\\{program}.exe");
 }
 
 // The folder Windows installs an architecture's programs in: for x64 and arm64, Program Files; for x86, Program Files
