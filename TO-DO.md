@@ -6,11 +6,7 @@ Use native (self-hosted) `ncs` to make MaxLingo, WebLingo, and WASP completely n
 
 2026-12-18 (Gemini 4 Neon High): Approved decisions recorded in `Documents/unifying-managed-and-native.md`, section 5; split into Parts 1–3 below. Waits for its parts.
 
-## [WORKING] Native Compilation for All Targets, Part 2: Native `ncs`-Built MaxLingo Library for All 7 Targets
-
-`Documents/unifying-managed-and-native.md`, section 5, Part 2: make `WebLingo.Embed` (`MaxLingoEngine.cs` and `MaxLingoExports.cs`) dual-compilable under `#if NATIVE_CSHARP` and `.NET 10`, replace `.NET NativeAOT` in `WebLingo/build-embed.ps1` / `build-embed.bat` with `ncs --target dll` for all 7 targets (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`), verify `win-x64` and `win-x86` end-to-end with Delphi 13 (`dcc64` and `dcc32` `MaxLingoTest.dpr`), verify cross-target exports and self-hosted `ncs` builds, and confirm managed `WebLingo.Embed` tests and NuGet packing remain green.
-
-## Native Compilation for All Targets, Part 3: Native Packaging and Documentation for All 7 Targets
+## [WORKING] Native Compilation for All Targets, Part 3: Native Packaging and Documentation for All 7 Targets
 
 `Documents/unifying-managed-and-native.md`, section 5, Part 3: extend `Installers/Windows/package-native.ps1` (and `package-native.bat`) to cover Windows (`win-x64`, `win-x86`, `win-arm64`), macOS (`macos-arm64`, `macos-x64`), Linux (`linux-x64`, `linux-arm64`, via `Installers/Linux/package-native.ps1` and `Installers/Linux/readme-native.md`), and MaxLingo native archives (`maxlingo-<ver>-<platform>-native.zip` / `.tar.gz`), verify all archives, and update `Documents/maxlingo-embedding-abi.md`, `Documents/maxlingo.md`, `implementation.md`, and `HANDOFF.md`.
 

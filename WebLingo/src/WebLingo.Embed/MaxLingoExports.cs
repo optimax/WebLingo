@@ -10,8 +10,33 @@ namespace WebLingo.Embed;
 /// </summary>
 public static unsafe class MaxLingoExports
 {
-    private static readonly byte* s_versionUtf8 = AllocateStaticUtf8(MaxLingoEngine.VersionString);
-    private static readonly byte* s_emptyUtf8 = AllocateStaticUtf8("");
+    private static readonly object s_staticLock = new();
+    private static byte* s_versionUtf8;
+    private static byte* s_emptyUtf8;
+
+    private static byte* GetEmptyUtf8()
+    {
+        if (s_emptyUtf8 == null)
+        {
+            lock (s_staticLock)
+            {
+                if (s_emptyUtf8 == null) s_emptyUtf8 = AllocateStaticUtf8("");
+            }
+        }
+        return s_emptyUtf8;
+    }
+
+    private static byte* GetVersionUtf8()
+    {
+        if (s_versionUtf8 == null)
+        {
+            lock (s_staticLock)
+            {
+                if (s_versionUtf8 == null) s_versionUtf8 = AllocateStaticUtf8(MaxLingoEngine.VersionString);
+            }
+        }
+        return s_versionUtf8;
+    }
 
     private sealed class NativeResultHolder(MaxLingoResult result) : IDisposable
     {
@@ -42,8 +67,8 @@ public static unsafe class MaxLingoExports
                 }
                 else
                 {
-                    var mem = (byte*)NativeMemory.Alloc((nuint)bytes.Length);
-                    bytes.AsSpan().CopyTo(new Span<byte>(mem, bytes.Length));
+                    var mem = (byte*)Marshal.AllocHGlobal(bytes.Length);
+                    Marshal.Copy(bytes, 0, (nint)mem, bytes.Length);
                     _allocations.Add((nint)mem);
                     _bytecode = mem;
                 }
@@ -54,7 +79,7 @@ public static unsafe class MaxLingoExports
 
         public byte* GetDiagnosticCode(int index)
         {
-            if ((uint)index >= (uint)result.Diagnostics.Count) return s_emptyUtf8;
+            if ((uint)index >= (uint)result.Diagnostics.Count) return GetEmptyUtf8();
             _diagCodes ??= new byte*[result.Diagnostics.Count];
             if (_diagCodes[index] == null) _diagCodes[index] = AllocOwnedUtf8(result.Diagnostics[index].Code, out _);
             return _diagCodes[index];
@@ -62,7 +87,7 @@ public static unsafe class MaxLingoExports
 
         public byte* GetDiagnosticMessage(int index)
         {
-            if ((uint)index >= (uint)result.Diagnostics.Count) return s_emptyUtf8;
+            if ((uint)index >= (uint)result.Diagnostics.Count) return GetEmptyUtf8();
             _diagMessages ??= new byte*[result.Diagnostics.Count];
             if (_diagMessages[index] == null) _diagMessages[index] = AllocOwnedUtf8(result.Diagnostics[index].Message, out _);
             return _diagMessages[index];
@@ -84,7 +109,7 @@ public static unsafe class MaxLingoExports
 
         public void Dispose()
         {
-            foreach (var ptr in _allocations) NativeMemory.Free((void*)ptr);
+            foreach (var ptr in _allocations) Marshal.FreeHGlobal(ptr);
             _allocations.Clear();
         }
     }
@@ -103,7 +128,7 @@ public static unsafe class MaxLingoExports
 
         public void Dispose()
         {
-            foreach (var ptr in _allocations) NativeMemory.Free((void*)ptr);
+            foreach (var ptr in _allocations) Marshal.FreeHGlobal(ptr);
             _allocations.Clear();
         }
     }
@@ -112,7 +137,7 @@ public static unsafe class MaxLingoExports
     public static int AbiVersion() => MaxLingoEngine.AbiVersion;
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_version", CallConvs = [typeof(CallConvCdecl)])]
-    public static byte* Version() => s_versionUtf8;
+    public static byte* Version() => GetVersionUtf8();
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_engine_create", CallConvs = [typeof(CallConvCdecl)])]
     public static nint EngineCreate()
@@ -125,7 +150,12 @@ public static unsafe class MaxLingoExports
     public static void EngineDestroy(nint engineHandle)
     {
         if (engineHandle == 0) return;
-        try { GCHandle.FromIntPtr(engineHandle).Free(); }
+        try
+        {
+            var handle = GCHandle.FromIntPtr(engineHandle);
+            if (handle.Target is MaxLingoEngine engine) engine.Dispose();
+            handle.Free();
+        }
         catch { }
     }
 
@@ -175,7 +205,7 @@ public static unsafe class MaxLingoExports
         {
             var ptr = AllocateUtf8(text, out var len);
             try { callback(ptr, len, userData); }
-            finally { NativeMemory.Free(ptr); }
+            finally { Marshal.FreeHGlobal((nint)ptr); }
         };
     }
 
@@ -326,7 +356,7 @@ public static unsafe class MaxLingoExports
     {
         if (TryGetResult(resultHandle, out var holder)) return holder.GetOutput(outLen);
         if (outLen != null) *outLen = 0;
-        return s_emptyUtf8;
+        return GetEmptyUtf8();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_error_text", CallConvs = [typeof(CallConvCdecl)])]
@@ -334,7 +364,7 @@ public static unsafe class MaxLingoExports
     {
         if (TryGetResult(resultHandle, out var holder)) return holder.GetErrorText(outLen);
         if (outLen != null) *outLen = 0;
-        return s_emptyUtf8;
+        return GetEmptyUtf8();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_bytecode", CallConvs = [typeof(CallConvCdecl)])]
@@ -351,11 +381,11 @@ public static unsafe class MaxLingoExports
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_diagnostic_code", CallConvs = [typeof(CallConvCdecl)])]
     public static byte* ResultDiagnosticCode(nint resultHandle, int index) =>
-        TryGetResult(resultHandle, out var holder) ? holder.GetDiagnosticCode(index) : s_emptyUtf8;
+        TryGetResult(resultHandle, out var holder) ? holder.GetDiagnosticCode(index) : GetEmptyUtf8();
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_diagnostic_message", CallConvs = [typeof(CallConvCdecl)])]
     public static byte* ResultDiagnosticMessage(nint resultHandle, int index) =>
-        TryGetResult(resultHandle, out var holder) ? holder.GetDiagnosticMessage(index) : s_emptyUtf8;
+        TryGetResult(resultHandle, out var holder) ? holder.GetDiagnosticMessage(index) : GetEmptyUtf8();
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_diagnostic_line", CallConvs = [typeof(CallConvCdecl)])]
     public static int ResultDiagnosticLine(nint resultHandle, int index) =>
@@ -401,7 +431,7 @@ public static unsafe class MaxLingoExports
             return ptr;
         }
         if (outLen != null) *outLen = 0;
-        return s_emptyUtf8;
+        return GetEmptyUtf8();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_arg_json", CallConvs = [typeof(CallConvCdecl)])]
@@ -414,7 +444,7 @@ public static unsafe class MaxLingoExports
             return ptr;
         }
         if (outLen != null) *outLen = 0;
-        return s_emptyUtf8;
+        return GetEmptyUtf8();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_return_null", CallConvs = [typeof(CallConvCdecl)])]
@@ -519,7 +549,12 @@ public static unsafe class MaxLingoExports
     private static string ReadUtf8(byte* ptr, int byteLen)
     {
         if (ptr == null) return "";
-        if (byteLen < 0) return Marshal.PtrToStringUTF8((nint)ptr) ?? "";
+        if (byteLen < 0)
+        {
+            int len = 0;
+            while (ptr[len] != 0) len++;
+            return len == 0 ? "" : Encoding.UTF8.GetString(ptr, len);
+        }
         if (byteLen == 0) return "";
         return Encoding.UTF8.GetString(ptr, byteLen);
     }
@@ -528,15 +563,10 @@ public static unsafe class MaxLingoExports
 
     private static byte* AllocateUtf8(string value, out int byteLen)
     {
-        byteLen = Encoding.UTF8.GetByteCount(value);
-        var ptr = (byte*)NativeMemory.Alloc((nuint)(byteLen + 1));
-        if (byteLen > 0)
-        {
-            fixed (char* chars = value)
-            {
-                Encoding.UTF8.GetBytes(chars, value.Length, ptr, byteLen);
-            }
-        }
+        byte[] utf8 = Encoding.UTF8.GetBytes(value);
+        byteLen = utf8.Length;
+        var ptr = (byte*)Marshal.AllocHGlobal(byteLen + 1);
+        if (byteLen > 0) Marshal.Copy(utf8, 0, (nint)ptr, byteLen);
         ptr[byteLen] = 0;
         return ptr;
     }

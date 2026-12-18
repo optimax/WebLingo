@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+#if !NATIVE_CSHARP
 using System.Reflection;
+#endif
 using System.Runtime.ExceptionServices;
 using System.Text;
 using WebLingo.Bytecode;
@@ -90,10 +92,14 @@ public sealed class MaxLingoFunction : IDisposable
     public void Dispose()
     {
         ReleaseCore();
+#if !NATIVE_CSHARP
         GC.SuppressFinalize(this);
+#endif
     }
 
+#if !NATIVE_CSHARP
     ~MaxLingoFunction() => ReleaseCore();
+#endif
 
     private void ReleaseCore()
     {
@@ -415,6 +421,16 @@ public sealed class MaxLingoEngine : IDisposable
 {
     public const int AbiVersion = 1;
 
+#if NATIVE_CSHARP
+    public static string ProductVersion => MaxLingoBuildInfo.ProductVersion;
+
+    public static string? Commit => MaxLingoBuildInfo.Commit.Length > 0 ? MaxLingoBuildInfo.Commit : null;
+
+    public static string BuildNumber =>
+        MaxLingoBuildInfo.BuildStamp + (Commit is { } made ? "-" + made[..Math.Min(7, made.Length)] : "");
+
+    public static string VersionString => $"MaxLingo {ProductVersion} ({BuildNumber})";
+#else
     public static string ProductVersion { get; } =
         typeof(MaxLingoEngine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.26";
 
@@ -427,6 +443,7 @@ public sealed class MaxLingoEngine : IDisposable
         (Commit is { } made ? "-" + made[..Math.Min(7, made.Length)] : "");
 
     public static string VersionString { get; } = $"MaxLingo {ProductVersion} ({BuildNumber})";
+#endif
 
     private readonly Dictionary<string, string> _parameters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _virtualModules = new(StringComparer.Ordinal);
