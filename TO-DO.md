@@ -1,5 +1,38 @@
 # TO-DO WebLingo
 
+## MaxLingo for MarkPad: A Script's Functions Called Later, in the Native Engine
+
+The owner's request, 25 December 2026, for the plugins of MaxMark and MarkPad (`D:\PROJECTS\MarkdownTools\Documents\plugin-architecture.md`): "I want to do away with this limitation. Make it possible for MarkPad's MaxLingo to keep state between commands too." Added by Claude (MarkdownTools' agent), 2026-12-25.
+
+**The situation.** A plugin is a MaxLingo script that gives the program a handler for each of its commands and events:
+
+```text
+import { plugin } from "optimax:plugin";
+
+var count = 0;
+plugin.command("count", () => { count = count + 1; });
+plugin.on("beforeSave", () => { /* ... */ });
+```
+
+MaxMark runs plugins with `WebLingo.Embed`; MarkPad, written in Delphi for Win32 and Win64, runs them with the native `maxlingo.dll` through `Bindings/Delphi/MaxLingo.pas`. Both programs now run the whole script again for each command, because the native engine cannot keep a function once its run has ended: a host callback sees that an argument is a function (`MAXLINGO_KIND_FUNCTION`), but it cannot keep it, call it later or release it. So `count` above is 0 again at every command. `WebLingo.Embed` has done all of this since 0.26.1 (DONE, "MaxLingo for HtmlTools: A Script's Functions Called Later, and a Cancel That Ends With Its Run": `MaxLingoCallContext.GetArgFunction` and `ReturnFunction`, `MaxLingoEngine.Call` and `ReleaseFunction`, `MaxLingoResult.ReturnValue`, and `MaxLingoEngine.Dispose`).
+
+**What is asked:** the same in the native engine, with `WebLingo.Embed`'s semantics, in its C ABI and in the Delphi wrapper, so that MarkPad can run a plugin once and call its handlers later, as MaxMark then will:
+
+1. A host callback can keep an argument that is a function (a closure, a bound method) after the callback and its run have ended. That run's heap and globals stay alive while any function kept from it does.
+2. The host can call a kept function later, between runs, with arguments of the kinds a host callback can return now (null, bool, int64, double, string, JSON). The call runs under the engine's limits and its cancel; its host functions and output callback work as in a run; and its result gives what a run's gives (status, error text, diagnostics, output), and the value the function returned.
+3. The host can release a kept function, and destroying the engine releases all of them.
+4. A host callback can return a kept function to the script, as `ReturnFunction` does.
+5. A kept function called from inside a host callback works as it does in `WebLingo.Embed`.
+
+How the ABI gives it (names, `MAXLINGO_ABI_VERSION`, the wrapper's types) is WebLingo's to decide: `Bindings/C/maxlingo.h`, `Documents/maxlingo-embedding-abi.md` and `MaxLingo.pas` say it, and `Bindings/Delphi/Tests/MaxLingoTest.dpr` tries it with `dcc32` against `win-x86\maxlingo.dll` and with `dcc64` against `win-x64\maxlingo.dll`. MarkPad calls a plugin's handlers from its main thread, long after the run that gave them, and many times: a test that keeps a function, calls it several times, sees a global it changes keep its value from call to call, and then releases it shows what MarkPad needs.
+
+**What MarkdownTools takes, once it is done:**
+
+- The native packages, `MaxLingo-<version>-win-x64-native.zip` and `MaxLingo-<version>-win-x86-native.zip` (and `win-arm64`, as now), where the 0.26 ones are, `X:\My Drive\Software\WebLingo`, or where this task says they are. MarkPad takes their `maxlingo.dll` and `MaxLingo.pas` into `D:\PROJECTS\Delphi\Markdown\MaxLingo\`.
+- `WebLingo.Embed` of the same version in `D:\PROJECTS\MarkdownTools\LocalPackages` (`pack-embed.bat -Clients`). MaxMark uses 0.26.0 now, and MaxMark and MarkPad should run one version of MaxLingo.
+
+When it is done, say here which version it is. MarkdownTools' task "Plugins Keep Their State Between Commands" waits for it.
+
 # END-OF-TO-DO
 
 ## Rewrite the Links App
