@@ -5,7 +5,7 @@ using System.Text;
 namespace WebLingo.Embed;
 
 /// <summary>
-/// Unmanaged C ABI v1 exports for <c>maxlingo.dll</c> (see <c>Documents/maxlingo-embedding-abi.md</c> and
+/// Unmanaged C ABI v2 exports for <c>maxlingo.dll</c> (see <c>Documents/maxlingo-embedding-abi.md</c> and
 /// <c>Bindings/C/maxlingo.h</c>). Uses <c>cdecl</c> on all platforms and UTF-8 strings owned by their handle.
 /// </summary>
 public static unsafe class MaxLingoExports
@@ -47,6 +47,10 @@ public static unsafe class MaxLingoExports
         private int _errorTextLen = -1;
         private byte* _bytecode;
         private int _bytecodeLen = -1;
+        private byte* _returnString;
+        private int _returnStringLen = -1;
+        private byte* _returnJson;
+        private int _returnJsonLen = -1;
         private byte*[]? _diagCodes;
         private byte*[]? _diagMessages;
 
@@ -54,6 +58,8 @@ public static unsafe class MaxLingoExports
 
         public byte* GetOutput(int* outLen) => GetCachedUtf8(result.Output, ref _output, ref _outputLen, outLen);
         public byte* GetErrorText(int* outLen) => GetCachedUtf8(result.ErrorText, ref _errorText, ref _errorTextLen, outLen);
+        public byte* GetReturnString(int* outLen) => GetCachedUtf8(result.ReturnValue.StringValue, ref _returnString, ref _returnStringLen, outLen);
+        public byte* GetReturnJson(int* outLen) => GetCachedUtf8(result.ReturnValue.JsonValue, ref _returnJson, ref _returnJsonLen, outLen);
 
         public byte* GetBytecode(int* outLen)
         {
@@ -131,6 +137,14 @@ public static unsafe class MaxLingoExports
             foreach (var ptr in _allocations) Marshal.FreeHGlobal(ptr);
             _allocations.Clear();
         }
+    }
+
+    private sealed class NativeArgsHolder
+    {
+        private readonly List<MaxLingoValue> _values = [];
+        public void Clear() => _values.Clear();
+        public void Add(MaxLingoValue value) => _values.Add(value);
+        public MaxLingoValue[] ToArray() => _values.Count == 0 ? [] : _values.ToArray();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_abi_version", CallConvs = [typeof(CallConvCdecl)])]
@@ -328,6 +342,140 @@ public static unsafe class MaxLingoExports
         catch (Exception ex) { return WrapResult(MaxLingoResult.Invalid(ex.Message)); }
     }
 
+    // --- Retained functions and call argument builder ---
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_function_release", CallConvs = [typeof(CallConvCdecl)])]
+    public static void FunctionRelease(nint fnHandle)
+    {
+        if (fnHandle == 0) return;
+        try
+        {
+            var handle = GCHandle.FromIntPtr(fnHandle);
+            if (handle.Target is MaxLingoFunction fn) fn.Dispose();
+            handle.Free();
+        }
+        catch { }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_function_is_released", CallConvs = [typeof(CallConvCdecl)])]
+    public static int FunctionIsReleased(nint fnHandle) =>
+        TryGetFunction(fnHandle, out var fn) && !fn.IsReleased ? 0 : 1;
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_function_equals", CallConvs = [typeof(CallConvCdecl)])]
+    public static int FunctionEquals(nint aHandle, nint bHandle) =>
+        TryGetFunction(aHandle, out var a) && TryGetFunction(bHandle, out var b) && a.Equals(b) ? 1 : 0;
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_create", CallConvs = [typeof(CallConvCdecl)])]
+    public static nint ArgsCreate()
+    {
+        try { return GCHandle.ToIntPtr(GCHandle.Alloc(new NativeArgsHolder())); }
+        catch { return 0; }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_destroy", CallConvs = [typeof(CallConvCdecl)])]
+    public static void ArgsDestroy(nint argsHandle)
+    {
+        if (argsHandle == 0) return;
+        try { GCHandle.FromIntPtr(argsHandle).Free(); }
+        catch { }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_clear", CallConvs = [typeof(CallConvCdecl)])]
+    public static void ArgsClear(nint argsHandle)
+    {
+        if (TryGetArgs(argsHandle, out var holder)) holder.Clear();
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_null", CallConvs = [typeof(CallConvCdecl)])]
+    public static void ArgsPushNull(nint argsHandle)
+    {
+        if (TryGetArgs(argsHandle, out var holder)) holder.Add(MaxLingoValue.Null);
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_bool", CallConvs = [typeof(CallConvCdecl)])]
+    public static void ArgsPushBool(nint argsHandle, int value)
+    {
+        if (TryGetArgs(argsHandle, out var holder)) holder.Add(MaxLingoValue.FromBool(value != 0));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_int64", CallConvs = [typeof(CallConvCdecl)])]
+    public static void ArgsPushInt64(nint argsHandle, long value)
+    {
+        if (TryGetArgs(argsHandle, out var holder)) holder.Add(MaxLingoValue.FromInt64(value));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_double", CallConvs = [typeof(CallConvCdecl)])]
+    public static void ArgsPushDouble(nint argsHandle, double value)
+    {
+        if (TryGetArgs(argsHandle, out var holder)) holder.Add(MaxLingoValue.FromDouble(value));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_string", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ArgsPushString(nint argsHandle, byte* utf8, int byteLen)
+    {
+        if (!TryGetArgs(argsHandle, out var holder)) return 0;
+        try
+        {
+            var text = utf8 == null ? "" : ReadUtf8(utf8, byteLen);
+            holder.Add(MaxLingoValue.FromString(text));
+            return 1;
+        }
+        catch { return 0; }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_json", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ArgsPushJson(nint argsHandle, byte* jsonUtf8, int byteLen)
+    {
+        if (!TryGetArgs(argsHandle, out var holder) || jsonUtf8 == null) return 0;
+        try
+        {
+            var json = ReadUtf8(jsonUtf8, byteLen);
+            holder.Add(MaxLingoValue.FromJson(json));
+            return 1;
+        }
+        catch { return 0; }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_args_push_function", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ArgsPushFunction(nint argsHandle, nint fnHandle)
+    {
+        if (!TryGetArgs(argsHandle, out var holder) || !TryGetFunction(fnHandle, out var fn)) return 0;
+        try
+        {
+            holder.Add(MaxLingoValue.FromFunction(fn));
+            return 1;
+        }
+        catch { return 0; }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_engine_call", CallConvs = [typeof(CallConvCdecl)])]
+    public static nint EngineCall(nint engineHandle, nint fnHandle, byte* nameUtf8, nint argsHandle)
+    {
+        if (!TryGetEngine(engineHandle, out var engine))
+            return WrapResult(MaxLingoResult.Invalid("Invalid engine handle."));
+        if (!TryGetFunction(fnHandle, out var fn))
+            return WrapResult(MaxLingoResult.Invalid("Invalid function handle."));
+        try
+        {
+            var name = nameUtf8 == null ? "<callback>" : ReadUtf8(nameUtf8, -1);
+            MaxLingoValue[] args;
+            if (argsHandle == 0)
+            {
+                args = [];
+            }
+            else if (TryGetArgs(argsHandle, out var argsHolder))
+            {
+                args = argsHolder.ToArray();
+            }
+            else
+            {
+                return WrapResult(MaxLingoResult.Invalid("Invalid arguments handle."));
+            }
+            return WrapResult(engine.Call(fn, name, args));
+        }
+        catch (Exception ex) { return WrapResult(MaxLingoResult.Invalid(ex.Message)); }
+    }
+
     // --- Result inspection ---
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_destroy", CallConvs = [typeof(CallConvCdecl)])]
@@ -399,6 +547,38 @@ public static unsafe class MaxLingoExports
             ? holder.Result.Diagnostics[index].Column
             : 0;
 
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_return_kind", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ResultReturnKind(nint resultHandle) =>
+        TryGetResult(resultHandle, out var holder) ? (int)holder.Result.ReturnValue.Kind : (int)MaxLingoValueKind.Null;
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_return_bool", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ResultReturnBool(nint resultHandle) =>
+        TryGetResult(resultHandle, out var holder) && holder.Result.ReturnValue.BoolValue ? 1 : 0;
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_return_int64", CallConvs = [typeof(CallConvCdecl)])]
+    public static long ResultReturnInt64(nint resultHandle) =>
+        TryGetResult(resultHandle, out var holder) ? holder.Result.ReturnValue.Int64Value : 0;
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_return_double", CallConvs = [typeof(CallConvCdecl)])]
+    public static double ResultReturnDouble(nint resultHandle) =>
+        TryGetResult(resultHandle, out var holder) ? holder.Result.ReturnValue.DoubleValue : 0.0;
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_return_string", CallConvs = [typeof(CallConvCdecl)])]
+    public static byte* ResultReturnString(nint resultHandle, int* outLen)
+    {
+        if (TryGetResult(resultHandle, out var holder)) return holder.GetReturnString(outLen);
+        if (outLen != null) *outLen = 0;
+        return GetEmptyUtf8();
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_result_return_json", CallConvs = [typeof(CallConvCdecl)])]
+    public static byte* ResultReturnJson(nint resultHandle, int* outLen)
+    {
+        if (TryGetResult(resultHandle, out var holder)) return holder.GetReturnJson(outLen);
+        if (outLen != null) *outLen = 0;
+        return GetEmptyUtf8();
+    }
+
     // --- Host callback inspection & returns ---
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_arg_count", CallConvs = [typeof(CallConvCdecl)])]
@@ -445,6 +625,18 @@ public static unsafe class MaxLingoExports
         }
         if (outLen != null) *outLen = 0;
         return GetEmptyUtf8();
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_arg_function", CallConvs = [typeof(CallConvCdecl)])]
+    public static nint CallArgFunction(nint callHandle, int index)
+    {
+        if (!TryGetCall(callHandle, out var holder)) return 0;
+        try
+        {
+            var fn = holder.Call.GetArgFunction(index);
+            return fn is null ? 0 : GCHandle.ToIntPtr(GCHandle.Alloc(fn));
+        }
+        catch { return 0; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_return_null", CallConvs = [typeof(CallConvCdecl)])]
@@ -495,6 +687,23 @@ public static unsafe class MaxLingoExports
         catch { return 0; }
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_return_function", CallConvs = [typeof(CallConvCdecl)])]
+    public static int CallReturnFunction(nint callHandle, nint fnHandle)
+    {
+        if (!TryGetCall(callHandle, out var holder)) return 0;
+        try
+        {
+            if (fnHandle == 0) return holder.Call.ReturnFunction(null) ? 1 : 0;
+            if (!TryGetFunction(fnHandle, out var fn))
+            {
+                holder.Call.SetError("WL3001", "Invalid function handle.");
+                return 0;
+            }
+            return holder.Call.ReturnFunction(fn) ? 1 : 0;
+        }
+        catch { return 0; }
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "maxlingo_call_set_error", CallConvs = [typeof(CallConvCdecl)])]
     public static void CallSetError(nint callHandle, byte* codeUtf8, byte* messageUtf8)
     {
@@ -538,6 +747,28 @@ public static unsafe class MaxLingoExports
     private static bool TryGetCall(nint handle, out NativeCallHolder holder)
     {
         if (handle != 0 && GCHandle.FromIntPtr(handle).Target is NativeCallHolder h)
+        {
+            holder = h;
+            return true;
+        }
+        holder = null!;
+        return false;
+    }
+
+    private static bool TryGetFunction(nint handle, out MaxLingoFunction fn)
+    {
+        if (handle != 0 && GCHandle.FromIntPtr(handle).Target is MaxLingoFunction f)
+        {
+            fn = f;
+            return true;
+        }
+        fn = null!;
+        return false;
+    }
+
+    private static bool TryGetArgs(nint handle, out NativeArgsHolder holder)
+    {
+        if (handle != 0 && GCHandle.FromIntPtr(handle).Target is NativeArgsHolder h)
         {
             holder = h;
             return true;

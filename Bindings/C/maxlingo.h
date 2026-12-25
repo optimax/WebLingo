@@ -1,5 +1,5 @@
 /*
- * MaxLingo / WebLingo Embedding C ABI (v1)
+ * MaxLingo / WebLingo Embedding C ABI (v2)
  *
  * Calling convention: cdecl on all platforms.
  * Strings: UTF-8 everywhere. Input byte_len < 0 means NUL-terminated.
@@ -31,11 +31,13 @@ extern "C" {
 #  define MAXLINGO_API __attribute__((visibility("default")))
 #endif
 
-#define MAXLINGO_ABI_VERSION 1
+#define MAXLINGO_ABI_VERSION 2
 
 typedef struct maxlingo_engine maxlingo_engine;
 typedef struct maxlingo_result maxlingo_result;
 typedef struct maxlingo_call maxlingo_call;
+typedef struct maxlingo_function maxlingo_function;
+typedef struct maxlingo_args maxlingo_args;
 
 typedef enum maxlingo_status {
     MAXLINGO_STATUS_OK = 0,
@@ -123,6 +125,33 @@ MAXLINGO_API maxlingo_result* MAXLINGO_CALL maxlingo_run_bytecode(
     const uint8_t* bytes,
     int32_t byte_len);
 
+/* Retained script functions and call argument builder.
+ * A maxlingo_function* returned by maxlingo_call_arg_function keeps its script's heap and globals alive
+ * until released with maxlingo_function_release or until maxlingo_engine_destroy is called.
+ * The host must still call maxlingo_function_release once per retained handle to free the handle itself.
+ */
+MAXLINGO_API void MAXLINGO_CALL maxlingo_function_release(maxlingo_function* fn);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_function_is_released(maxlingo_function* fn);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_function_equals(maxlingo_function* a, maxlingo_function* b);
+
+MAXLINGO_API maxlingo_args* MAXLINGO_CALL maxlingo_args_create(void);
+MAXLINGO_API void MAXLINGO_CALL maxlingo_args_destroy(maxlingo_args* args);
+MAXLINGO_API void MAXLINGO_CALL maxlingo_args_clear(maxlingo_args* args);
+MAXLINGO_API void MAXLINGO_CALL maxlingo_args_push_null(maxlingo_args* args);
+MAXLINGO_API void MAXLINGO_CALL maxlingo_args_push_bool(maxlingo_args* args, int32_t value);
+MAXLINGO_API void MAXLINGO_CALL maxlingo_args_push_int64(maxlingo_args* args, int64_t value);
+MAXLINGO_API void MAXLINGO_CALL maxlingo_args_push_double(maxlingo_args* args, double value);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_args_push_string(maxlingo_args* args, const char* utf8, int32_t byte_len);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_args_push_json(maxlingo_args* args, const char* json_utf8, int32_t byte_len);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_args_push_function(maxlingo_args* args, maxlingo_function* fn);
+
+/* Invoke a retained function (name_utf8 may be NULL; args may be NULL for zero arguments). */
+MAXLINGO_API maxlingo_result* MAXLINGO_CALL maxlingo_engine_call(
+    maxlingo_engine* engine,
+    maxlingo_function* fn,
+    const char* name_utf8,
+    maxlingo_args* args);
+
 /* Result inspection */
 MAXLINGO_API void MAXLINGO_CALL maxlingo_result_destroy(maxlingo_result* result);
 MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_result_ok(maxlingo_result* result);
@@ -135,6 +164,12 @@ MAXLINGO_API const char* MAXLINGO_CALL maxlingo_result_diagnostic_code(maxlingo_
 MAXLINGO_API const char* MAXLINGO_CALL maxlingo_result_diagnostic_message(maxlingo_result* result, int32_t index);
 MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_result_diagnostic_line(maxlingo_result* result, int32_t index);
 MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_result_diagnostic_column(maxlingo_result* result, int32_t index);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_result_return_kind(maxlingo_result* result);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_result_return_bool(maxlingo_result* result);
+MAXLINGO_API int64_t MAXLINGO_CALL maxlingo_result_return_int64(maxlingo_result* result);
+MAXLINGO_API double MAXLINGO_CALL maxlingo_result_return_double(maxlingo_result* result);
+MAXLINGO_API const char* MAXLINGO_CALL maxlingo_result_return_string(maxlingo_result* result, int32_t* out_len);
+MAXLINGO_API const char* MAXLINGO_CALL maxlingo_result_return_json(maxlingo_result* result, int32_t* out_len);
 
 /* Host callback inspection and return values */
 MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_call_arg_count(maxlingo_call* call);
@@ -144,12 +179,14 @@ MAXLINGO_API int64_t MAXLINGO_CALL maxlingo_call_arg_int64(maxlingo_call* call, 
 MAXLINGO_API double MAXLINGO_CALL maxlingo_call_arg_double(maxlingo_call* call, int32_t index);
 MAXLINGO_API const char* MAXLINGO_CALL maxlingo_call_arg_string(maxlingo_call* call, int32_t index, int32_t* out_len);
 MAXLINGO_API const char* MAXLINGO_CALL maxlingo_call_arg_json(maxlingo_call* call, int32_t index, int32_t* out_len);
+MAXLINGO_API maxlingo_function* MAXLINGO_CALL maxlingo_call_arg_function(maxlingo_call* call, int32_t index);
 MAXLINGO_API void MAXLINGO_CALL maxlingo_call_return_null(maxlingo_call* call);
 MAXLINGO_API void MAXLINGO_CALL maxlingo_call_return_bool(maxlingo_call* call, int32_t value);
 MAXLINGO_API void MAXLINGO_CALL maxlingo_call_return_int64(maxlingo_call* call, int64_t value);
 MAXLINGO_API void MAXLINGO_CALL maxlingo_call_return_double(maxlingo_call* call, double value);
 MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_call_return_string(maxlingo_call* call, const char* utf8, int32_t byte_len);
 MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_call_return_json(maxlingo_call* call, const char* json_utf8, int32_t byte_len);
+MAXLINGO_API int32_t MAXLINGO_CALL maxlingo_call_return_function(maxlingo_call* call, maxlingo_function* fn);
 MAXLINGO_API void MAXLINGO_CALL maxlingo_call_set_error(maxlingo_call* call, const char* code_utf8, const char* message_utf8);
 
 #ifdef __cplusplus

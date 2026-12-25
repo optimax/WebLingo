@@ -3,8 +3,8 @@
 This archive contains the self-contained native C-ABI embedding library for **MaxLingo / WebLingo**, compiled directly to native machine code with the Native C# compiler (`ncs --target dll`) with **no .NET runtime required**, together with its C header and Delphi 13 wrapper:
 
 - `maxlingo.dll` (Windows `x64`, `x86`, `arm64`), `libmaxlingo.so` (Linux `x64`, `arm64`), or `libmaxlingo.dylib` (macOS `arm64`, `x64`).
-- `Bindings/C/maxlingo.h` — v1 `cdecl` UTF-8 C ABI header (`MAXLINGO_ABI_VERSION = 1`).
-- `Bindings/Delphi/MaxLingo.pas` — Delphi 13 Win32/Win64 dynamic loader and wrapper (`TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoCall`, `TMaxLingoResult`).
+- `Bindings/C/maxlingo.h` — v2 `cdecl` UTF-8 C ABI header (`MAXLINGO_ABI_VERSION = 2`).
+- `Bindings/Delphi/MaxLingo.pas` — Delphi 13 Win32/Win64 dynamic loader and wrapper (`TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoFunction`, `TMaxLingoValue`, `TMaxLingoCall`, `TMaxLingoResult`).
 - `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 
 ## Sandboxed Capabilities

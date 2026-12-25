@@ -64,8 +64,12 @@ if ([string]::IsNullOrWhiteSpace($BuildStamp)) {
     $BuildStamp = "$($now.Year).$($now.Month).$($now.Day).$([int]$now.ToString('HHmm'))"
 }
 
-$props = [xml](Get-Content (Join-Path $scriptDir "Directory.Build.props"))
-$productVersion = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
+$embedProj = [xml](Get-Content (Join-Path $srcRoot "WebLingo.Embed\WebLingo.Embed.csproj"))
+$productVersion = @($embedProj.Project.PropertyGroup | ForEach-Object { $_.PackageVersion } | Where-Object { $_ })[0]
+if ([string]::IsNullOrWhiteSpace($productVersion)) {
+    $props = [xml](Get-Content (Join-Path $scriptDir "Directory.Build.props"))
+    $productVersion = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
+}
 if ([string]::IsNullOrWhiteSpace($productVersion)) { $productVersion = "0.26" }
 
 $commit = ""

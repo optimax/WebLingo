@@ -18,6 +18,7 @@ param(
     [string]$Destination = (Join-Path $PSScriptRoot '..'),
     [string]$BuildStamp = '',
     [switch]$SkipBuild,
+    [switch]$SkipWebLingo,
     [switch]$SkipMaxLingo,
     [switch]$RebuildCore,
     [string]$NcsPath = '',
@@ -76,6 +77,9 @@ $version = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Wher
 if ([string]::IsNullOrWhiteSpace($version)) {
     throw 'Could not determine <Version> from WebLingo\Directory.Build.props.'
 }
+$embedProj = [xml](Get-Content (Join-Path $solution 'src\WebLingo.Embed\WebLingo.Embed.csproj'))
+$maxLingoVersion = @($embedProj.Project.PropertyGroup | ForEach-Object { $_.PackageVersion } | Where-Object { $_ })[0]
+if ([string]::IsNullOrWhiteSpace($maxLingoVersion)) { $maxLingoVersion = $version }
 
 New-Item -ItemType Directory -Force $Destination | Out-Null
 $Destination = (Resolve-Path $Destination).Path
@@ -302,6 +306,7 @@ function Invoke-Smoke([string]$exe, [string]$arguments, [string]$cwd, [string]$s
 }
 
 # 1. Windows native WebLingo + WASP packages (win-x64, win-x86, win-arm64)
+if (-not $SkipWebLingo) {
 foreach ($winTarget in $winTargets) {
     $arch = $winTarget.Substring(4) # x64, x86, arm64
     $pubDir = if ($winTarget -eq 'win-x64') {
@@ -467,8 +472,10 @@ await fs.writeText("$escapedMarker", "win-ok");
         if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
     }
 }
+}
 
 # 2. Linux native WebLingo + WASP packages (linux-x64, linux-arm64)
+if (-not $SkipWebLingo) {
 foreach ($arch in $linuxArchs) {
     $linuxArgs = @{
         Architecture = $arch
@@ -484,8 +491,10 @@ foreach ($arch in $linuxArchs) {
     & (Join-Path $repository 'Installers\Linux\package-native.ps1') @linuxArgs
     if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
+}
 
 # 3. macOS native WebLingo + WASP packages (macos-arm64, macos-x64)
+if (-not $SkipWebLingo) {
 foreach ($arch in $macArchs) {
     $macArgs = @{
         Architecture = $arch
@@ -500,6 +509,7 @@ foreach ($arch in $macArchs) {
     $global:LASTEXITCODE = 0
     & (Join-Path $repository 'Installers\macOS\package-native.ps1') @macArgs
     if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 }
 
 # 4. MaxLingo native embedding library packages (ncs --target dll) for all selected targets
@@ -537,7 +547,7 @@ if (-not $SkipMaxLingo) {
         }
 
         if ($isWin) {
-            $pkgName = "MaxLingo-$version-$t-native"
+            $pkgName = "MaxLingo-$maxLingoVersion-$t-native"
             $staging = Join-Path ([IO.Path]::GetTempPath()) ("maxlingo-native-pkg-$t-" + [Guid]::NewGuid().ToString('N'))
             try {
                 $root = Join-Path $staging $pkgName
@@ -564,7 +574,7 @@ if (-not $SkipMaxLingo) {
             }
         } else {
             $pkgArch = if ($isMac) { "osx-$($t.Substring(6))" } else { $t }
-            $pkgName = "maxlingo-$version-$pkgArch-native"
+            $pkgName = "maxlingo-$maxLingoVersion-$pkgArch-native"
             $archivePath = Join-Path $Destination "$pkgName.tar.gz"
             if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
             $groupName = if ($isMac) { 'wheel' } else { 'root' }

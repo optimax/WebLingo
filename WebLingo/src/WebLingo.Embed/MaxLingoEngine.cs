@@ -419,7 +419,7 @@ public sealed class MaxLingoCallContext
 /// </summary>
 public sealed class MaxLingoEngine : IDisposable
 {
-    public const int AbiVersion = 1;
+    public const int AbiVersion = 2;
 
 #if NATIVE_CSHARP
     public static string ProductVersion => MaxLingoBuildInfo.ProductVersion;
@@ -511,6 +511,10 @@ public sealed class MaxLingoEngine : IDisposable
         if (!function.TryGetTarget(out var session, out var callee))
         {
             return MaxLingoResult.Invalid("The MaxLingo function handle has been released.");
+        }
+        if (!ReferenceEquals(session.Owner, this))
+        {
+            return MaxLingoResult.Invalid("The MaxLingo function handle belongs to a different engine.");
         }
         var callName = string.IsNullOrWhiteSpace(name) ? "<callback>" : name;
         var args = arguments ?? [];
@@ -899,6 +903,7 @@ public sealed class MaxLingoEngine : IDisposable
         private bool _disposed;
         private bool _vmDisposed;
 
+        public MaxLingoEngine Owner => owner;
         public WebLingoVmSession VmSession => vmSession;
         public WebLingoBuiltinRegistry Builtins => builtins;
         public string MainName => mainName;

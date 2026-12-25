@@ -13,7 +13,7 @@ Managed, AnyCPU embeddable MaxLingo/WebLingo scripting engine for .NET 10 (`net1
 
 All 19 managed AnyCPU assemblies required at compile time and run time are bundled inside this package so consumers restore and build without referencing WebLingo's source tree:
 
-- `WebLingo.Embed.dll` (embedding facade: `MaxLingoEngine`, `MaxLingoCallContext`, `MaxLingoResult`, `MaxLingoDiagnostic`)
+- `WebLingo.Embed.dll` (embedding facade: `MaxLingoEngine`, `MaxLingoCallContext`, `MaxLingoFunction`, `MaxLingoValue`, `MaxLingoResult`, `MaxLingoDiagnostic`)
 - `WebLingo.Core.dll`, `WebLingo.Language.dll`, `WebLingo.Bytecode.dll`, `WebLingo.Compiler.dll`, `WebLingo.Runtime.dll`, `WebLingo.VM.dll`
 - `WebLingo.Platform.Abstractions.dll`, `WebLingo.Platform.DotNet.dll`
 - `WebLingo.StdLib.dll`, `WebLingo.StdLib.Console.dll`, `WebLingo.StdLib.Math.dll`, `WebLingo.StdLib.Path.dll`, `WebLingo.StdLib.Csv.dll`, `WebLingo.StdLib.Random.dll`, `WebLingo.StdLib.Url.dll`, `WebLingo.StdLib.Compression.dll`, `WebLingo.StdLib.Crypto.dll`, `WebLingo.StdLib.Tasks.dll`

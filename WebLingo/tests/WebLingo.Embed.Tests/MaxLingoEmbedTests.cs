@@ -15,9 +15,10 @@ public sealed class MaxLingoEmbedTests
         delegate* unmanaged[Cdecl]<int> abiVersion = &MaxLingoExports.AbiVersion;
         delegate* unmanaged[Cdecl]<byte*> getVersion = &MaxLingoExports.Version;
 
-        Assert.Equal(1, MaxLingoEngine.AbiVersion);
-        Assert.Equal(1, abiVersion());
-        Assert.StartsWith("MaxLingo ", MaxLingoEngine.VersionString, StringComparison.Ordinal);
+        Assert.Equal(2, MaxLingoEngine.AbiVersion);
+        Assert.Equal(2, abiVersion());
+        Assert.Equal("0.26.2", MaxLingoEngine.ProductVersion);
+        Assert.StartsWith("MaxLingo 0.26.2 ", MaxLingoEngine.VersionString, StringComparison.Ordinal);
 
         var version = Marshal.PtrToStringUTF8((nint)getVersion());
         Assert.Equal(MaxLingoEngine.VersionString, version);
@@ -648,6 +649,278 @@ public sealed class MaxLingoEmbedTests
         var r2 = engine.Call(second!);
         Assert.True(r2.Ok, r2.ErrorText);
         Assert.Equal(30, r2.ReturnValue.Int64Value);
+    }
+
+    [Fact]
+    public void CallingFunctionOnDifferentEngineReturnsInvalidArgument()
+    {
+        using var engine1 = new MaxLingoEngine();
+        using var engine2 = new MaxLingoEngine();
+        MaxLingoFunction? fn = null;
+
+        engine1.RegisterFunction("keep", 1, call =>
+        {
+            fn = call.GetArgFunction(0);
+            call.ReturnNull();
+            return true;
+        });
+
+        var run = engine1.Run("keep(() => 7);");
+        Assert.True(run.Ok, run.ErrorText);
+        Assert.NotNull(fn);
+
+        var wrongEngine = engine2.Call(fn!);
+        Assert.False(wrongEngine.Ok);
+        Assert.Equal(MaxLingoStatus.InvalidArgument, wrongEngine.Status);
+    }
+
+    private sealed class CAbiCallbackState
+    {
+        public nint Engine;
+        public nint CmdFn;
+        public nint EventFn;
+        public nint StoredFn;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int NativeKeepCmdCallback(nint callHandle, nint userData)
+    {
+        delegate* unmanaged[Cdecl]<nint, int, int> argKind = &MaxLingoExports.CallArgKind;
+        delegate* unmanaged[Cdecl]<nint, int, nint> argFn = &MaxLingoExports.CallArgFunction;
+        var state = (CAbiCallbackState)GCHandle.FromIntPtr(userData).Target!;
+        if (argKind(callHandle, 0) == (int)MaxLingoValueKind.Function) state.CmdFn = argFn(callHandle, 0);
+        if (argKind(callHandle, 1) == (int)MaxLingoValueKind.Function) state.EventFn = argFn(callHandle, 1);
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int NativeRoundTripFnCallback(nint callHandle, nint userData)
+    {
+        delegate* unmanaged[Cdecl]<nint, int, nint> argFn = &MaxLingoExports.CallArgFunction;
+        delegate* unmanaged[Cdecl]<nint, nint, int> retFn = &MaxLingoExports.CallReturnFunction;
+        var state = (CAbiCallbackState)GCHandle.FromIntPtr(userData).Target!;
+        if (state.StoredFn != 0)
+        {
+            delegate* unmanaged[Cdecl]<nint, void> releaseFn = &MaxLingoExports.FunctionRelease;
+            releaseFn(state.StoredFn);
+        }
+        state.StoredFn = argFn(callHandle, 0);
+        return retFn(callHandle, state.StoredFn) != 0 ? 0 : 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int NativeReentrantCallback(nint callHandle, nint userData)
+    {
+        delegate* unmanaged[Cdecl]<nint, int, long> argInt64 = &MaxLingoExports.CallArgInt64;
+        delegate* unmanaged[Cdecl]<nint, long, void> retInt64 = &MaxLingoExports.CallReturnInt64;
+        delegate* unmanaged[Cdecl]<nint> argsCreate = &MaxLingoExports.ArgsCreate;
+        delegate* unmanaged[Cdecl]<nint, void> argsDestroy = &MaxLingoExports.ArgsDestroy;
+        delegate* unmanaged[Cdecl]<nint, long, void> argsPushInt64 = &MaxLingoExports.ArgsPushInt64;
+        delegate* unmanaged[Cdecl]<nint, nint, byte*, nint, nint> engineCall = &MaxLingoExports.EngineCall;
+        delegate* unmanaged[Cdecl]<nint, int> resultOk = &MaxLingoExports.ResultOk;
+        delegate* unmanaged[Cdecl]<nint, long> resultRetInt64 = &MaxLingoExports.ResultReturnInt64;
+        delegate* unmanaged[Cdecl]<nint, void> resultDestroy = &MaxLingoExports.ResultDestroy;
+
+        var state = (CAbiCallbackState)GCHandle.FromIntPtr(userData).Target!;
+        var args = argsCreate();
+        try
+        {
+            argsPushInt64(args, argInt64(callHandle, 0));
+            var res = engineCall(state.Engine, state.CmdFn, null, args);
+            try
+            {
+                if (resultOk(res) == 0) return 1;
+                retInt64(callHandle, resultRetInt64(res));
+                return 0;
+            }
+            finally
+            {
+                resultDestroy(res);
+            }
+        }
+        finally
+        {
+            argsDestroy(args);
+        }
+    }
+
+    [Fact]
+    public unsafe void CAbiRetainedFunctionsRoundTripThroughNativePointers()
+    {
+        delegate* unmanaged[Cdecl]<nint> engineCreate = &MaxLingoExports.EngineCreate;
+        delegate* unmanaged[Cdecl]<nint, void> engineDestroy = &MaxLingoExports.EngineDestroy;
+        delegate* unmanaged[Cdecl]<nint, byte*, int, delegate* unmanaged[Cdecl]<nint, nint, int>, nint, int> registerFn =
+            &MaxLingoExports.EngineRegisterFunction;
+        delegate* unmanaged[Cdecl]<nint, byte*, int, byte*, nint> run = &MaxLingoExports.Run;
+        delegate* unmanaged[Cdecl]<nint, nint, byte*, nint, nint> engineCall = &MaxLingoExports.EngineCall;
+        delegate* unmanaged[Cdecl]<nint, void> fnRelease = &MaxLingoExports.FunctionRelease;
+        delegate* unmanaged[Cdecl]<nint, int> fnIsReleased = &MaxLingoExports.FunctionIsReleased;
+        delegate* unmanaged[Cdecl]<nint, nint, int> fnEquals = &MaxLingoExports.FunctionEquals;
+        delegate* unmanaged[Cdecl]<nint> argsCreate = &MaxLingoExports.ArgsCreate;
+        delegate* unmanaged[Cdecl]<nint, void> argsDestroy = &MaxLingoExports.ArgsDestroy;
+        delegate* unmanaged[Cdecl]<nint, void> argsClear = &MaxLingoExports.ArgsClear;
+        delegate* unmanaged[Cdecl]<nint, void> argsPushNull = &MaxLingoExports.ArgsPushNull;
+        delegate* unmanaged[Cdecl]<nint, int, void> argsPushBool = &MaxLingoExports.ArgsPushBool;
+        delegate* unmanaged[Cdecl]<nint, long, void> argsPushInt64 = &MaxLingoExports.ArgsPushInt64;
+        delegate* unmanaged[Cdecl]<nint, double, void> argsPushDouble = &MaxLingoExports.ArgsPushDouble;
+        delegate* unmanaged[Cdecl]<nint, byte*, int, int> argsPushString = &MaxLingoExports.ArgsPushString;
+        delegate* unmanaged[Cdecl]<nint, byte*, int, int> argsPushJson = &MaxLingoExports.ArgsPushJson;
+        delegate* unmanaged[Cdecl]<nint, nint, int> argsPushFn = &MaxLingoExports.ArgsPushFunction;
+        delegate* unmanaged[Cdecl]<nint, int> resultOk = &MaxLingoExports.ResultOk;
+        delegate* unmanaged[Cdecl]<nint, int> resultStatus = &MaxLingoExports.ResultStatus;
+        delegate* unmanaged[Cdecl]<nint, int> resultRetKind = &MaxLingoExports.ResultReturnKind;
+        delegate* unmanaged[Cdecl]<nint, int> resultRetBool = &MaxLingoExports.ResultReturnBool;
+        delegate* unmanaged[Cdecl]<nint, long> resultRetInt64 = &MaxLingoExports.ResultReturnInt64;
+        delegate* unmanaged[Cdecl]<nint, double> resultRetDouble = &MaxLingoExports.ResultReturnDouble;
+        delegate* unmanaged[Cdecl]<nint, int*, byte*> resultRetString = &MaxLingoExports.ResultReturnString;
+        delegate* unmanaged[Cdecl]<nint, int*, byte*> resultRetJson = &MaxLingoExports.ResultReturnJson;
+        delegate* unmanaged[Cdecl]<nint, void> resultDestroy = &MaxLingoExports.ResultDestroy;
+
+        var state = new CAbiCallbackState();
+        var stateHandle = GCHandle.Alloc(state);
+        var engine = engineCreate();
+        state.Engine = engine;
+        try
+        {
+            var keepName = Encoding.UTF8.GetBytes("keep_pair\0");
+            var rtName = Encoding.UTF8.GetBytes("roundtrip_fn\0");
+            var reName = Encoding.UTF8.GetBytes("invoke_cmd_reentrant\0");
+            var src = Encoding.UTF8.GetBytes("""
+                var count = 0;
+                function bump(delta) {
+                    if (delta == null) { count = count + 1; } else { count = count + delta; }
+                    return count;
+                }
+                function inspect(n, flag, i, d, s, payload, fn) {
+                    return { n: n == null, flag: flag, sum: i + fn(10), dbl: d, s: s, k: payload["k"] };
+                }
+                keep_pair(bump, inspect);
+                var same = roundtrip_fn(bump);
+                var fromSame = same(2);
+                var fromReentrant = invoke_cmd_reentrant(3);
+                if (fromSame != 2 || fromReentrant != 5) { throw new Error("unexpected=" + fromSame.toString() + "/" + fromReentrant.toString()); }
+                """);
+            var fileName = Encoding.UTF8.GetBytes("cabi_fn.maxl\0");
+            var callName = Encoding.UTF8.GetBytes("inspect\0");
+            var strArg = Encoding.UTF8.GetBytes("MarkPad");
+            var jsonArg = Encoding.UTF8.GetBytes("{\"k\":7}");
+
+            fixed (byte* pKeep = keepName)
+            fixed (byte* pRt = rtName)
+            fixed (byte* pRe = reName)
+            fixed (byte* pSrc = src)
+            fixed (byte* pFile = fileName)
+            fixed (byte* pCallName = callName)
+            fixed (byte* pStrArg = strArg)
+            fixed (byte* pJsonArg = jsonArg)
+            {
+                var ud = GCHandle.ToIntPtr(stateHandle);
+                Assert.Equal(1, registerFn(engine, pKeep, 2, &NativeKeepCmdCallback, ud));
+                Assert.Equal(1, registerFn(engine, pRt, 1, &NativeRoundTripFnCallback, ud));
+                Assert.Equal(1, registerFn(engine, pRe, 1, &NativeReentrantCallback, ud));
+
+                var runRes = run(engine, pSrc, src.Length, pFile);
+                try
+                {
+                    Assert.Equal(1, resultOk(runRes));
+                }
+                finally
+                {
+                    resultDestroy(runRes);
+                }
+
+                Assert.NotEqual(0, state.CmdFn);
+                Assert.NotEqual(0, state.EventFn);
+                Assert.NotEqual(0, state.StoredFn);
+                Assert.Equal(0, fnIsReleased(state.CmdFn));
+                Assert.Equal(1, fnEquals(state.CmdFn, state.StoredFn));
+                Assert.Equal(0, fnEquals(state.CmdFn, state.EventFn));
+
+                var args = argsCreate();
+                try
+                {
+                    argsPushNull(args);
+                    argsPushBool(args, 1);
+                    argsPushInt64(args, 100);
+                    argsPushDouble(args, 2.5);
+                    Assert.Equal(1, argsPushString(args, pStrArg, strArg.Length));
+                    Assert.Equal(1, argsPushJson(args, pJsonArg, jsonArg.Length));
+                    Assert.Equal(1, argsPushFn(args, state.CmdFn));
+
+                    var callRes = engineCall(engine, state.EventFn, pCallName, args);
+                    try
+                    {
+                        Assert.Equal(1, resultOk(callRes));
+                        Assert.Equal((int)MaxLingoValueKind.Map, resultRetKind(callRes));
+                        int jsonLen = 0;
+                        var jsonPtr = resultRetJson(callRes, &jsonLen);
+                        var json = Encoding.UTF8.GetString(jsonPtr, jsonLen);
+                        Assert.Contains("\"n\":true", json, StringComparison.Ordinal);
+                        Assert.Contains("\"flag\":true", json, StringComparison.Ordinal);
+                        Assert.Contains("\"sum\":115", json, StringComparison.Ordinal);
+                        Assert.Contains("\"dbl\":2.5", json, StringComparison.Ordinal);
+                        Assert.Contains("\"s\":\"MarkPad\"", json, StringComparison.Ordinal);
+                        Assert.Contains("\"k\":7", json, StringComparison.Ordinal);
+                    }
+                    finally
+                    {
+                        resultDestroy(callRes);
+                    }
+
+                    // Reuse args after clear and test scalar return getters.
+                    argsClear(args);
+                    argsPushInt64(args, 5);
+                    var bumpRes = engineCall(engine, state.CmdFn, null, args);
+                    try
+                    {
+                        Assert.Equal(1, resultOk(bumpRes));
+                        Assert.Equal((int)MaxLingoStatus.Ok, resultStatus(bumpRes));
+                        Assert.Equal((int)MaxLingoValueKind.Int64, resultRetKind(bumpRes));
+                        Assert.Equal(20L, resultRetInt64(bumpRes));
+                        Assert.Equal(20.0, resultRetDouble(bumpRes));
+                        Assert.Equal(0, resultRetBool(bumpRes));
+                        int strLen = 0;
+                        var strPtr = resultRetString(bumpRes, &strLen);
+                        Assert.Equal("20", Encoding.UTF8.GetString(strPtr, strLen));
+                    }
+                    finally
+                    {
+                        resultDestroy(bumpRes);
+                    }
+
+                    // Calling with a released/null handle returns InvalidArgument.
+                    var invalidRes = engineCall(engine, 0, null, 0);
+                    try
+                    {
+                        Assert.Equal(0, resultOk(invalidRes));
+                        Assert.Equal((int)MaxLingoStatus.InvalidArgument, resultStatus(invalidRes));
+                    }
+                    finally
+                    {
+                        resultDestroy(invalidRes);
+                    }
+                }
+                finally
+                {
+                    argsDestroy(args);
+                }
+
+                // Destroying engine releases live sessions; retained handles report released and free cleanly.
+                engineDestroy(engine);
+                engine = 0;
+                Assert.Equal(1, fnIsReleased(state.CmdFn));
+                Assert.Equal(1, fnIsReleased(state.EventFn));
+                Assert.Equal(1, fnIsReleased(state.StoredFn));
+            }
+        }
+        finally
+        {
+            if (state.CmdFn != 0) fnRelease(state.CmdFn);
+            if (state.EventFn != 0) fnRelease(state.EventFn);
+            if (state.StoredFn != 0) fnRelease(state.StoredFn);
+            if (engine != 0) engineDestroy(engine);
+            stateHandle.Free();
+        }
     }
 
     private static string FindSolutionDirectory()

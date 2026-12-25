@@ -5,7 +5,8 @@
     <IsPackable>true</IsPackable>
     <PackageId>WebLingo.Embed</PackageId>
     <!-- Independent NuGet package version for managed embedding consumers; raise before running WebLingo\pack-embed.ps1. -->
-    <PackageVersion>0.26.1</PackageVersion>
+    <PackageVersion>0.26.2</PackageVersion>
+    <InformationalVersion>$(PackageVersion)</InformationalVersion>
     <Authors>The WebLingo Authors</Authors>
     <Copyright>Copyright (c) 2026 The WebLingo Authors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

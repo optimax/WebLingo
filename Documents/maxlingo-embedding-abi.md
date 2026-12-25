@@ -1,7 +1,7 @@
-# MaxLingo Embedding C ABI (v1)
+# MaxLingo Embedding C ABI (v2)
 
-**Date:** 2026-12-13 (updated 2026-12-18)
-**Status:** Approved direction (owner's answer A1 (b), 13 December 2026: thin Delphi wrapper over a C-ABI `maxlingo.dll`; updated 18 December 2026, A1 (a) & A2 (a) on `Native Compilation for All Targets`: compiled directly with `ncs --target dll` across all 7 native targets with zero `.NET` dependency, while retaining managed `WebLingo.Embed` NuGet for `.NET 10` hosts)
+**Date:** 2026-12-13 (updated 2026-12-25)
+**Status:** Approved direction (owner's answer A1 (b), 13 December 2026: thin Delphi wrapper over a C-ABI `maxlingo.dll`; updated 18 December 2026, A1 (a) & A2 (a) on `Native Compilation for All Targets`: compiled directly with `ncs --target dll` across all 7 native targets with zero `.NET` dependency, while retaining managed `WebLingo.Embed` NuGet for `.NET 10` hosts; updated 25 December 2026, ABI v2 adding retained script functions, argument builder, and result return-value inspection in the native C ABI and Delphi wrapper)
 
 ------
 
@@ -21,10 +21,12 @@
 
 | Type / Constant | Meaning |
 |---|---|
-| `maxlingo_engine*` | Opaque engine configuration and host-binding handle (create with `maxlingo_engine_create`, free with `maxlingo_engine_destroy`). |
-| `maxlingo_result*` | Opaque outcome of `check`, `run`, `compile`, or `run_bytecode` (free with `maxlingo_result_destroy`). |
+| `maxlingo_engine*` | Opaque engine configuration and host-binding handle (create with `maxlingo_engine_create`, free with `maxlingo_engine_destroy`, which also disposes all live retained sessions). |
+| `maxlingo_result*` | Opaque outcome of `check`, `run`, `compile`, `run_bytecode`, or `engine_call` (free with `maxlingo_result_destroy`). |
 | `maxlingo_call*` | Opaque invocation context passed into a registered host callback (valid only for the duration of the callback). |
-| `MAXLINGO_ABI_VERSION` (`1`) | Returned by `maxlingo_abi_version()`. Hosts check this right after loading the library. |
+| `maxlingo_function*` | Opaque handle to a retained script function, closure, bound method, or callable (obtained via `maxlingo_call_arg_function`, invoked via `maxlingo_engine_call`, returned to scripts via `maxlingo_call_return_function`, compared via `maxlingo_function_equals`, checked via `maxlingo_function_is_released`, and freed via `maxlingo_function_release`). Keeps its originating run's heap and captured globals alive until every retained handle from that run is released or the engine is destroyed. |
+| `maxlingo_args*` | Opaque mutable argument list passed to `maxlingo_engine_call` (`maxlingo_args_create`, `maxlingo_args_clear`, `maxlingo_args_push_*`, `maxlingo_args_destroy`; `NULL` may be passed for zero arguments). |
+| `MAXLINGO_ABI_VERSION` (`2`) | Returned by `maxlingo_abi_version()`. Hosts check this right after loading the library. |
 | `MAXLINGO_STATUS_OK` (`0`) | Operation succeeded. |
 | `MAXLINGO_STATUS_COMPILE_ERROR` (`1`) | Lexer, parser, binder, or bytecode verification error. |
 | `MAXLINGO_STATUS_RUNTIME_ERROR` (`2`) | Unhandled runtime error or thrown script exception. |
@@ -44,7 +46,16 @@
 | `5` | `MAXLINGO_KIND_ARRAY` | WebLingo array (readable via `maxlingo_call_arg_json`) |
 | `6` | `MAXLINGO_KIND_MAP` | WebLingo map (readable via `maxlingo_call_arg_json`) |
 | `7` | `MAXLINGO_KIND_OTHER` | Any other runtime value (object, set, date, decimal, bytes, etc.; formatted string via `arg_string` or JSON via `arg_json`) |
-| `8` | `MAXLINGO_KIND_FUNCTION` | Callable script function, closure, bound method, or built-in (managed hosts retain via `MaxLingoCallContext.GetArgFunction` and invoke via `MaxLingoEngine.Call`) |
+| `8` | `MAXLINGO_KIND_FUNCTION` | Callable script function, closure, bound method, or built-in (retain via `maxlingo_call_arg_function` / `MaxLingoCallContext.GetArgFunction` and invoke via `maxlingo_engine_call` / `MaxLingoEngine.Call`) |
+
+### Retained Functions and Return Values (ABI v2)
+
+ABI v2 keeps every v1 export intact and adds 22 `cdecl` exports for retained script callbacks matching `WebLingo.Embed`:
+
+- **Retain & return in host callbacks:** `maxlingo_call_arg_function(call, index)` retains a callable argument as a `maxlingo_function*` (or `NULL` if out of range or not callable); `maxlingo_call_return_function(call, fn)` returns a retained function back to the calling script (`NULL` returns `null`).
+- **Lifecycle & identity:** `maxlingo_function_release(fn)` releases the handle (and frees the run's VM session once no handles from that run remain); `maxlingo_function_is_released(fn)` reports whether the handle or its engine/session has been released; `maxlingo_function_equals(a, b)` checks value identity within the same session. Destroying an engine (`maxlingo_engine_destroy`) immediately disposes all live sessions; callers still release each `maxlingo_function*` handle once to free the handle wrapper.
+- **Arguments & invocation:** `maxlingo_args_create`, `maxlingo_args_destroy`, `maxlingo_args_clear`, and `maxlingo_args_push_{null,bool,int64,double,string,json,function}` build argument lists (strings and JSON are copied on push). `maxlingo_engine_call(engine, fn, name_utf8, args)` invokes `fn` (with `args = NULL` for zero arguments) either between runs or re-entrantly from inside a host callback, enforcing the engine's current budgets, timeout, run-scoped `maxlingo_engine_cancel`, host callbacks, and output callback.
+- **Result return value:** `maxlingo_result_return_kind`, `maxlingo_result_return_bool`, `maxlingo_result_return_int64`, `maxlingo_result_return_double`, `maxlingo_result_return_string`, and `maxlingo_result_return_json` expose the value returned by `maxlingo_engine_call` with handle-owned UTF-8 buffers.
 
 ------
 
@@ -68,5 +79,5 @@ Hosts extend the scripting environment in three ways:
 - **C# library & tests:** `WebLingo/src/WebLingo.Embed` and `WebLingo/tests/WebLingo.Embed.Tests` are part of `WebLingo/WebLingo.slnx` and build/test normally on Windows, Linux, and macOS without requiring C++ linkers.
 - **Native C-ABI shared library build (`ncs --target dll`, all 7 targets):** run `WebLingo\build-embed.bat` (from any directory or by double-clicking it; pass `-Targets all|windows|linux|macos|win-x64|win-x86|win-arm64|linux-x64|linux-arm64|macos-arm64|macos-x64`). Outputs `WebLingo/publish/embed/<target>/maxlingo.dll` (Windows), `libmaxlingo.so` (Linux), or `libmaxlingo.dylib` (macOS) alongside `maxlingo.h` and `MaxLingo.pas`, with zero `.NET` runtime dependency. Distribution archives (`MaxLingo-<ver>-<target>-native.zip` / `maxlingo-<ver>-<target>-native.tar.gz`) are produced by `Installers\Windows\package-native.bat`.
 
-- **Delphi 13 wrapper and tests:** `Bindings/Delphi/MaxLingo.pas` dynamically loads `maxlingo.dll` and exposes `TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoCall`, and `TMaxLingoResult` with Delphi anonymous-method callbacks. `Bindings/Delphi/Tests/MaxLingoTest.dpr` compiles with both `dcc32` (Win32) and `dcc64` (Win64) and verifies every ABI surface end to end against the matching 32-bit and 64-bit `maxlingo.dll`.
+- **Delphi 13 wrapper and tests:** `Bindings/Delphi/MaxLingo.pas` dynamically loads `maxlingo.dll` and exposes `TMaxLingoLibrary`, `TMaxLingoEngine`, `TMaxLingoFunction`, `TMaxLingoValue`, `TMaxLingoCall`, and `TMaxLingoResult` with Delphi anonymous-method callbacks. `Bindings/Delphi/Tests/MaxLingoTest.dpr` compiles with both `dcc32` (Win32) and `dcc64` (Win64) and verifies every ABI surface end to end against the matching 32-bit and 64-bit `maxlingo.dll`.
 - **Managed .NET 10 NuGet package (`WebLingo.Embed`):** Managed .NET hosts (both 32-bit and 64-bit processes) can consume `WebLingo.Embed` as a single self-contained AnyCPU `net10.0` NuGet package bundling all 19 `WebLingo.*` assemblies under the MIT license with zero third-party NuGet dependencies (only `.NET 10` / `Microsoft.NETCore.App`). Raise `<PackageVersion>` in `WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj`, commit, and run `WebLingo\pack-embed.bat` (from any directory or by double-clicking it). It writes `WebLingo.Embed.<PackageVersion>.nupkg` into `WebLingo/packages/` and copies it into any sibling client repository's `LocalPackages` folder (pass `-CopyOnly` to distribute an already-packed version without repacking, `-NoCopy` to skip client copying, or `-Clients <paths>` for explicit targets). `pack-embed.ps1` refuses uncommitted source changes and refuses to pack an existing version twice.
