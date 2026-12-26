@@ -202,7 +202,7 @@ write_build_info() {
   local version
   version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$script_dir/Directory.Build.props" | head -n 1)
   [ -n "$version" ] || version="0.26"
-  read -r year month day minute <<< "$(date '+%Y %m %d %H%M')"
+  read -r year month day minute <<< "$(date -u '+%Y %m %d %H%M')"
   local stamp="$((10#$year)).$((10#$month)).$((10#$day)).$((10#$minute))"
   local commit=""
   if git -C "$repo_root" rev-parse --short=7 HEAD >/dev/null 2>&1; then

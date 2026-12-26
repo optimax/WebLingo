@@ -118,7 +118,7 @@ if (-not $CopyOnly) {
     }
 
     if ([string]::IsNullOrWhiteSpace($BuildStamp)) {
-        $now = Get-Date
+        $now = (Get-Date).ToUniversalTime()
         $BuildStamp = "$($now.Year).$($now.Month).$($now.Day).$([int]$now.ToString('HHmm'))"
     }
 

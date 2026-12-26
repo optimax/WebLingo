@@ -28,7 +28,7 @@ if ([string]::IsNullOrWhiteSpace($version)) {
     throw 'Could not determine <Version> from WebLingo\Directory.Build.props.'
 }
 if ([string]::IsNullOrWhiteSpace($BuildStamp)) {
-    $now = Get-Date
+    $now = (Get-Date).ToUniversalTime()
     $BuildStamp = '{0}.{1}.{2}.{3}' -f $now.Year, $now.Month, $now.Day, ($now.Hour * 100 + $now.Minute)
 }
 if ($BuildStamp -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){3}$') {

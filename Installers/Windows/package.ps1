@@ -24,7 +24,7 @@
 param([string] $Destination = (Join-Path $PSScriptRoot '..'), [string] $BuildStamp, [switch] $IncludeNative, [string[]] $NativeTargets = @('all'), [string] $NcsPath = '', [string] $MacOsSdk = '')
 $ErrorActionPreference = 'Stop'
 if (!$BuildStamp) {
-    $now = Get-Date
+    $now = (Get-Date).ToUniversalTime()
     $BuildStamp = '{0}.{1}.{2}.{3}' -f $now.Year, $now.Month, $now.Day, ($now.Hour * 100 + $now.Minute)
 }
 if ($BuildStamp -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){3}$') { throw "-BuildStamp $BuildStamp is not four numbers." }

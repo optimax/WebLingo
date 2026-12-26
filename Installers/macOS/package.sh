@@ -19,7 +19,7 @@ repository=$(cd "$here/../.." && pwd)
 solution=$repository/WebLingo
 destination=$repository/Installers
 architectures=(x64 arm64)
-read -r year month day minute <<< "$(date '+%Y %m %d %H%M')"
+read -r year month day minute <<< "$(date -u '+%Y %m %d %H%M')"
 stamp=$((10#$year)).$((10#$month)).$((10#$day)).$((10#$minute))
 usage() {
   echo "usage: package.sh [--architecture x64|arm64] [--destination <folder>] [--build-stamp <number>]" >&2

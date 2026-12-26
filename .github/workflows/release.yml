@@ -29,7 +29,7 @@ jobs:
             echo "The tag $GITHUB_REF_NAME is not v$version, the version WebLingo/Directory.Build.props gives." >&2
             exit 1
           fi
-          read -r year month day minute <<< "$(date '+%Y %m %d %H%M')"
+          read -r year month day minute <<< "$(date -u '+%Y %m %d %H%M')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "stamp=$((10#$year)).$((10#$month)).$((10#$day)).$((10#$minute))" >> "$GITHUB_OUTPUT"
   # Installers/Windows/package.ps1: WebLingo's and WASP's zips, x64, x86 and arm64, self-contained and

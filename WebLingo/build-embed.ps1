@@ -60,7 +60,7 @@ $srcRoot = Join-Path $scriptDir "src"
 $pubRoot = if (-not [string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir } else { Join-Path $scriptDir "publish\embed" }
 
 if ([string]::IsNullOrWhiteSpace($BuildStamp)) {
-    $now = Get-Date
+    $now = (Get-Date).ToUniversalTime()
     $BuildStamp = "$($now.Year).$($now.Month).$($now.Day).$([int]$now.ToString('HHmm'))"
 }
 

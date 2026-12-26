@@ -174,7 +174,7 @@ function Write-BuildInfo([string]$outFile) {
     if (-not [string]::IsNullOrWhiteSpace($BuildStamp)) {
         $stamp = $BuildStamp
     } else {
-        $now = Get-Date
+        $now = (Get-Date).ToUniversalTime()
         $stamp = "$($now.Year).$($now.Month).$($now.Day).$([int]($now.ToString('HHmm')))"
     }
     $commit = ""

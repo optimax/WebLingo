@@ -19,13 +19,13 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <!-- The build number, which weblingo and wasp print after the version, and every assembly's file version: the build's
-       local time, its year, month, day, and hour and minute, as MaxPad makes it (the owner's request, 21 November 2026),
-       each part a number without a leading zero, 2027.1.5.7 for 00:07 on 5 January 2027 (the owner's request,
+       UTC time, its year, month, day, and hour and minute (switched from local time to UTC on 26 December 2026),
+       each part a number without a leading zero, 2027.1.5.7 for 00:07 UTC on 5 January 2027 (the owner's request,
        25 November 2026, "Build Number"); read from the sortable format, the invariant culture's whatever the machine's,
        taken once so that its parts agree; a build given one, -p:BuildStamp=…, gives it every assembly. weblingo and wasp
        print the commit after it, 2026.11.28.846-841150b (Directory.Build.targets, WebLingoBuildCommit). -->
   <PropertyGroup Condition="'$(BuildStamp)' == ''">
-    <BuildTime>$([System.DateTime]::Now.ToString("s"))</BuildTime>
+    <BuildTime>$([System.DateTime]::UtcNow.ToString("s"))</BuildTime>
     <BuildYear>$([System.Int32]::Parse('$(BuildTime.Substring(0, 4))'))</BuildYear>
     <BuildMonth>$([System.Int32]::Parse('$(BuildTime.Substring(5, 2))'))</BuildMonth>
     <BuildDay>$([System.Int32]::Parse('$(BuildTime.Substring(8, 2))'))</BuildDay>
