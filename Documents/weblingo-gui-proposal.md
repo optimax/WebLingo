@@ -185,10 +185,81 @@ The owner resolved all initial open questions on 28 December 2026:
 | 6 | Bare `weblingow.exe` (no arguments) | Stay silent and exit 0 — preserve current behavior so bare invocations never pop up unexpected dialogs | Approved (28 December 2026) |
 | 7 | MaxLingo sharing | Share `ui:native` with MaxLingo — the same optional native module binary works for both WebLingo (`weblingo`/`weblingow`) and MaxLingo (`maxlingo` and any future `maxlingow`) | Approved (28 December 2026) |
 
-## 7. Next Steps (Proposed)
+## 7. `ui:native` Detailed Module and API Specification
 
-Before writing implementation code, the next step is to specify the concrete `ui:native` module design and phased delivery plan (breaking Full Tier 1–3 into reviewable, independently testable increments):
+This section defines the concrete host integration, threading contract, and WebLingo API surface for `ui:native` across all approved tiers (Tier 1 through Tier 3).
 
-1. **Event loop & marshaling design:** Define the UI-thread lifecycle, `TryWaitForHost<UiEvent>` queue, `DeclareWebLingoMethods` async dispatcher, deterministic disposal (`Object.Free` on form close / VM exit), and the macOS thread-0 handoff hook in `WebLingoCommandThread`.
-2. **Build & linking integration:** Define how `WebLingo/build-native.ps1` and `WebLingo/build-native.sh` build `ui/native.{dll,so,dylib}` against `../Native.UI`'s `Native.UI.Multiplatform.nlib`, refuse `ui:native` in `wasp`, and diagnose `ui:native` clearly on managed `.NET 10` builds.
-3. **API specification & staged tasks:** Specify the WebLingo class/method/event surface across Tier 1 (dialogs, `Form`, core controls, `Clipboard`, `Screen`, `Timer`, `TrayIcon`), Tier 2 (`ui.loadForm` via `NuiformHydrator` + `PropertyInspection` dynamic fallback), and Tier 3 (`DataGrid`, `CodeEditor`, `MainMenu`/`ContextMenu`/`ToolBar`/`StatusBar`, `TreeView`, `PaintBox`, `SvgImage`, themes, and `Observable*` MVVM bindings), plus optional `NuiformGen --lang wlg` in `../Native.UI`.
+### 7.1 Scheme Resolution, Host Refusals, and Diagnostics
+
+- **Default scheme (`ui`):** `WebLingoSchemes.TryLoadFolder` registers `"ui"` pointing to `<AppContext.BaseDirectory>/ui` on all platforms (`ui/native.dll` on Windows, `ui/native.so` on Linux, `ui/native.dylib` on macOS), overridable in `weblingo.config` (`"schemes": { "ui": "..." }`) or via `--scheme ui=...`.
+- **WASP refusal:** `WebLingoNativeModuleLoader.RefusedBySites` refuses `"ui:native"` under `wasp` (`WL2015`: `"a site has no desktop UI: ui:native is for desktop scripts run with weblingow or weblingo"`).
+- **Managed `.NET 10` diagnostic:** Under `#if !NATIVE_CSHARP`, `WebLingoNativeModuleLoader.TryResolve` checks `"ui:native"` (after `Refused` so `wasp` reports the site refusal first) and reports `WL2015`: `"ui:native is available only in native WebLingo builds (compiled with Native.UI.Multiplatform), not managed .NET builds"`.
+- **MaxLingo sharing:** Standalone `maxlingo` (and any future `maxlingow`) resolves the same `ui/` folder and `ui:native` module binary.
+
+### 7.2 Threading, Async Event Pump, and Lifetime Model
+
+- **Headless creation and inspection:** Constructing a `Form` or `Control`, calling `ui.loadForm(path)` / `ui.parseForm(xml)`, reading or writing properties, inspecting layout, and calling `form.renderToBitmap(dpi?)` require no visible OS window and no running message loop. This guarantees fast, deterministic headless tests without touching the user's desktop (`AGENTS.md`, section 11).
+- **Dedicated UI thread:** When a script calls `await ui.run(form)`, `ui:native` starts a dedicated UI thread (`STA` on Windows; thread 0 via a `WebLingoCommandThread` handoff hook on macOS) that runs `Native.UI.Multiplatform.Application.Run(form)`.
+- **Cross-thread marshaling:** While the UI loop is active, script reads/writes/methods on live controls marshal synchronously or asynchronously to the UI thread via `Application.Invoke` / `Application.BeginInvoke` (`NativeUiMarshal`). Before `ui.run(form)` begins, control mutations run directly on the script thread.
+- **Event queue via `WebLingoScheduler.TryWaitForHost<T>`:** Native UI callbacks (`Click`, `TextChanged`, `CheckedChanged`, `SelectionChanged`, `ValueChanged`, `Tick`, `Closing`, `Closed`, `Shown`, `KeyDown`, `MouseDown`, `FileDrop`, `TrayIcon.Click`, `MenuItem.Click`, `DataGrid` events, `ThemeChanged`) never re-enter the VM directly. Instead they push a lightweight `UiEventRecord(int ControlId, string EventName, string? Payload)` into a thread-safe queue that completes the current `TryWaitForHost<UiEventRecord>` waiter on the WebLingo worker.
+- **WebLingo-authored dispatcher (`DeclareWebLingoMethods`):** `ui.run(form)` is implemented via a helper class method declared with `WebLingoNativeClass.DeclareWebLingoMethods`: it starts the UI loop, then loops `await this.__nextEvent()` and invokes each registered WebLingo listener for `(controlId, eventName)` until the sentinel `"__quit"` event arrives when the main form closes.
+- **Non-blocking `async` handlers:** Listener functions may be synchronous or `async`. Because they run on WebLingo's cooperative scheduler rather than inside `WndProc`, `async` handlers calling `std:http`, `std:db`, `std:fs`, `delay`, or `std:workers` keep the UI completely responsive.
+- **Deterministic ownership and teardown:** `Native.UI.Multiplatform` owns all controls in a `Form`'s two-tree hierarchy (`Component` owner + `ContainerControl` parent). Each WebLingo wrapper holds a handle ID in a per-execution registry; calling `form.dispose()`, closing the main form, or ending script execution deterministically frees every native `Form` and `Component` via `Object.Free`.
+
+### 7.3 Module Exports and Class Surface
+
+All module exports live under `import ui from "ui:native";` (or named imports `import { Form, Button, loadForm, run } from "ui:native";`):
+
+#### Module Functions and Properties
+
+- `ui.run(form)` — `async`; shows `form`, runs the native OS message loop, dispatches events to WebLingo listeners, and resolves to `null` when the main form closes or `ui.exit()` is called.
+- `ui.exit()` — requests clean termination of the active UI loop.
+- `ui.loadForm(path)` — reads a `.nuiform` v2.1 XML file from `path`, parses it with `NuiformMarkup.Parse`, hydrates it with `NuiformHydrator.HydrateForm`, and returns a `ui.Form`.
+- `ui.parseForm(xml)` — parses and hydrates a `.nuiform` v2.1 XML string directly and returns a `ui.Form`.
+- `ui.create(typeName, props?)` — instantiates any of the 44 visual control types in `NuiformHydrator.CreateControl` (e.g., `"Button"`, `"TextBox"`, `"StackPanel"`, `"DataGrid"`, `"CodeEditor"`) or non-visual components in `NuiformHydrator.CreateComponent`, applying optional initial properties from a WebLingo map `props`.
+- `ui.themeMode()` / `ui.setThemeMode(mode)` — gets or sets `"system"`, `"light"`, or `"dark"`; `ui.isDarkMode()` returns boolean; `ui.platform()` returns `"windows"`, `"linux"`, or `"macos"`.
+- **Common dialogs (Tier 1):** `ui.messageBox(message, title?, buttons?, icon?)`, `ui.info(message, title?)`, `ui.warning(message, title?)`, `ui.error(message, title?)`, `ui.confirm(message, title?)`, `ui.confirmSave(message?, title?)`, `ui.openFile(options?)`, `ui.saveFile(options?)`, `ui.selectFolder(options?)`, `ui.chooseColor(initialHex?)`, `ui.chooseFont(options?)`.
+- **Desktop services (Tier 1):** `ui.clipboardGet()`, `ui.clipboardSet(text)`, `ui.clipboardClear()`, `ui.screens()`, `ui.primaryScreen()`.
+
+#### Tier 1 and Tier 2 Classes (`Control`, `Form`, Core Controls, `Timer`, `TrayIcon`)
+
+- **`ui.Control`:** Base wrapper for every visual control (both explicitly constructed and hydrated from `.nuiform`):
+  - Core properties: `type`, `name`, `text`, `visible`, `enabled`, `left`, `top`, `width`, `height`, `dock`, `anchor`, `padding`, `margins`, `backColor`, `foreColor`, `toolTipText`, `tabOrder`, `tabStop`, `gridRow`, `gridColumn`, `rowSpan`, `colSpan`.
+  - Dynamic property fallback (`DeclareFallback`): reads and writes any control-specific property (`checked`, `isDefault`, `readOnly`, `multiline`, `placeholderText`, `minimum`, `maximum`, `value`, `orientation`, `spacing`, `title`, `subtitle`, `cornerRadius`, `borderThickness`, `borderStyle`, `tone`, `selectedIndex`, `selectedItem`, `items`, etc.) via `ControlPropertyInspector` plus typed adapters, so all 60 controls are scriptable immediately upon `.nuiform` hydration.
+  - Hierarchy and lookup: `add(child)` (returns `child` for fluent chaining), `remove(child)`, `children()`, `find(name)`, `parent()`, `get(propName)`, `set(propName, value)`, `properties()`.
+  - Interaction and events: `focus()`, `invalidate()`, `performClick()`, `on(eventName, handler)`, `off(eventName, handler?)`, `onClick(handler)`, `onChange(handler)`, `dispose()`.
+- **`ui.Form`:** Top-level window class (inherits `Control` capabilities):
+  - Constructor: `new ui.Form(options?)` accepting optional map `{ title, text, width, height, startPosition, resizable, topMost, showInTaskbar }`.
+  - Additional properties: `title` (alias of `text`), `startPosition`, `windowState`, `resizable`, `topMost`, `showInTaskbar`, `acceptFiles`, `dialogResult`.
+  - Methods: `show()`, `hide()`, `close()`, `showModal(owner?)`, `setMenu(mainMenu)`, `setTheme(name)`, `clearTheme()`, `renderToBitmap(dpi?)` (returns map `{ width, height, stride, pixels }` with `Bytes` BGRA buffer), `onShown(handler)`, `onClosing(handler)`, `onClosed(handler)`.
+- **Convenience control constructors (Tier 1):** `ui.Label`, `ui.Button`, `ui.TextBox`, `ui.CheckBox`, `ui.RadioButton`, `ui.ComboBox`, `ui.ListBox`, `ui.ProgressBar`, `ui.Panel`, `ui.StackPanel`, `ui.GridPanel`, `ui.WrapPanel`, `ui.DockPanel`, `ui.ScrollBox`, `ui.GroupBox`, `ui.TabControl`, `ui.TabPage`, `ui.SplitContainer`, `ui.Card`, `ui.Border` — each accepting an optional property map `new ui.Button({ text: "OK", isDefault: true })`.
+- **`ui.Timer`:** `new ui.Timer(intervalMs?)` with `interval`, `enabled`, `start()`, `stop()`, `onTick(handler)`, `dispose()`.
+- **`ui.TrayIcon`:** `new ui.TrayIcon(options?)` with `toolTip`, `visible`, `setContextMenu(menu)`, `onClick(handler)`, `dispose()`.
+
+#### Tier 3 Classes (Menus, Toolbars, Rich Controls, Drawing, MVVM)
+
+- **Menus and bars:** `ui.MainMenu`, `ui.ContextMenu`, `ui.MenuItem` (`text`, `shortcut`, `checked`, `enabled`, `addItem(...)`, `addSeparator()`, `onClick(handler)`), `ui.ToolBar`, `ui.StatusBar`.
+- **Rich data and editing controls:**
+  - `ui.DataGrid` (`setColumns(defs)`, `setRows(rows)`, `rowCount`, `selectedRow`, `sortBy(col, asc?)`, `onSelectionChanged(handler)`, `onCellClick(handler)`).
+  - `ui.CodeEditor` (`text`, `language`, `readOnly`, `lineNumbers`, `wordWrap`, `caretLine`, `caretColumn`, `selectedText`, `goToLine(line)`, `onTextChanged(handler)`).
+  - `ui.TreeView`, `ui.ListView`, `ui.NumericUpDown`, `ui.TrackBar`, `ui.DateTimePicker`, `ui.RichTextBox`.
+- **Graphics and SVG:** `ui.PaintBox` (buffered draw commands / `onPaint`), `ui.SvgImage` (`loadSvg(xml)`, `loadFile(path)`).
+- **MVVM and `.nuiform` code-behind helpers:** `ui.Observable` (backing `ObservableString`, `ObservableInt`, `ObservableBool`, `ObservableFloat`, `ObservableStringList`), `ui.bind(control, prop, observable, mode?)`, `form.bindHandlers(controller)` (wires `.nuiform` `OnClick="..."` attributes to controller methods).
+
+## 8. Phased Implementation Plan
+
+The approved Full Tier 1–3 scope is divided into six independently testable parts. Each part corresponds to a tracked task in `TO-DO.md` and lands cleanly on `main` without breaking existing builds or tests.
+
+- **Part 1 — Scheme Wiring, Refusals, and Native Build Pipeline:** Register default `"ui"` scheme in `WebLingoSchemes`, refuse `"ui:native"` under `wasp` in `WebLingoNativeModuleLoader.RefusedBySites`, emit a clear `WL2015` diagnostic on managed `.NET 10` builds, create `WebLingo/src/WebLingo.Ui.Native`, and extend `WebLingo/build-native.ps1` (and `build-native.sh`) to build `ui/native.{dll,so,dylib}` against `--shared-core`, `WebLingo.Engine.nlib`, and sibling `../Native.UI` sources (strictly read-only on `../Native.UI`, keeping generated `#define NATIVE_UI_MULTIPLATFORM` files inside `WebLingo/obj/`).
+- **Part 2 — Core Event Loop, Tier 1 Essentials, and Tier 2 `.nuiform` Hydration:** Implement the `UiRuntime` handle registry, UI-thread marshaler, `TryWaitForHost<UiEventRecord>` event queue, `DeclareWebLingoMethods` `ui.run(form)` async dispatcher, `ui.Form`, `ui.Control` (with `DeclareFallback` via `ControlPropertyInspector` and typed control adapters), `ui.create(type, props?)`, Tier 1 convenience control constructors, `ui.loadForm` / `ui.parseForm` via `NuiformHydrator`, `form.find(name)`, `form.renderToBitmap(dpi?)`, common dialogs, `Clipboard`, `Screen`, `Timer`, and automated headless + `OnDesk` tests.
+- **Part 3 — Menus, Toolbars, StatusBar, and TrayIcon:** Expose first-class `MainMenu`, `ContextMenu`, `MenuItem`, `ToolBar`, `StatusBar`, and `TrayIcon` wrappers, keyboard shortcuts, and form menu attachment with headless and isolated-desktop verification.
+- **Part 4 — Rich Data, Editing, and Graphics Controls:** Expose first-class `DataGrid`, `CodeEditor`, `TreeView`, `ListView`, `PaintBox`, `SvgImage`, `NumericUpDown`, `TrackBar`, `DateTimePicker`, `RichTextBox`, `TabControl`, and `SplitContainer` APIs with automated tests.
+- **Part 5 — Themes, MVVM Data Binding, and Optional `NuiformGen --lang wlg`:** Expose theme palette switching, `Observable*` wrappers, two-way `{Bind ...}` model binding, `form.bindHandlers(controller)` for `.nuiform` event attributes, and (in `../Native.UI`) optional `NuiformGen --lang wlg` typed code-behind generation.
+- **Part 6 — Cross-Platform Polish, macOS Thread-0 Hook, Installers, and Documentation:** Add the main-thread handoff hook in `WebLingoCommandThread` for macOS AppKit, package `ui/native.{dll,so,dylib}` into native WebLingo and MaxLingo distributions (Windows MSI/ZIP, Linux/macOS tarballs), add sample GUI scripts under `Examples.wlg/`, and document `ui:native` in `Documents/weblingo-standard-library-reference.md`.
+
+## 9. Build Dependency and Isolation Rules
+
+- **Read-only sibling consumption:** `WebLingo` consumes `../Native.UI/libraries/Native.UI.Shared` and `../Native.UI/libraries/Native.UI.Multiplatform/src` strictly read-only during native builds, writing all temporary `#define NATIVE_UI_MULTIPLATFORM` wrappers and `.nlib`/`.dll` build outputs under `WebLingo/obj/` and `WebLingo/publish/`.
+- **Optional build when `../Native.UI` is absent:** If `../Native.UI` is not present beside the repository (for example, in a standalone checkout or CI runner), `WebLingo/build-native.ps1` and `build-native.sh` log a clear notice and skip `ui/native` without failing the core WebLingo/WASP build.
+- **Zero CLR dependency:** `WebLingo.Ui.Native` is compiled only in native `ncs` builds (`#if NATIVE_CSHARP`), keeping `WebLingo.slnx` and GitHub Actions `.NET 10` CI completely self-contained with zero external repo dependency.
+
