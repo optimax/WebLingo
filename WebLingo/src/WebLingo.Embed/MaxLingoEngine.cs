@@ -432,7 +432,7 @@ public sealed class MaxLingoEngine : IDisposable
     public static string VersionString => $"MaxLingo {ProductVersion} ({BuildNumber})";
 #else
     public static string ProductVersion { get; } =
-        typeof(MaxLingoEngine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.26";
+        typeof(MaxLingoEngine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.27.0";
 
     public static string? Commit { get; } =
         typeof(MaxLingoEngine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()

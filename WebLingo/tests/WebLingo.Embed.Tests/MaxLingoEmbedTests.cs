@@ -17,8 +17,8 @@ public sealed class MaxLingoEmbedTests
 
         Assert.Equal(2, MaxLingoEngine.AbiVersion);
         Assert.Equal(2, abiVersion());
-        Assert.Equal("0.26.2", MaxLingoEngine.ProductVersion);
-        Assert.StartsWith("MaxLingo 0.26.2 ", MaxLingoEngine.VersionString, StringComparison.Ordinal);
+        Assert.Equal("0.27.0", MaxLingoEngine.ProductVersion);
+        Assert.StartsWith("MaxLingo 0.27.0 ", MaxLingoEngine.VersionString, StringComparison.Ordinal);
 
         var version = Marshal.PtrToStringUTF8((nint)getVersion());
         Assert.Equal(MaxLingoEngine.VersionString, version);

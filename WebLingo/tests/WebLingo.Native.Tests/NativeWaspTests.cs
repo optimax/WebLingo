@@ -58,7 +58,7 @@ public sealed class NativeWaspTests
 
         var version = RunProcess(NativeWaspExe, ["--version"], RepoRoot);
         Assert.True(version.ExitCode == 0, $"wasp --version exit {version.ExitCode}: {version.StdErr}");
-        Assert.StartsWith("WASP 0.26", version.StdOut, StringComparison.Ordinal);
+        Assert.StartsWith("WASP 0.27", version.StdOut, StringComparison.Ordinal);
 
         foreach (var page in new[] { "index.wasp", "about.wasp", "brewing.wasp", Path.Combine("teas", "index.wasp") })
         {
