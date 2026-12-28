@@ -17,7 +17,7 @@ using UiTimer = Native.UI.Multiplatform.Timer;
 
 namespace WebLingo.Ui.Native;
 
-public sealed class WebLingoUiModule : IWebLingoNativeModule
+public sealed partial class WebLingoUiModule : IWebLingoNativeModule
 {
     private static readonly string[] Tier1ControlTypes =
     [
@@ -31,7 +31,7 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
     private WebLingoNativeClass _formClass = null!;
     private WebLingoNativeClass _timerClass = null!;
     private readonly Dictionary<string, WebLingoNativeClass> _controlClasses = new(StringComparer.Ordinal);
-    private readonly List<WebLingoNativeClass> _allControlClasses = new();
+    private readonly List<WebLingoNativeClass> _allHandles = new();
 
     public void Register(IWebLingoNativeRegistry registry)
     {
@@ -40,14 +40,14 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
         _controlClass = registry.Class("Control").DeclareMadeByModule();
         _controlClass.DeclareConstructor(2, 1, ConstructGenericControl);
         RegisterControlMembers(_controlClass);
-        _allControlClasses.Add(_controlClass);
+        _allHandles.Add(_controlClass);
 
         _formClass = registry.Class("Form").DeclareMadeByModule();
         _formClass.DeclareConstructor(1, 1, ConstructForm);
         RegisterControlMembers(_formClass);
         RegisterFormMembers(_formClass);
         _controlClasses["Form"] = _formClass;
-        _allControlClasses.Add(_formClass);
+        _allHandles.Add(_formClass);
 
         foreach (var typeName in Tier1ControlTypes)
         {
@@ -57,11 +57,14 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
                 ConstructTypedControl(cls, capturedType, a, heap, out result, out error));
             RegisterControlMembers(cls);
             _controlClasses[typeName] = cls;
-            _allControlClasses.Add(cls);
+            _allHandles.Add(cls);
         }
 
         _timerClass = registry.Class("Timer").DeclareMadeByModule();
         RegisterTimerMembers(_timerClass);
+        _allHandles.Add(_timerClass);
+
+        RegisterMenusBarsAndTray(registry);
 
         registry.Function("run", 1, RunForm);
         registry.Function("exit", 0, ExitLoop);
@@ -108,6 +111,7 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
             .DeclareMethod("focus", 0, ControlFocus)
             .DeclareMethod("invalidate", 0, ControlInvalidate)
             .DeclareMethod("performClick", 0, ControlPerformClick)
+            .DeclareMethod("setContextMenu", 1, ControlSetContextMenu)
             .DeclareMethod("dispose", 0, ControlDispose)
             .DeclareMethod("__subscribe", 2, ControlSubscribe)
             .DeclareMethod("__unsubscribe", 1, ControlUnsubscribe)
@@ -124,6 +128,8 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
             .DeclareMethod("close", 0, FormClose)
             .DeclareMethod("showModal", 1, 1, FormShowModal)
             .DeclareMethod("renderToBitmap", 1, 1, FormRenderToBitmap)
+            .DeclareMethod("setMenu", 1, FormSetMenu)
+            .DeclareMethod("clearMenu", 0, FormClearMenu)
             .DeclareMethod("setTheme", 1, FormSetTheme)
             .DeclareMethod("clearTheme", 0, FormClearTheme);
     }
@@ -145,32 +151,36 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
 
     private bool TryGetHandle(WebLingoValue instance, WebLingoHeap heap, out UiHostHandle handle, out WebLingoRuntimeError? error)
     {
-        for (var i = 0; i < _allControlClasses.Count; i++)
+        for (var i = 0; i < _allHandles.Count; i++)
         {
-            if (_allControlClasses[i].TryGetHostObject<UiHostHandle>(instance, heap, out handle!, out _))
+            if (_allHandles[i].TryGetHostObject<UiHostHandle>(instance, heap, out handle!, out _))
             {
                 if (!handle.IsAlive)
                 {
-                    error = Invalid("The UI control has been disposed.");
+                    error = Invalid("The UI object has been disposed.");
                     return false;
                 }
                 error = null;
                 return true;
             }
         }
-        if (_timerClass.TryGetHostObject<UiHostHandle>(instance, heap, out handle!, out _))
-        {
-            if (!handle.IsAlive)
-            {
-                error = Invalid("The UI timer has been disposed.");
-                return false;
-            }
-            error = null;
-            return true;
-        }
         handle = null!;
-        error = Invalid("Expected a ui:native control, form, or timer instance.");
+        error = Invalid("Expected a ui:native object instance.");
         return false;
+    }
+
+    private bool TryGetTyped<T>(WebLingoValue instance, WebLingoHeap heap, string typeLabel,
+        out UiHostHandle handle, out T target, out WebLingoRuntimeError? error) where T : UiComponent
+    {
+        target = null!;
+        if (!TryGetHandle(instance, heap, out handle, out error)) return false;
+        if (handle.Target is not T typed)
+        {
+            error = Invalid($"Expected a ui:native {typeLabel} instance.");
+            return false;
+        }
+        target = typed;
+        return true;
     }
 
     private bool TryGetControl(WebLingoValue instance, WebLingoHeap heap, out UiHostHandle handle, out UiControl control, out WebLingoRuntimeError? error)
@@ -508,6 +518,8 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
             if (!_timerClass.TryMakeOwn(heap, out result, out error)) return false;
             return _timerClass.TrySetHostObject(result, new UiHostHandle(foundTimer, ownsTarget: false), heap, out error);
         }
+        if (TryWrapNonVisualPart3(found, heap, out result, out error)) return true;
+        if (error is not null) return false;
         result = WebLingoValue.Null;
         return true;
     }
@@ -624,18 +636,13 @@ public sealed class WebLingoUiModule : IWebLingoNativeModule
     {
         result = WebLingoValue.Null;
         error = null;
-        for (var i = 0; i < _allControlClasses.Count; i++)
+        for (var i = 0; i < _allHandles.Count; i++)
         {
-            if (_allControlClasses[i].TryGetHostObject<UiHostHandle>(a[0], heap, out var h, out _))
+            if (_allHandles[i].TryGetHostObject<UiHostHandle>(a[0], heap, out var h, out _))
             {
                 h.Dispose();
                 return true;
             }
-        }
-        if (_timerClass.TryGetHostObject<UiHostHandle>(a[0], heap, out var th, out _))
-        {
-            th.Dispose();
-            return true;
         }
         return true;
     }

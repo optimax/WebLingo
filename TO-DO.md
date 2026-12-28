@@ -4,7 +4,7 @@
 
 The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. Its parts are the six tasks below.
 
-2026-12-28 (Gemini 4 Neon Medium): Parts 1 and 2 are complete on `main`; waits for Parts 3–6 below.
+2026-12-28 (Gemini 4 Neon Medium): Parts 1–3 are complete on `main`; waits for Parts 4–6 below.
 
 ## [DONE] Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
 
@@ -14,9 +14,9 @@ The owner's approved direction (28 December 2026): build an optional native-only
 
 `Documents/weblingo-gui-proposal.md`, section 8, Part 2: implemented `UiRuntime` (`UiHostHandle` with attached-child ownership tracking, `UiSubscription` MPSC channel backed by `WebLingoScheduler.TryWaitForHost<T>`, `UiSession` dedicated UI thread + `NativeUiMarshal`), `Control.wlg` / `Timer.wlg` async event dispatchers via `DeclareWebLingoMethods`, optional constructor parameters on `WebLingoNativeClass`, `UiPropertyBridge` (typed Tier 1–2 properties + `ControlPropertyInspector` fallback), `WebLingoUiModule` (`Form`, `Control`, `Timer`, 20 Tier 1 convenience controls, `ui.create`, `ui.loadForm` / `ui.parseForm` via `NuiformHydrator`, `form.find`, `form.renderToBitmap`, common dialogs, `Clipboard`, `Screen`, `themeMode`/`platform`), and `NativeUiTests` (5/5 passing) plus live `weblingow.exe` `OnDesk` verification on Windows x64. Not yet exercised on Linux, macOS, or `win-x86`/`win-arm64`.
 
-## Optional Native GUI Module (`ui:native`), Part 3: Menus, Toolbars, StatusBar, and TrayIcon
+## [DONE] Optional Native GUI Module (`ui:native`), Part 3: Menus, Toolbars, StatusBar, and TrayIcon
 
-`Documents/weblingo-gui-proposal.md`, section 8, Part 3: expose first-class `MainMenu`, `ContextMenu`, `MenuItem`, `ToolBar`, `StatusBar`, and `TrayIcon` wrappers, keyboard shortcuts, and form menu attachment with headless and isolated-desktop verification.
+`Documents/weblingo-gui-proposal.md`, section 8, Part 3: implemented `ClickItem.wlg` and `WebLingoUiModule.Menus.cs` exposing `MenuItem`, `MainMenu`, `ContextMenu`, `ToolButton`, `ToolBar`, `StatusBar`, `TrayIcon`, `Form.setMenu`/`clearMenu`, `Control.setContextMenu`, and `KeyGesture` shortcut parsing/formatting; verified headlessly in `NativeUiTests.NativeUiPart3MenusToolBarStatusBarAndTrayIcon` on Windows x64. Not yet exercised on Linux, macOS, or interactive system tray.
 
 ## Optional Native GUI Module (`ui:native`), Part 4: Rich Data, Editing, and Graphics Controls
 

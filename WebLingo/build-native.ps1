@@ -3,6 +3,7 @@ param(
     [switch]$Trace,
     [switch]$RebuildCore,
     [switch]$Incremental,
+    [switch]$UiOnly,
     [string]$NcsPath = "",
     [ValidateSet("win-x64", "win-x86", "win-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64")]
     [string]$Platform = "win-x64",
@@ -388,6 +389,10 @@ if ((Test-Path $uiProjDir) -and (Test-Path $nativeUiShared) -and (Test-Path $nat
 }
 
 # 5. Build weblingo, weblingow (Windows only), and wasp
+if ($UiOnly) {
+    Write-Host "Native UI build complete ($Platform) -> $uiPubRoot"
+    exit 0
+}
 $nativePlatformExclude = if ($isWindowsTarget) { @("UnixProcessCapture.cs") } else { @("WindowsProcessCapture.cs") }
 $nativeSharedProjects = @("WebLingo.Platform.DotNet", "WebLingo.Data.Native")
 $buildInfoGen = Join-Path $objRoot "WebLingoBuildInfo.g.cs"

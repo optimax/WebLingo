@@ -161,6 +161,77 @@ public sealed class NativeUiTests
     }
 
     [NativeBinariesFact]
+    public void NativeUiPart3MenusToolBarStatusBarAndTrayIcon()
+    {
+        if (!File.Exists(NativeUiDll)) return;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"weblingo-ui-part3-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var script = Path.Combine(tempDir, "test_menus.wlg");
+            File.WriteAllText(script, """
+                import ui from "ui:native";
+                import { writeLn } from "std:console";
+
+                const form = new ui.Form({ title: "Menu Test", width: 420, height: 260 });
+
+                const mainMenu = new ui.MainMenu();
+                const fileMenu = mainMenu.addItem("&File");
+                const openItem = fileMenu.addItem("&Open", "Ctrl+O");
+                fileMenu.addSeparator();
+                const exitItem = fileMenu.addItem("E&xit", "Alt+F4");
+                form.setMenu(mainMenu);
+
+                var menuClicks = 0;
+                openItem.onClick((ev) => { menuClicks = menuClicks + 1; });
+                openItem.performClick();
+
+                const toolbar = form.add(new ui.ToolBar({ dock: "top" }));
+                const tbSave = toolbar.addButton("Save", "Save document");
+                tbSave.isToggle = true;
+                toolbar.addSeparator();
+                var toolClicks = 0;
+                tbSave.onClick((ev) => { toolClicks = toolClicks + 1; });
+                tbSave.performClick();
+
+                const status = form.add(new ui.StatusBar({ dock: "bottom" }));
+                const p0 = status.addPanel("Ready", 140, true);
+                const p1 = status.addPanel("Ln 1", 80, false);
+                status.setPanelText(p1, "Ln 42");
+
+                const ctx = new ui.ContextMenu();
+                const ctxCopy = ctx.addItem("Copy", "Ctrl+C");
+                form.setContextMenu(ctx);
+
+                const tray = new ui.TrayIcon({ toolTip: "WebLingo Tray", visible: false });
+                tray.setContextMenu(ctx);
+
+                await delay(40);
+                const bmp = form.renderToBitmap();
+                writeLn($"menu={mainMenu.itemCount}/{fileMenu.itemCount}/{openItem.shortcut}/{menuClicks}");
+                writeLn($"toolbar={toolbar.buttonCount}/{tbSave.checked}/{toolClicks}");
+                writeLn($"status={status.panelCount}/{status.getPanelText(p0)}/{status.getPanelText(p1)}");
+                writeLn($"tray={tray.toolTip}/{tray.visible}|ctx={ctx.itemCount}/{ctxCopy.shortcut}|bmp={bmp["width"]}x{bmp["height"]}");
+                tray.dispose();
+                form.dispose();
+                """, new UTF8Encoding(false));
+
+            var run = RunProcess(NativeWeBlingo, [script], tempDir);
+            Assert.True(run.ExitCode == 0, $"weblingo exit {run.ExitCode}\nSTDOUT:\n{run.StdOut}\nSTDERR:\n{run.StdErr}");
+            var lines = run.StdOut.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("menu=1/3/Ctrl+O/1", lines);
+            Assert.Contains("toolbar=2/true/1", lines);
+            Assert.Contains("status=2/Ready/Ln 42", lines);
+            Assert.Contains("tray=WebLingo Tray/false|ctx=1/Ctrl+C|bmp=420x260", lines);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [NativeBinariesFact]
     public void NativeWaspRejectsUiNative()
     {
         if (!File.Exists(NativeWasp)) return;
