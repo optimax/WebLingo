@@ -4,15 +4,15 @@
 
 The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. Its parts are the six tasks below.
 
-2026-12-28 (Gemini 4 Neon Medium): waits for Parts 1–6 below.
+2026-12-28 (Gemini 4 Neon Medium): Parts 1 and 2 are complete on `main`; waits for Parts 3–6 below.
 
-## Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
+## [DONE] Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
 
-`Documents/weblingo-gui-proposal.md`, section 8, Part 1: register default `"ui"` scheme in `WebLingoSchemes`, refuse `"ui:native"` under `wasp` (`WebLingoNativeModuleLoader.RefusedBySites`), emit a clear `WL2015` diagnostic on managed `.NET 10` builds, create `WebLingo/src/WebLingo.Ui.Native`, and wire `WebLingo/build-native.ps1` and `WebLingo/build-native.sh` to compile `ui/native.{dll,so,dylib}` against `--shared-core`, `WebLingo.Engine.nlib`, and read-only sibling `../Native.UI` sources (skipping cleanly when `../Native.UI` is absent).
+`Documents/weblingo-gui-proposal.md`, section 8, Part 1: registered default `"ui"` scheme in `WebLingoSchemes`, refused `"ui:native"` under `wasp` (`WebLingoNativeModuleLoader.RefusedBySites`), added `WL2015` diagnostic on managed `.NET 10` builds, created `WebLingo/src/WebLingo.Ui.Native`, and wired `WebLingo/build-native.ps1` (with `-Incremental`) and `WebLingo/build-native.sh` to compile `ui/native.{dll,so,dylib}` against `--shared-core`, `WebLingo.Engine.nlib`, and read-only sibling `../Native.UI` sources (skipping cleanly when `../Native.UI` is absent).
 
-## Optional Native GUI Module (`ui:native`), Part 2: Core Event Loop, Tier 1 Essentials, and Tier 2 `.nuiform` Hydration
+## [DONE] Optional Native GUI Module (`ui:native`), Part 2: Core Event Loop, Tier 1 Essentials, and Tier 2 `.nuiform` Hydration
 
-`Documents/weblingo-gui-proposal.md`, section 8, Part 2: implement the `UiRuntime` handle registry, dedicated UI thread + `NativeUiMarshal`, `WebLingoScheduler.TryWaitForHost<T>` event queue, `DeclareWebLingoMethods` `ui.run(form)` async dispatcher, `ui.Form`, `ui.Control` (with `DeclareFallback` via `ControlPropertyInspector` + typed adapters), `ui.create(type, props?)`, Tier 1 convenience controls, `ui.loadForm` / `ui.parseForm` via `NuiformHydrator`, `form.find(name)`, `form.renderToBitmap(dpi?)`, common dialogs, `Clipboard`, `Screen`, `Timer`, and automated headless + `OnDesk` tests.
+`Documents/weblingo-gui-proposal.md`, section 8, Part 2: implemented `UiRuntime` (`UiHostHandle` with attached-child ownership tracking, `UiSubscription` MPSC channel backed by `WebLingoScheduler.TryWaitForHost<T>`, `UiSession` dedicated UI thread + `NativeUiMarshal`), `Control.wlg` / `Timer.wlg` async event dispatchers via `DeclareWebLingoMethods`, optional constructor parameters on `WebLingoNativeClass`, `UiPropertyBridge` (typed Tier 1–2 properties + `ControlPropertyInspector` fallback), `WebLingoUiModule` (`Form`, `Control`, `Timer`, 20 Tier 1 convenience controls, `ui.create`, `ui.loadForm` / `ui.parseForm` via `NuiformHydrator`, `form.find`, `form.renderToBitmap`, common dialogs, `Clipboard`, `Screen`, `themeMode`/`platform`), and `NativeUiTests` (5/5 passing) plus live `weblingow.exe` `OnDesk` verification on Windows x64. Not yet exercised on Linux, macOS, or `win-x86`/`win-arm64`.
 
 ## Optional Native GUI Module (`ui:native`), Part 3: Menus, Toolbars, StatusBar, and TrayIcon
 

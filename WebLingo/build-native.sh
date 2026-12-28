@@ -360,6 +360,50 @@ if [ "$is_windows" -eq 1 ] && [ -d "$src_root/WebLingo.Windows.Com" ]; then
   cp -f "$com_out" "$win_pub_root/com.dll"
 fi
 
+# 4c. Build ui/native.{dll,so,dylib} (ui:native) if sibling ../Native.UI is present
+ui_proj_dir="$src_root/WebLingo.Ui.Native"
+native_ui_root="$parent_dir/Native.UI"
+native_ui_shared="$native_ui_root/libraries/Native.UI.Shared"
+native_ui_mp_src="$native_ui_root/libraries/Native.UI.Multiplatform/src"
+if [ -d "$ui_proj_dir" ] && [ -d "$native_ui_shared" ] && [ -d "$native_ui_mp_src" ]; then
+  ui_obj_root="$obj_root/ui"
+  ui_pub_root="$pub_root/ui"
+  gen_shared_dir="$ui_obj_root/gen-shared"
+  mkdir -p "$ui_obj_root" "$ui_pub_root" "$gen_shared_dir"
+  ui_wlg_gen="$ui_obj_root/WebLingo.Ui.Native.Sources.g.cs"
+  write_weblingo_sources "$ui_proj_dir" "WebLingo.Ui.Native" "*.wlg" "$ui_wlg_gen"
+  ui_out="$ui_obj_root/native${mod_ext}"
+  ui_args=("${common_flags[@]}" "--target" "library" "--shared-core" "$core_dir" "-l" "$engine_nlib" "-o" "$ui_out" "$global_usings" "$ui_wlg_gen")
+  while IFS= read -r s; do ui_args+=("$s"); done < <(python3 - "$native_ui_shared" "$gen_shared_dir" "$native_ui_mp_src" <<'PY'
+import os, sys
+shared_dir, gen_dir, mp_src = sys.argv[1:4]
+out = []
+for root, _, files in os.walk(shared_dir):
+    for fn in sorted(files):
+        if not fn.endswith(".cs"): continue
+        src = os.path.join(root, fn)
+        rel = os.path.relpath(src, shared_dir)
+        dst = os.path.join(gen_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        text = "#define NATIVE_UI_MULTIPLATFORM\n" + open(src, "r", encoding="utf-8-sig").read()
+        if not os.path.exists(dst) or open(dst, "r", encoding="utf-8").read() != text:
+            open(dst, "w", encoding="utf-8", newline="\n").write(text)
+        out.append(dst)
+for root, _, files in os.walk(mp_src):
+    for fn in sorted(files):
+        if fn.endswith(".cs"):
+            out.append(os.path.join(root, fn))
+for p in sorted(out):
+    print(p)
+PY
+)
+  while IFS= read -r s; do ui_args+=("$s"); done < <(list_project_sources "" WebLingo.Ui.Native)
+  invoke_ncs "ui-native" "${ui_args[@]}"
+  cp -f "$ui_out" "$ui_pub_root/native${mod_ext}"
+elif [ -d "$ui_proj_dir" ]; then
+  echo "Skipping ui:native (sibling $native_ui_root not found)."
+fi
+
 # 5. Build weblingo (and weblingow on win-x64) and wasp
 build_info_gen="$obj_root/WebLingoBuildInfo.g.cs"
 write_build_info "$build_info_gen"

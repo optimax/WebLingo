@@ -1,0 +1,17 @@
+onTick(handler) {
+  var sub = this.__subscribeTick(handler);
+  if (sub != null) this.__pumpTick(handler, sub);
+  return this;
+}
+off() {
+  this.__unsubscribeTick();
+  return this;
+}
+async __pumpTick(handler, sub) {
+  var ev = await this.__nextTick(sub);
+  while (ev != null) {
+    var result = handler(ev);
+    if (result is Task) await result;
+    ev = await this.__nextTick(sub);
+  }
+}

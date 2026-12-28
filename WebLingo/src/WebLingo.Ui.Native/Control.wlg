@@ -1,0 +1,22 @@
+on(eventName, handler) {
+  var sub = this.__subscribe(eventName, handler);
+  if (sub != null) this.__pumpEvent(handler, sub);
+  return this;
+}
+off(eventName = null) {
+  this.__unsubscribe(eventName);
+  return this;
+}
+onClick(handler) { return this.on("click", handler); }
+onChange(handler) { return this.on("change", handler); }
+onShown(handler) { return this.on("shown", handler); }
+onClosing(handler) { return this.on("closing", handler); }
+onClosed(handler) { return this.on("closed", handler); }
+async __pumpEvent(handler, sub) {
+  var ev = await this.__nextEvent(sub);
+  while (ev != null) {
+    var result = handler(ev);
+    if (result is Task) await result;
+    ev = await this.__nextEvent(sub);
+  }
+}

@@ -41,7 +41,8 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
     {
         ["std:console"] = "a site has no console: a page writes with its own write and writeLn, a handler with "
                           + "response.write and response.writeLn",
-        ["std:workers"] = "a site's pages run no workers of their own: std:workers is weblingo's, for scripts"
+        ["std:workers"] = "a site's pages run no workers of their own: std:workers is weblingo's, for scripts",
+        ["ui:native"] = "a site has no desktop UI: ui:native is for desktop scripts run with weblingow or weblingo"
     };
 
     /// <summary>
@@ -134,6 +135,13 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             error = refused;
             return false;
         }
+#if !NATIVE_CSHARP
+        if (name == "ui:native")
+        {
+            error = "ui:native is available only in native WebLingo builds (compiled with Native.UI.Multiplatform), not managed .NET builds";
+            return false;
+        }
+#endif
         if (_loaded.TryGetValue(name, out module)) return true;
         if (!File.Exists(file))
         {
@@ -266,7 +274,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             }
             // In the order Builtins gives them, properties and the indexer last.
             var next = 0;
-            var constructor = Export("constructor", members[next++]);
+            var constructor = Export("constructor", members[next++]) with { Optional = nativeClass.Constructor?.Optional ?? 0 };
             var methods = new List<WebLingoNativeExport>();
             var statics = new List<WebLingoNativeExport>();
             var properties = new List<WebLingoNativePropertyInfo>();

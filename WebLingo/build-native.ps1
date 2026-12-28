@@ -2,6 +2,7 @@ param(
     [switch]$O0,
     [switch]$Trace,
     [switch]$RebuildCore,
+    [switch]$Incremental,
     [string]$NcsPath = "",
     [ValidateSet("win-x64", "win-x86", "win-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64")]
     [string]$Platform = "win-x64",
@@ -27,6 +28,8 @@ $stdObjRoot = Join-Path $objRoot "std"
 $stdPubRoot = Join-Path $pubRoot "std"
 $winObjRoot = Join-Path $objRoot "windows"
 $winPubRoot = Join-Path $pubRoot "windows"
+$uiObjRoot = Join-Path $objRoot "ui"
+$uiPubRoot = Join-Path $pubRoot "ui"
 
 function Test-NcsSupportsPlatform([string]$exe, [string]$targetPlatform) {
     $help = (& $exe --help 2>&1) -join "`n"
@@ -260,7 +263,9 @@ $engineArgs.Add("-o"); $engineArgs.Add($engineDll)
 $engineArgs.Add($globalUsingsFile)
 $engineArgs.Add($compilerSourcesGen)
 foreach ($s in (Get-ProjectSources $engineProjects)) { $engineArgs.Add($s) }
-Invoke-Ncs "WebLingo.Engine" $engineArgs.ToArray()
+if (-not $Incremental -or -not (Test-Path $engineDll) -or -not (Test-Path $engineNlib)) {
+    Invoke-Ncs "WebLingo.Engine" $engineArgs.ToArray()
+}
 Copy-Item -Force $engineDll (Join-Path $pubRoot $engineFileName)
 
 # 4. Build each std module as a separate native library
@@ -309,7 +314,9 @@ foreach ($mod in $stdModules) {
         $modArgs.Add($gen)
     }
     foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
-    Invoke-Ncs ("std-" + $mod.Stem) $modArgs.ToArray()
+    if (-not $Incremental -or -not (Test-Path $modDll)) {
+        Invoke-Ncs ("std-" + $mod.Stem) $modArgs.ToArray()
+    }
     Copy-Item -Force $modDll (Join-Path $stdPubRoot $modFile)
 }
 
@@ -330,9 +337,54 @@ if ($isWindowsTarget) {
         $modArgs.Add("-o"); $modArgs.Add($modDll)
         $modArgs.Add($globalUsingsFile)
         foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
-        Invoke-Ncs ("windows-" + [System.IO.Path]::GetFileNameWithoutExtension($mod.Dll)) $modArgs.ToArray()
+        if (-not $Incremental -or -not (Test-Path $modDll)) {
+            Invoke-Ncs ("windows-" + [System.IO.Path]::GetFileNameWithoutExtension($mod.Dll)) $modArgs.ToArray()
+        }
         Copy-Item -Force $modDll (Join-Path $winPubRoot $mod.Dll)
     }
+}
+
+# 4c. Build ui\native.{dll,so,dylib} (ui:native) if sibling ../Native.UI is present
+$uiProjDir = Join-Path $srcRoot "WebLingo.Ui.Native"
+$nativeUiRoot = Join-Path $parentDir "Native.UI"
+$nativeUiShared = Join-Path $nativeUiRoot "libraries\Native.UI.Shared"
+$nativeUiMpSrc = Join-Path $nativeUiRoot "libraries\Native.UI.Multiplatform\src"
+if ((Test-Path $uiProjDir) -and (Test-Path $nativeUiShared) -and (Test-Path $nativeUiMpSrc)) {
+    New-Item -ItemType Directory -Force -Path $uiObjRoot, $uiPubRoot | Out-Null
+    $genSharedDir = Join-Path $uiObjRoot "gen-shared"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    $uiSources = [System.Collections.Generic.List[string]]::new()
+    foreach ($sf in (Get-ChildItem -Path $nativeUiShared -Filter "*.cs" -Recurse | Sort-Object FullName)) {
+        $rel = $sf.FullName.Substring($nativeUiShared.Length).TrimStart('\', '/')
+        $dst = Join-Path $genSharedDir $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+        $text = "#define NATIVE_UI_MULTIPLATFORM`r`n" + [System.IO.File]::ReadAllText($sf.FullName)
+        if (-not (Test-Path $dst) -or [System.IO.File]::ReadAllText($dst) -ne $text) {
+            [System.IO.File]::WriteAllText($dst, $text, $utf8NoBom)
+        }
+        $uiSources.Add($dst)
+    }
+    foreach ($mf in (Get-ChildItem -Path $nativeUiMpSrc -Filter "*.cs" -Recurse | Sort-Object FullName)) {
+        $uiSources.Add($mf.FullName)
+    }
+    $uiWlgGen = Join-Path $uiObjRoot "WebLingo.Ui.Native.Sources.g.cs"
+    Write-WebLingoSources $uiProjDir "WebLingo.Ui.Native" "*.wlg" $uiWlgGen
+    $uiModFile = "native$modExt"
+    $uiModDll = Join-Path $uiObjRoot $uiModFile
+    $uiArgs = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in $commonFlags) { $uiArgs.Add($f) }
+    $uiArgs.Add("--target"); $uiArgs.Add("library")
+    $uiArgs.Add("--shared-core"); $uiArgs.Add($coreDir)
+    $uiArgs.Add("-l"); $uiArgs.Add($engineNlib)
+    $uiArgs.Add("-o"); $uiArgs.Add($uiModDll)
+    $uiArgs.Add($globalUsingsFile)
+    $uiArgs.Add($uiWlgGen)
+    foreach ($s in $uiSources) { $uiArgs.Add($s) }
+    foreach ($s in (Get-ProjectSources @("WebLingo.Ui.Native"))) { $uiArgs.Add($s) }
+    Invoke-Ncs "ui-native" $uiArgs.ToArray()
+    Copy-Item -Force $uiModDll (Join-Path $uiPubRoot $uiModFile)
+} elseif (Test-Path $uiProjDir) {
+    Write-Host "Skipping ui:native (sibling $nativeUiRoot not found)."
 }
 
 # 5. Build weblingo, weblingow (Windows only), and wasp
