@@ -194,7 +194,7 @@ Report compiler errors, compiler warnings and test failures separately. Claim on
 
 **Never show a test's window or dialog on the user's desktop.** A window opened by a test, or by a program you start to try it out, appears in the user's session, disrupts their work however briefly, and takes the keyboard focus. Off-screen or unactivated is not enough: Windows keeps a message box on a monitor.
 
-Run each such test and program on a desktop of its own. On Windows: `CreateDesktop`, then `CreateProcess` with `STARTUPINFO.lpDesktop`; what the process starts is on that desktop too. `SendInput` does not reach it: drive the windows with messages from a thread attached by `SetThreadDesktop`, or run the driver on that desktop as well. Reuse a tool (section 2.2): `MarkPad\Tools\OnDesk` in `Delphi\Markdown` runs any program so. A project's `implementation.md` says what more its tests need.
+Run each such test and program on a desktop of its own. On Windows: `CreateDesktop`, then `CreateProcess` with `STARTUPINFO.lpDesktop`; what the process starts is on that desktop too. `SendInput` does not reach it: drive the windows with messages from a thread attached by `SetThreadDesktop`, or run the driver on that desktop as well. Reuse a tool (section 2.2): `Tools\OnDesk` in `.projects` runs any program so. A project's `implementation.md` says what more its tests need.
 
 What cannot run that way is not run: say it was not exercised. Your own app's panes, such as its browser pane, are exempt.
 
