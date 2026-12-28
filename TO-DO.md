@@ -4,7 +4,7 @@
 
 ## Rewrite the Links App
 
-Rewrite the classic ASP application Links into WASP. Run locally, against the local SQL Server.
+Rewrite the classic ASP application Links into WASP. Run locally, against the local SQL Server. Then run it locally, but try it against the production database.
 
 ## [QUESTION] After M0.26: The Next Milestone
 
