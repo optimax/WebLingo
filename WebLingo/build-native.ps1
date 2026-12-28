@@ -347,12 +347,14 @@ if ($isWindowsTarget) {
     }
 }
 
-# 4c. Build ui\native.{dll,so,dylib} (ui:native) if sibling ../Native.UI is present
+# 4c. Build ui\native.{dll,so,dylib} (ui:native) if sibling ../Native.UI is present (64-bit targets; Native.UI.Multiplatform imports 64-bit-only GetWindowLongPtrW/SetWindowLongPtrW on Windows)
 $uiProjDir = Join-Path $srcRoot "WebLingo.Ui.Native"
 $nativeUiRoot = Join-Path $parentDir "Native.UI"
 $nativeUiShared = Join-Path $nativeUiRoot "libraries\Native.UI.Shared"
 $nativeUiMpSrc = Join-Path $nativeUiRoot "libraries\Native.UI.Multiplatform\src"
-if ((Test-Path $uiProjDir) -and (Test-Path $nativeUiShared) -and (Test-Path $nativeUiMpSrc)) {
+if ($Platform -eq "win-x86") {
+    Write-Host "Skipping ui:native on win-x86 (Native.UI.Multiplatform Win32User.cs imports 64-bit-only GetWindowLongPtrW/SetWindowLongPtrW)."
+} elseif ((Test-Path $uiProjDir) -and (Test-Path $nativeUiShared) -and (Test-Path $nativeUiMpSrc)) {
     New-Item -ItemType Directory -Force -Path $uiObjRoot, $uiPubRoot | Out-Null
     $genSharedDir = Join-Path $uiObjRoot "gen-shared"
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
