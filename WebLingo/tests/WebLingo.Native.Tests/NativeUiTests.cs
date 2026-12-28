@@ -232,6 +232,89 @@ public sealed class NativeUiTests
     }
 
     [NativeBinariesFact]
+    public void NativeUiPart4RichControls()
+    {
+        if (!File.Exists(NativeUiDll)) return;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"weblingo-ui-part4-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var script = Path.Combine(tempDir, "test_rich.wlg");
+            File.WriteAllText(script, """
+                import ui from "ui:native";
+                import { writeLn } from "std:console";
+
+                const form = new ui.Form({ title: "Rich Controls", width: 640, height: 420 });
+                const tabs = form.add(new ui.TabControl({ dock: "fill" }));
+
+                const tabData = tabs.addTab("Data");
+                const grid = tabData.add(new ui.DataGrid({ dock: "fill" }));
+                grid.setColumns(["Name", { header: "Score", width: 90, editable: true }]);
+                grid.setRows([["Zoe", 90], ["Ada", 99], ["Bob", 85]]);
+                grid.sortBy(0, true);
+                grid.setCell(0, 1, "100");
+
+                const tabCode = tabs.addTab("Code");
+                const split = tabCode.add(new ui.SplitContainer({ dock: "fill" }));
+                split.splitterDistance = 180;
+                const tree = split.panel1.add(new ui.TreeView({ dock: "fill" }));
+                tree.addRoot("src", ["main.wlg", "ui.wlg"]);
+                const editor = split.panel2.add(new ui.CodeEditor({ dock: "fill" }));
+                editor.language = "csharp";
+                editor.text = "class A {\n  int X;\n}\n";
+                editor.goToLine(1);
+
+                const tabGfx = tabs.addTab("Graphics");
+                const gp = tabGfx.add(new ui.GridPanel({ dock: "fill" }));
+                gp.setColumns("*,*");
+                gp.setRows("*,Auto");
+                const pb = gp.add(new ui.PaintBox({ gridRow: 0, gridColumn: 0 }));
+                pb.fillRect(0, 0, 120, 80, "#224488");
+                pb.fillEllipse(10, 10, 40, 40, "#FFCC00");
+                pb.drawLine(0, 0, 100, 60, "#FFFFFF", 2);
+                pb.drawText("Hi", 10, 50, 80, 20, "#FFFFFF");
+
+                const svg = gp.add(new ui.SvgImage({ gridRow: 0, gridColumn: 1 }));
+                svg.loadSvg('<svg width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="#3559D6"/></svg>');
+
+                const lv = gp.add(new ui.ListView({ gridRow: 1, gridColumn: 0, height: 60 }));
+                lv.addColumn("File", 120);
+                lv.addItem("readme.md", ["1 KB"]);
+
+                const dp = gp.add(new ui.DateTimePicker({ gridRow: 1, gridColumn: 1 }));
+                dp.date = "2026-12-28";
+
+                const nud = new ui.NumericUpDown({ minimum: 0, maximum: 50, value: 25 });
+                const trk = new ui.TrackBar({ minimum: 0, maximum: 100, value: 75 });
+
+                tabs.selectedIndex = 2;
+                const bmp = form.renderToBitmap();
+
+                writeLn($"grid={grid.columnCount}x{grid.rowCount}/{grid.getCell(0, 0)}:{grid.getCell(0, 1)}");
+                writeLn($"code={editor.language}/{editor.lineCount}/{editor.caretOffset > 0}|tree={tree.rootCount}/{tree.selectedText}");
+                writeLn($"gfx=pb:{pb.commandCount}|lv:{lv.columnCount}x{lv.itemCount}|dp:{dp.date}|tabs:{tabs.tabCount}/{tabs.selectedIndex}");
+                writeLn($"inputs=nud:{nud.value}|trk:{trk.value}|bmp={bmp["width"]}x{bmp["height"]}");
+                nud.dispose();
+                trk.dispose();
+                form.dispose();
+                """, new UTF8Encoding(false));
+
+            var run = RunProcess(NativeWeBlingo, [script], tempDir);
+            Assert.True(run.ExitCode == 0, $"weblingo exit {run.ExitCode}\nSTDOUT:\n{run.StdOut}\nSTDERR:\n{run.StdErr}");
+            var lines = run.StdOut.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("grid=2x3/Ada:100", lines);
+            Assert.Contains("code=cs/4/true|tree=1/src", lines);
+            Assert.Contains("gfx=pb:4|lv:1x1|dp:2026-12-28|tabs:3/2", lines);
+            Assert.Contains("inputs=nud:25|trk:75|bmp=640x420", lines);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [NativeBinariesFact]
     public void NativeWaspRejectsUiNative()
     {
         if (!File.Exists(NativeWasp)) return;

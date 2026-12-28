@@ -5,6 +5,7 @@ using Native.UI.Multiplatform.Controls;
 using Native.UI.Multiplatform.Design;
 using UiApp = Native.UI.Multiplatform.Application;
 using UiComponent = Native.UI.Multiplatform.Component;
+using UiContainer = Native.UI.Multiplatform.ContainerControl;
 using UiControl = Native.UI.Multiplatform.Control;
 using UiForm = Native.UI.Multiplatform.Form;
 using UiTimer = Native.UI.Multiplatform.Timer;
@@ -141,8 +142,6 @@ internal sealed class UiSubscription
 
 internal sealed class UiHostHandle : IDisposable
 {
-    private readonly List<UiSubscription> _subscriptions = new();
-    private readonly List<UiHostHandle> _attachedChildren = new();
     public UiComponent? Target { get; private set; }
     public bool OwnsTarget { get; set; }
 
@@ -156,44 +155,27 @@ internal sealed class UiHostHandle : IDisposable
 
     public void AddSubscription(UiSubscription sub)
     {
-        lock (_subscriptions) { _subscriptions.Add(sub); }
-        UiSession.RegisterSubscription(sub);
+        if (Target is { } target) UiSession.RegisterSubscription(target, sub);
+        else UiSession.RegisterSubscription(null, sub);
     }
 
     public void Unsubscribe(string? eventName)
     {
-        List<UiSubscription> toClose = new();
-        lock (_subscriptions)
-        {
-            for (var i = _subscriptions.Count - 1; i >= 0; i--)
-            {
-                var sub = _subscriptions[i];
-                if (eventName is null || string.Equals(sub.EventName, eventName, StringComparison.OrdinalIgnoreCase))
-                {
-                    toClose.Add(sub);
-                    _subscriptions.RemoveAt(i);
-                }
-            }
-        }
-        foreach (var sub in toClose)
-        {
-            UiSession.UnregisterSubscription(sub.Id);
-            sub.Close();
-        }
+        if (Target is { } target) UiSession.CloseSubscriptionsFor(target, eventName);
     }
 
     public void AttachChild(UiHostHandle child)
     {
-        if (!child.OwnsTarget) return;
+        if (!child.OwnsTarget || Target is null || child.Target is null) return;
         child.OwnsTarget = false;
-        lock (_attachedChildren) { _attachedChildren.Add(child); }
+        UiSession.AttachChild(Target, child.Target);
     }
 
     public void DetachChild(UiHostHandle child)
     {
-        var removed = false;
-        lock (_attachedChildren) { removed = _attachedChildren.Remove(child); }
-        if (removed && child.Target is { Owner: null }) child.OwnsTarget = true;
+        if (Target is null || child.Target is null) return;
+        if (UiSession.DetachChild(Target, child.Target) && child.Target.Owner is null)
+            child.OwnsTarget = true;
     }
 
     public void MarkConsumedByRun()
@@ -201,57 +183,36 @@ internal sealed class UiHostHandle : IDisposable
         OwnsTarget = false;
     }
 
-    public void ClearAfterRun()
+    public void ClearAfterRun(UiComponent? consumedTarget)
     {
-        Unsubscribe(null);
-        FreeAttachedChildren();
+        if (consumedTarget is not null) UiSession.FreeAttachedSubtree(consumedTarget);
         Target = null;
         OwnsTarget = false;
-    }
-
-    private void FreeAttachedChildren()
-    {
-        List<UiHostHandle> children;
-        lock (_attachedChildren)
-        {
-            if (_attachedChildren.Count == 0) return;
-            children = new List<UiHostHandle>(_attachedChildren.Count);
-            for (var i = 0; i < _attachedChildren.Count; i++) children.Add(_attachedChildren[i]);
-            _attachedChildren.Clear();
-        }
-        for (var i = children.Count - 1; i >= 0; i--)
-        {
-            var child = children[i];
-            child.Unsubscribe(null);
-            child.FreeAttachedChildren();
-            var target = child.Target;
-            child.Target = null;
-            child.OwnsTarget = false;
-            if (target is not null && !target.IsDisposing && target.Owner is null)
-            {
-                UiSession.RunOnUiThread(() =>
-                {
-                    if (!target.IsDisposing) Object.Free(target);
-                });
-            }
-        }
     }
 
     public void Dispose()
     {
-        Unsubscribe(null);
         var target = Target;
         Target = null;
         var owns = OwnsTarget;
         OwnsTarget = false;
-        if (owns && target is not null && !target.IsDisposing)
+        // Only owning handles tear down the underlying native Component and its attached subtree/subscriptions.
+        // Non-owning wrapper handles (e.g. from form.find(), split.panel1, tabs.addTab()) are lightweight views
+        // whose GC collection must never destroy live controls or active event listeners.
+        if (owns && target is not null)
         {
+            var attached = UiSession.CollectAttachedSubtree(target);
+            UiSession.CloseSubscriptionsForSubtree(target, attached);
             UiSession.RunOnUiThread(() =>
             {
                 if (!target.IsDisposing) Object.Free(target);
+                for (var i = attached.Count - 1; i >= 0; i--)
+                {
+                    var child = attached[i];
+                    if (!child.IsDisposing && child.Owner is null) Object.Free(child);
+                }
             });
         }
-        FreeAttachedChildren();
     }
 }
 
@@ -259,6 +220,8 @@ internal static class UiSession
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<int, UiSubscription> Subscriptions = new();
+    private static readonly Dictionary<UiComponent, List<UiSubscription>> SubscriptionsByTarget = new();
+    private static readonly Dictionary<UiComponent, List<UiComponent>> AttachedByParent = new();
     private static int _nextSubId;
     private static volatile bool _loopRunning;
     private static UiHostHandle? _runningFormHandle;
@@ -267,9 +230,21 @@ internal static class UiSession
 
     public static int AllocateSubscriptionId() => Interlocked.Increment(ref _nextSubId);
 
-    public static void RegisterSubscription(UiSubscription sub)
+    public static void RegisterSubscription(UiComponent? target, UiSubscription sub)
     {
-        lock (Gate) { Subscriptions[sub.Id] = sub; }
+        lock (Gate)
+        {
+            Subscriptions[sub.Id] = sub;
+            if (target is not null)
+            {
+                if (!SubscriptionsByTarget.TryGetValue(target, out var list))
+                {
+                    list = new List<UiSubscription>();
+                    SubscriptionsByTarget[target] = list;
+                }
+                list.Add(sub);
+            }
+        }
     }
 
     public static void UnregisterSubscription(int id)
@@ -282,6 +257,124 @@ internal static class UiSession
         lock (Gate) { return Subscriptions.TryGetValue(id, out var sub) ? sub : null; }
     }
 
+    public static void CloseSubscriptionsFor(UiComponent target, string? eventName)
+    {
+        List<UiSubscription>? toClose = null;
+        lock (Gate)
+        {
+            if (SubscriptionsByTarget.TryGetValue(target, out var list))
+            {
+                for (var i = list.Count - 1; i >= 0; i--)
+                {
+                    var sub = list[i];
+                    if (eventName is null || string.Equals(sub.EventName, eventName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        toClose ??= new List<UiSubscription>();
+                        toClose.Add(sub);
+                        list.RemoveAt(i);
+                        Subscriptions.Remove(sub.Id);
+                    }
+                }
+                if (list.Count == 0) SubscriptionsByTarget.Remove(target);
+            }
+        }
+        if (toClose is not null)
+        {
+            for (var i = 0; i < toClose.Count; i++) toClose[i].Close();
+        }
+    }
+
+    public static void CloseSubscriptionsForSubtree(UiComponent root, List<UiComponent> attached)
+    {
+        CloseSubscriptionsFor(root, null);
+        for (var i = 0; i < attached.Count; i++) CloseSubscriptionsFor(attached[i], null);
+    }
+
+    public static void AttachChild(UiComponent parent, UiComponent child)
+    {
+        lock (Gate)
+        {
+            if (!AttachedByParent.TryGetValue(parent, out var list))
+            {
+                list = new List<UiComponent>();
+                AttachedByParent[parent] = list;
+            }
+            if (!list.Contains(child)) list.Add(child);
+        }
+    }
+
+    public static bool DetachChild(UiComponent parent, UiComponent child)
+    {
+        lock (Gate)
+        {
+            if (!AttachedByParent.TryGetValue(parent, out var list)) return false;
+            var removed = list.Remove(child);
+            if (list.Count == 0) AttachedByParent.Remove(parent);
+            return removed;
+        }
+    }
+
+    public static List<UiComponent> CollectAttachedSubtree(UiComponent root)
+    {
+        var result = new List<UiComponent>();
+        var queue = new Queue<UiComponent>();
+        var visited = new HashSet<UiComponent>();
+        queue.Enqueue(root);
+        visited.Add(root);
+        lock (Gate)
+        {
+            while (queue.Count > 0)
+            {
+                var cur = queue.Dequeue();
+                if (AttachedByParent.TryGetValue(cur, out var attached))
+                {
+                    for (var i = 0; i < attached.Count; i++)
+                    {
+                        var ch = attached[i];
+                        if (visited.Add(ch))
+                        {
+                            result.Add(ch);
+                            queue.Enqueue(ch);
+                        }
+                    }
+                    AttachedByParent.Remove(cur);
+                }
+                if (!cur.IsDisposing)
+                {
+                    for (var i = 0; i < cur.OwnedCount; i++)
+                    {
+                        var owned = cur.GetOwned(i);
+                        if (visited.Add(owned)) queue.Enqueue(owned);
+                    }
+                    if (cur is UiContainer cc)
+                    {
+                        for (var i = 0; i < cc.ControlCount; i++)
+                        {
+                            var childCtrl = cc.GetControl(i);
+                            if (visited.Add(childCtrl)) queue.Enqueue(childCtrl);
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    public static void FreeAttachedSubtree(UiComponent root)
+    {
+        var attached = CollectAttachedSubtree(root);
+        CloseSubscriptionsForSubtree(root, attached);
+        if (attached.Count == 0) return;
+        RunOnUiThread(() =>
+        {
+            for (var i = attached.Count - 1; i >= 0; i--)
+            {
+                var child = attached[i];
+                if (!child.IsDisposing && child.Owner is null) Object.Free(child);
+            }
+        });
+    }
+
     public static void CloseAllSubscriptions()
     {
         List<UiSubscription> all;
@@ -290,6 +383,7 @@ internal static class UiSession
             all = new List<UiSubscription>(Subscriptions.Count);
             foreach (var pair in Subscriptions) all.Add(pair.Value);
             Subscriptions.Clear();
+            SubscriptionsByTarget.Clear();
         }
         foreach (var sub in all) sub.Close();
     }
@@ -354,7 +448,7 @@ internal static class UiSession
                     _loopRunning = false;
                     _runningFormHandle = null;
                 }
-                formHandle.ClearAfterRun();
+                formHandle.ClearAfterRun(form);
                 CloseAllSubscriptions();
                 onFinished();
             }

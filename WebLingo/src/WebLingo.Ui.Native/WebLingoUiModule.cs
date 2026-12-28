@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using Native.UI.Multiplatform;
 using Native.UI.Multiplatform.Controls;
+using Native.UI.Multiplatform.Data;
 using Native.UI.Multiplatform.Design;
 using Native.UI.Multiplatform.Dialogs;
 using Native.UI.Multiplatform.Drawing;
+using Native.UI.Multiplatform.Editing;
 using WebLingo.Core;
 using WebLingo.Runtime;
 using UiApp = Native.UI.Multiplatform.Application;
@@ -65,6 +67,7 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
         _allHandles.Add(_timerClass);
 
         RegisterMenusBarsAndTray(registry);
+        RegisterRichControls(registry);
 
         registry.Function("run", 1, RunForm);
         registry.Function("exit", 0, ExitLoop);
@@ -211,7 +214,9 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
 
     private bool TryWrapControl(UiControl control, bool owns, WebLingoHeap heap, out WebLingoValue instance, out WebLingoRuntimeError? error)
     {
-        var typeName = ControlPropertyInspector.GetControlTypeName(control);
+        var typeName = control is CodeEditor
+            ? "CodeEditor"
+            : ControlPropertyInspector.GetControlTypeName(control);
         var cls = _controlClasses.TryGetValue(typeName, out var exact) ? exact : _controlClass;
         if (!cls.TryMakeOwn(heap, out instance, out error)) return false;
         var handle = new UiHostHandle(control, owns);
@@ -734,9 +739,16 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
             }
             case "textchanged":
             {
-                NotifyHandler h = _ => sub.Enqueue(UiEventPayload.FromControl("textChanged", ctrl));
-                ctrl.TextChanged += h;
-                sub.SetUnhook(() => ctrl.TextChanged -= h);
+                if (ctrl is CodeEditor ce)
+                {
+                    NotifyHandler h = _ => sub.Enqueue(UiEventPayload.FromControl("textChanged", ctrl));
+                    ce.DocumentChanged += h;
+                    sub.SetUnhook(() => ce.DocumentChanged -= h);
+                    return true;
+                }
+                NotifyHandler h2 = _ => sub.Enqueue(UiEventPayload.FromControl("textChanged", ctrl));
+                ctrl.TextChanged += h2;
+                sub.SetUnhook(() => ctrl.TextChanged -= h2);
                 return true;
             }
             case "checkedchanged":
@@ -771,6 +783,37 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
                     sub.SetUnhook(() => cb.SelectedIndexChanged -= h);
                     return true;
                 }
+                if (ctrl is ListView lv)
+                {
+                    NotifyHandler h = _ => sub.Enqueue(UiEventPayload.FromControl("selectionChanged", ctrl));
+                    lv.SelectedIndexChanged += h;
+                    sub.SetUnhook(() => lv.SelectedIndexChanged -= h);
+                    return true;
+                }
+                if (ctrl is TreeView tv)
+                {
+                    NotifyHandler h = _ => sub.Enqueue(UiEventPayload.FromControl("selectionChanged", ctrl));
+                    tv.SelectionChanged += h;
+                    sub.SetUnhook(() => tv.SelectionChanged -= h);
+                    return true;
+                }
+                if (ctrl is DataGrid dg)
+                {
+                    NotifyHandler h = _ => sub.Enqueue(new UiEventPayload("selectionChanged", ctrl.Name ?? "", "DataGrid", selectedIndex: dg.SelectedRow));
+                    dg.SelectionChanged += h;
+                    sub.SetUnhook(() => dg.SelectionChanged -= h);
+                    return true;
+                }
+                return false;
+            case "cellchanged":
+                if (ctrl is DataGrid dgCell)
+                {
+                    CellHandler h = (UiComponent _, ref CellEvent ce) =>
+                        sub.Enqueue(new UiEventPayload("cellChanged", ctrl.Name ?? "", "DataGrid", ce.Value, intValue: ce.ColumnIndex, selectedIndex: ce.RowIndex));
+                    dgCell.CellValueChanged += h;
+                    sub.SetUnhook(() => dgCell.CellValueChanged -= h);
+                    return true;
+                }
                 return false;
             case "valuechanged":
                 if (ctrl is NumericUpDown nud)
@@ -785,6 +828,13 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
                     NotifyHandler h = _ => sub.Enqueue(UiEventPayload.FromControl("valueChanged", ctrl));
                     tb.ValueChanged += h;
                     sub.SetUnhook(() => tb.ValueChanged -= h);
+                    return true;
+                }
+                if (ctrl is DateTimePicker dtp)
+                {
+                    NotifyHandler h = _ => sub.Enqueue(UiEventPayload.FromControl("valueChanged", ctrl));
+                    dtp.ValueChanged += h;
+                    sub.SetUnhook(() => dtp.ValueChanged -= h);
                     return true;
                 }
                 return false;
