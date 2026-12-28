@@ -7,9 +7,13 @@
 <?if $(sys.BUILDARCH) = x86 ?>
   <?define ProductName = "WebLingo (x86)" ?>
   <?define UpgradeCode = "{9C181BBC-D000-408B-93F7-BB79140EAA2E}" ?>
+  <?define PathComponentGuid = "{C86D4E59-7B3B-4536-9B7A-A1432C8F90D1}" ?>
+  <?define AssocComponentGuid = "{F4B2C0A1-9E1D-4C2E-8A71-3D5E6F7A8B92}" ?>
 <?else?>
   <?define ProductName = "WebLingo" ?>
   <?define UpgradeCode = "{F65D0948-5DF0-4C76-8171-44DA99E04EE1}" ?>
+  <?define PathComponentGuid = "{67FFBB39-692D-4549-A778-10EB95421E32}" ?>
+  <?define AssocComponentGuid = "{6BB5BEDB-C1EC-4BB9-BDC2-C87F0559180D}" ?>
 <?endif?>
 
 <?define Manufacturer = "The WebLingo Authors" ?>
@@ -23,9 +27,12 @@
            UpgradeCode="$(var.UpgradeCode)"
            Scope="perMachine">
 
-    <!-- Any build replaces an earlier, same, or newer installed build of the same architecture cleanly. -->
+    <!-- Any build replaces an earlier, same, or newer installed build of the same architecture cleanly.
+         Setting REINSTALLMODE=amus before CostFinalize guarantees every private file in INSTALLFOLDER is always laid
+         down on upgrades, same-build reinstalls, downgrades, and installs over an earlier unmanaged .NET ZIP install. -->
     <MajorUpgrade AllowDowngrades="yes"
                   Schedule="afterInstallInitialize" />
+    <SetProperty Id="REINSTALLMODE" Value="amus" Before="CostFinalize" Sequence="execute" />
 
     <MediaTemplate EmbedCab="yes" />
 
@@ -40,7 +47,7 @@
 <?endif?>
 
     <!-- System PATH registration (removed automatically on uninstall). -->
-    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="{67FFBB39-692D-4549-A778-10EB95421E32}">
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="$(var.PathComponentGuid)">
       <CreateFolder />
       <Environment Id="WebLingoPath"
                    Name="PATH"
@@ -52,7 +59,7 @@
     </Component>
 
     <!-- Machine-wide .wlg script association matching Scripts/add-wlg-file-type.wlg (runs via weblingow.exe). -->
-    <Component Id="WlgFileAssociation" Directory="INSTALLFOLDER" Guid="{6BB5BEDB-C1EC-4BB9-BDC2-C87F0559180D}">
+    <Component Id="WlgFileAssociation" Directory="INSTALLFOLDER" Guid="$(var.AssocComponentGuid)">
       <RegistryValue Root="HKLM" Key="Software\Classes\.wlg" Type="string" Value="WebLingo.Script" KeyPath="yes" />
       <RegistryValue Root="HKLM" Key="Software\Classes\.wlg" Name="PerceivedType" Type="string" Value="text" />
       <RegistryValue Root="HKLM" Key="Software\Classes\.wlg" Name="Content Type" Type="string" Value="text/plain" />

@@ -414,6 +414,21 @@ if ($isWindowsTarget) {
     if (-not $copiedSqlite) {
         Write-Warning "e_sqlite3.dll for $Platform was not found; SQLite will require e_sqlite3.dll on PATH."
     }
+    $stampScript = Join-Path $repoRoot "Installers\Windows\stamp-version.ps1"
+    if (Test-Path -LiteralPath $stampScript) {
+        $propsXml = [xml](Get-Content (Join-Path $scriptDir "Directory.Build.props"))
+        $prodVer = @($propsXml.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
+        if ([string]::IsNullOrWhiteSpace($prodVer)) { $prodVer = "0.27" }
+        $effStamp = $BuildStamp
+        if ([string]::IsNullOrWhiteSpace($effStamp)) {
+            $nowUtc = (Get-Date).ToUniversalTime()
+            $effStamp = "$($nowUtc.Year).$($nowUtc.Month).$($nowUtc.Day).$([int]$nowUtc.ToString('HHmm'))"
+        }
+        $nativePes = @(Get-ChildItem -LiteralPath $pubRoot -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll') } | ForEach-Object { $_.FullName })
+        if ($nativePes.Count -gt 0) {
+            & $stampScript -Paths $nativePes -FileVersion $effStamp -ProductVersion $prodVer -ProductName 'WebLingo'
+        }
+    }
 }
 
 Write-Host "Native build complete ($Platform) -> $pubRoot"

@@ -205,6 +205,8 @@ foreach ($winTarget in $selectedTargets) {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             Copy-Item -LiteralPath (Join-Path $pubDir $rel) -Destination $dst
         }
+        $peFiles = @($requiredNativeFiles | Where-Object { $_ -like '*.exe' -or $_ -like '*.dll' } | ForEach-Object { Join-Path $payloadDir $_ })
+        & (Join-Path $PSScriptRoot 'stamp-version.ps1') -Paths $peFiles -FileVersion $BuildStamp -ProductVersion $version -ProductName 'WebLingo'
         $vsixPath = New-VSCodePackage $staging
         $vsixDir = Join-Path $payloadDir 'VSCode'
         New-Item -ItemType Directory -Force -Path $vsixDir | Out-Null
@@ -238,7 +240,37 @@ foreach ($winTarget in $selectedTargets) {
         Write-Host ("Made {0}, {1:N2} MB" -f $destMsi, ((Get-Item -LiteralPath $destMsi).Length / 1MB))
 
         if (-not $SkipVerify) {
-            Write-Host "==> Verifying $msiName.msi via silent administrative extract (msiexec /a /qn)..."
+            Write-Host "==> Verifying $msiName.msi metadata (File table versions & REINSTALLMODE) and silent extract (msiexec /a /qn)..."
+            $wi = New-Object -ComObject WindowsInstaller.Installer
+            $db = $wi.OpenDatabase($destMsi, 0)
+            try {
+                $vProp = $db.OpenView("SELECT Target FROM CustomAction WHERE Source='REINSTALLMODE'")
+                $vProp.Execute()
+                $rProp = $vProp.Fetch()
+                $reinstallMode = if ($null -ne $rProp) { $rProp.StringData(1) } else { '' }
+                $vProp.Close()
+                if ($reinstallMode -ne 'amus') {
+                    throw "MSI $msiName.msi missing SetProperty REINSTALLMODE=amus (got '$reinstallMode')."
+                }
+                $vFile = $db.OpenView("SELECT FileName, Version FROM File")
+                $vFile.Execute()
+                $unversionedPe = [System.Collections.Generic.List[string]]::new()
+                while ($rFile = $vFile.Fetch()) {
+                    $fn = $rFile.StringData(1)
+                    $ver = $rFile.StringData(2)
+                    if (($fn -match '\.(exe|dll)$') -and [string]::IsNullOrWhiteSpace($ver)) {
+                        $unversionedPe.Add($fn)
+                    }
+                }
+                $vFile.Close()
+                if ($unversionedPe.Count -gt 0) {
+                    throw "MSI $msiName.msi has unversioned PE files in File table: $($unversionedPe -join ', ')"
+                }
+            }
+            finally {
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wi)
+            }
             $extractDir = Join-Path $staging 'admin-extract'
             $workDir = Join-Path $staging 'work'
             New-Item -ItemType Directory -Force -Path $extractDir, $workDir | Out-Null
