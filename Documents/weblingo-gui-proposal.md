@@ -1,7 +1,7 @@
 # WebLingo GUI Apps — Proposal for Optional `weblingow` UI Support
 
-**Written:** 28 December 2026, at the owner's request.
-**Status:** **Proposed** — architectural options, technical feasibility findings, and open questions for the owner. Nothing in this document is approved or scheduled for implementation until confirmed by the owner.
+**Written:** 28 December 2026.
+**Status:** Core direction and section 6 decisions **Approved (28 December 2026)**; detailed module API, packaging, and phased implementation plan **Proposed** until specified and approved.
 
 ## 1. Overview and Motivation
 
@@ -29,6 +29,7 @@ Most of the runtime and GUI infrastructure required for desktop WebLingo apps al
 - **Zero-reflection runtime `.nuiform` v2.1 loader (`NuiformHydrator`):** `libraries/Native.UI.Multiplatform/src/Design/NuiformHydrator.cs` parses `.nuiform` v2.1 XML at runtime and instantiates all 60 controls and non-visual components (`MainMenu`, `ContextMenu`, `OpenFileDialog`, `SaveFileDialog`, `FolderDialog`, `ColorDialog`, `FontDialog`, `Timer`, `ActionList`, `Observable*`, `Storyboard`, `DataGrid`, `CodeEditor`, etc.) without reflection.
 - **Reflection-free property inspection (`PropertyInspection`):** `libraries/Native.UI.Multiplatform/src/Design/PropertyInspection.cs` reads and writes control properties by name without reflection.
 - **Cross-thread UI marshaling (`NativeUiMarshal`):** `libraries/Native.UI.Multiplatform/src/Core/UiThreading.cs` provides a coalesced MPSC queue (`Application.Invoke` and `Application.BeginInvoke` backed by `IPlatformApp.PostWakeup()`) so background threads can safely update UI controls without overflowing OS message queues.
+- **Desktop services (`DesktopServices`):** `libraries/Native.UI.Multiplatform/src/Services/DesktopServices.cs` already provides `Timer`, `Clipboard`, `Screen` (multi-monitor bounds and DPI), and `TrayIcon` (`ToolTip`, `ContextMenu`, `Visible`, `Click`) across platforms.
 - **Visual design and codegen tools:** `FormDesigner.exe` (self-hosted 60-control visual form IDE authoring `.nuiform` v2.1 files) and `NuiformGen.exe` (CLI code generator for C# and Native Pascal).
 - **Headless offscreen rendering:** `form.RenderToBitmap()` renders any control tree into a BGRA bitmap without opening a visible desktop window.
 
@@ -170,13 +171,24 @@ For the best balance of capability, native weight, and implementation effort, **
 2. Deliver **Tier 1** (common dialogs, `Form`, core controls) and **Tier 2** (`ui.loadForm("*.nuiform")` via `NuiformHydrator` + dynamic properties via `PropertyInspection` and `DeclareFallback`) together early, giving WebLingo users immediate visual design via `FormDesigner.exe`.
 3. Expand to **Tier 3** (rich controls like `DataGrid` and `CodeEditor`, menus, tray, MVVM) and optional **Option 2** (`NuiformGen --lang wlg`) once real apps validate the API ergonomics.
 
-## 6. Open Questions for the Owner
+## 6. Approved Decisions (28 December 2026)
 
-The following decisions are **Open** and should be settled before any implementation begins:
+The owner resolved all initial open questions on 28 December 2026:
 
-1. **Module scheme and name:** Should the module be `std:ui` (installed under `std/ui.dll`), or a separate optional scheme such as `ui:native` (installed under `ui/native.dll` so GUI support can be packaged or toggled independently of `std`)?
-2. **UI library target:** Should the module target `Native.UI.Multiplatform` (Windows, Linux, macOS parity) or `Native.UI.Windows` (Windows-only)?
-3. **Managed `.NET 10` parity vs. native-only:** Is a native-only (`ncs`) UI module acceptable (mirroring how `windows:com` is Windows-only), or should managed `.NET 10` builds of `weblingow` also support it through a thin C-ABI wrapper DLL?
-4. **Initial scope:** Should v1 cover Tier 1 + Tier 2 (`Form`, common dialogs, core controls, and runtime `.nuiform` loading via `NuiformHydrator`), or start with dialogs-only or full Tier 3?
-5. **File association and bare `weblingow` UX:** Should GUI scripts use `.wlg` only, or introduce `.wlgw` associated with `weblingow.exe` (like `.py` / `.pyw`)? Should running `weblingow.exe` with no arguments stay silent or show a small About / Open Script dialog?
-6. **MaxLingo sharing:** Should `maxlingo` / a future `maxlingow` share the same optional UI module so standalone general-purpose scripts can also build desktop GUIs?
+| # | Topic | Decision | Status |
+| --- | --- | --- | --- |
+| 1 | Module scheme and name | `ui:native` (installed as `ui/native.dll` on Windows, `ui/native.so` on Linux, `ui/native.dylib` on macOS) — optional separate scheme packaged independently of `std`, leaving room for future backends such as `ui:webview` | Approved (28 December 2026) |
+| 2 | UI library target | `Native.UI.Multiplatform` — Windows (Win32 + Direct2D), Linux (GTK 4), and macOS (AppKit) parity, including `NuiformHydrator`, `PropertyInspection`, and `DesktopServices` (`Timer`, `Clipboard`, `Screen`, `TrayIcon`) | Approved (28 December 2026) |
+| 3 | Native vs. managed `.NET 10` builds | Native-only (`ncs` builds only) — no C-ABI bridge; managed `.NET 10` builds report a clear diagnostic if `ui:native` is imported | Approved (28 December 2026) |
+| 4 | Target scope (v1) | Full Tier 1–3 — common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` and `PropertyInspection`, plus first-class `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, `Clipboard`/`Screen`/`Timer`, themes, and MVVM `Observable*` bindings | Approved (28 December 2026) |
+| 5 | File association | Keep `.wlg` only — no `.wlgw` extension; launch GUI scripts via `weblingow` or the existing `.wlg` association | Approved (28 December 2026) |
+| 6 | Bare `weblingow.exe` (no arguments) | Stay silent and exit 0 — preserve current behavior so bare invocations never pop up unexpected dialogs | Approved (28 December 2026) |
+| 7 | MaxLingo sharing | Share `ui:native` with MaxLingo — the same optional native module binary works for both WebLingo (`weblingo`/`weblingow`) and MaxLingo (`maxlingo` and any future `maxlingow`) | Approved (28 December 2026) |
+
+## 7. Next Steps (Proposed)
+
+Before writing implementation code, the next step is to specify the concrete `ui:native` module design and phased delivery plan (breaking Full Tier 1–3 into reviewable, independently testable increments):
+
+1. **Event loop & marshaling design:** Define the UI-thread lifecycle, `TryWaitForHost<UiEvent>` queue, `DeclareWebLingoMethods` async dispatcher, deterministic disposal (`Object.Free` on form close / VM exit), and the macOS thread-0 handoff hook in `WebLingoCommandThread`.
+2. **Build & linking integration:** Define how `WebLingo/build-native.ps1` and `WebLingo/build-native.sh` build `ui/native.{dll,so,dylib}` against `../Native.UI`'s `Native.UI.Multiplatform.nlib`, refuse `ui:native` in `wasp`, and diagnose `ui:native` clearly on managed `.NET 10` builds.
+3. **API specification & staged tasks:** Specify the WebLingo class/method/event surface across Tier 1 (dialogs, `Form`, core controls, `Clipboard`, `Screen`, `Timer`, `TrayIcon`), Tier 2 (`ui.loadForm` via `NuiformHydrator` + `PropertyInspection` dynamic fallback), and Tier 3 (`DataGrid`, `CodeEditor`, `MainMenu`/`ContextMenu`/`ToolBar`/`StatusBar`, `TreeView`, `PaintBox`, `SvgImage`, themes, and `Observable*` MVVM bindings), plus optional `NuiformGen --lang wlg` in `../Native.UI`.
