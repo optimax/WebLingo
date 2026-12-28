@@ -392,6 +392,44 @@ public sealed class NativeUiTests
         }
     }
 
+    [Fact]
+    public void MainThreadLoopPumpsPostedWorkAndCompletes()
+    {
+        var ran = false;
+        var executedOnCallerThread = false;
+        var callerThreadId = Environment.CurrentManagedThreadId;
+
+        var exit = WebLingoCommandThread.Run(() =>
+        {
+            Assert.NotEqual(callerThreadId, Environment.CurrentManagedThreadId);
+            Assert.True(WebLingoMainThreadLoop.TryPost(() =>
+            {
+                ran = true;
+                executedOnCallerThread = Environment.CurrentManagedThreadId == callerThreadId;
+            }));
+            return 7;
+        });
+
+        Assert.Equal(7, exit);
+        Assert.True(ran);
+        Assert.True(executedOnCallerThread);
+        Assert.False(WebLingoMainThreadLoop.TryPost(() => { }));
+    }
+
+    [NativeBinariesFact]
+    public void NativeUiGuiExamplesCompileCleanly()
+    {
+        if (!File.Exists(NativeUiDll)) return;
+        var guiDir = Path.Combine(NativeTestEnvironment.RepoRoot, "Examples.wlg", "gui");
+        foreach (var file in new[] { "hello-ui.wlg", "settings-app.wlg" })
+        {
+            var full = Path.Combine(guiDir, file);
+            Assert.True(File.Exists(full), $"Missing GUI sample '{full}'.");
+            var check = RunProcess(NativeWeBlingo, ["check", full], guiDir);
+            Assert.True(check.ExitCode == 0, $"weblingo check {file} failed:\n{check.StdErr}");
+        }
+    }
+
     [NativeBinariesFact]
     public void NativeWaspRejectsUiNative()
     {

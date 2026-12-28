@@ -183,9 +183,8 @@ internal sealed class UiHostHandle : IDisposable
         OwnsTarget = false;
     }
 
-    public void ClearAfterRun(UiComponent? consumedTarget)
+    public void ClearAfterRun()
     {
-        if (consumedTarget is not null) UiSession.FreeAttachedSubtree(consumedTarget);
         Target = null;
         OwnsTarget = false;
     }
@@ -435,7 +434,13 @@ internal static class UiSession
             _runningFormHandle = formHandle;
         }
         formHandle.MarkConsumedByRun();
-        var uiThread = new Thread(() =>
+        List<UiComponent>? attachedToFree = null;
+        form.Closed += _ =>
+        {
+            attachedToFree = CollectAttachedSubtree(form);
+            WebLingoUiModule.RemoveFormMetadata(form);
+        };
+        System.Action runBody = () =>
         {
             try
             {
@@ -448,11 +453,24 @@ internal static class UiSession
                     _loopRunning = false;
                     _runningFormHandle = null;
                 }
-                formHandle.ClearAfterRun(form);
+                formHandle.ClearAfterRun();
                 CloseAllSubscriptions();
+                if (attachedToFree is not null)
+                {
+                    for (var i = attachedToFree.Count - 1; i >= 0; i--)
+                    {
+                        var child = attachedToFree[i];
+                        if (!child.IsDisposing && child.Owner is null) Object.Free(child);
+                    }
+                }
                 onFinished();
             }
-        })
+        };
+        if (OperatingSystem.IsMacOS())
+        {
+            if (WebLingo.Runtime.WebLingoMainThreadLoop.TryPost(runBody)) return true;
+        }
+        var uiThread = new Thread(() => runBody())
         {
             Name = "WebLingo UI",
             IsBackground = false

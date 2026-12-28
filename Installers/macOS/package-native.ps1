@@ -248,6 +248,11 @@ foreach ($arch in $architectures) {
                 $full = Join-Path $pubDir ($rel.Replace('/', '\'))
                 Write-TarEntry $gzip "$name/WebLingo/$rel" 0x1ED $false $null $full $mtime
             }
+            $optionalUiDylib = Join-Path $pubDir 'ui\native.dylib'
+            if (Test-Path -LiteralPath $optionalUiDylib) {
+                Write-TarEntry $gzip "$name/WebLingo/ui/" 0x1ED $true $null $null $mtime
+                Write-TarEntry $gzip "$name/WebLingo/ui/native.dylib" 0x1ED $false $null $optionalUiDylib $mtime
+            }
             $trailer = New-Object byte[] 1024
             $gzip.Write($trailer, 0, $trailer.Length)
         }

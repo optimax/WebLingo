@@ -279,6 +279,11 @@ foreach ($arch in $architectures) {
                 $mode = if ($rel -eq 'weblingo' -or $rel -eq 'wasp' -or $rel.EndsWith('.so')) { 0x1ED } else { 0x1A4 }
                 Write-TarEntry $gzip "$name/WebLingo/$rel" $mode $false $null $src $mtime
             }
+            $optionalUiSo = Join-Path $pubDir 'ui\native.so'
+            if (Test-Path -LiteralPath $optionalUiSo) {
+                Write-TarEntry $gzip "$name/WebLingo/ui/" 0x1ED $true $null $null $mtime
+                Write-TarEntry $gzip "$name/WebLingo/ui/native.so" 0x1ED $false $null $optionalUiSo $mtime
+            }
 
             $trailer = New-Object byte[] 1024
             $gzip.Write($trailer, 0, $trailer.Length)

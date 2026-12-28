@@ -143,6 +143,11 @@ public sealed partial class WebLingoUiModule
         lock (MetaGate) { FormMetadata[form] = meta; }
     }
 
+    internal static void RemoveFormMetadata(UiForm form)
+    {
+        lock (MetaGate) { FormMetadata.Remove(form); }
+    }
+
     private static NuiformMetadata? GetFormMetadata(UiForm form)
     {
         lock (MetaGate) { return FormMetadata.TryGetValue(form, out var m) ? m : null; }

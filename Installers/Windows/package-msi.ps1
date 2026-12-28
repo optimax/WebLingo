@@ -200,12 +200,17 @@ foreach ($winTarget in $selectedTargets) {
         $payloadDir = Join-Path $staging 'payload'
         New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
-        foreach ($rel in $requiredNativeFiles) {
+        $stagedNativeFiles = [System.Collections.Generic.List[string]]::new()
+        foreach ($rel in $requiredNativeFiles) { $stagedNativeFiles.Add($rel) }
+        if (Test-Path -LiteralPath (Join-Path $pubDir 'ui\native.dll')) {
+            $stagedNativeFiles.Add('ui\native.dll')
+        }
+        foreach ($rel in $stagedNativeFiles) {
             $dst = Join-Path $payloadDir $rel
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             Copy-Item -LiteralPath (Join-Path $pubDir $rel) -Destination $dst
         }
-        $peFiles = @($requiredNativeFiles | Where-Object { $_ -like '*.exe' -or $_ -like '*.dll' } | ForEach-Object { Join-Path $payloadDir $_ })
+        $peFiles = @($stagedNativeFiles | Where-Object { $_ -like '*.exe' -or $_ -like '*.dll' } | ForEach-Object { Join-Path $payloadDir $_ })
         & (Join-Path $PSScriptRoot 'stamp-version.ps1') -Paths $peFiles -FileVersion $BuildStamp -ProductVersion $version -ProductName 'WebLingo'
         $vsixPath = New-VSCodePackage $staging
         $vsixDir = Join-Path $payloadDir 'VSCode'

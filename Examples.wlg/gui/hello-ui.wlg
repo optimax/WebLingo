@@ -1,0 +1,37 @@
+// Imperative desktop GUI example using ui:native (run with: weblingow hello-ui.wlg)
+import ui from "ui:native";
+
+const form = new ui.Form({
+  title: "WebLingo Native UI",
+  width: 420,
+  height: 220
+});
+
+const status = form.add(new ui.StatusBar({ dock: "bottom" }));
+const statusPanel = status.addPanel("Ready", 200, true);
+
+const stack = form.add(new ui.StackPanel({
+  dock: "fill",
+  spacing: 10,
+  padding: 16
+}));
+
+const lbl = stack.add(new ui.Label({ text: "Clicks: 0" }));
+const chkDark = stack.add(new ui.CheckBox({ text: "Dark theme" }));
+const btn = stack.add(new ui.Button({ text: "Click Me", isDefault: true }));
+
+var count = 0;
+
+chkDark.onChange((ev) => {
+  form.setTheme(chkDark.checked ? "dark" : "light");
+  status.setPanelText(statusPanel, chkDark.checked ? "Dark theme" : "Light theme");
+});
+
+btn.onClick(async (ev) => {
+  count = count + 1;
+  lbl.text = $"Clicks: {count}";
+  status.setPanelText(statusPanel, $"Clicked {count} time(s)");
+  await delay(50);
+});
+
+await ui.run(form);

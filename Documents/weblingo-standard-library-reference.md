@@ -43,6 +43,7 @@ This reference describes the standard library in the current release and shows w
 32. [`std:log`](#32-stdlog)
 33. [`std:workers`](#33-stdworkers)
 34. [`std:shared`](#34-stdshared)
+35. [`ui:native`](#35-uinative)
 
 ---
 
@@ -1901,4 +1902,59 @@ writeLn([Shared.take("views"), Shared.get("views")]);
 hello
 [1, 2]
 [2, null]
+```
+
+## 35. `ui:native`
+
+Optional native desktop GUI module backed by `Native.UI.Multiplatform` (Win32 + Direct2D on Windows, GTK 4 + Cairo/Pango on Linux, AppKit + CoreGraphics/CoreText on macOS): `import ui from "ui:native";`. Installed as `ui/native.dll` (`ui/native.so` on Linux, `ui/native.dylib` on macOS) beside the native runtime when built with the sibling `Native.UI` library; loaded lazily so scripts that do not import it pay zero overhead.
+
+`ui:native` is available only in native (`ncs`) WebLingo and MaxLingo builds. Importing it on a managed `.NET 10` build or inside a WASP site fails at compile time with `WL2015`. On Windows, run desktop scripts with `weblingow` to avoid opening a console window.
+
+### Module functions
+
+| Member | What it does |
+| --- | --- |
+| `ui.run(form)` | `async`: shows `form`, starts the native OS event loop, dispatches UI events to WebLingo listeners (including `async` handlers), and resolves to `null` when `form` closes or `ui.exit()` is called |
+| `ui.exit()` | requests clean shutdown of the active UI event loop |
+| `ui.loadForm(path)` | reads a `.nuiform` v2.1 XML file from `path`, hydrates it without reflection via `NuiformHydrator`, and returns a `Form` |
+| `ui.parseForm(xml)` | parses and hydrates a `.nuiform` v2.1 XML string directly and returns a `Form` |
+| `ui.create(typeName, props?)` | creates any of the 44 visual control types supported by `NuiformHydrator` and applies optional property map `props` |
+| `ui.platform()` | returns `"windows"`, `"linux"`, or `"macos"` |
+| `ui.themeMode()` / `ui.setThemeMode(mode)` / `ui.isDarkMode()` | gets or sets `"system"`, `"light"`, or `"dark"`, and queries whether dark mode is active |
+| `ui.themes()` / `ui.setTheme(nameOrMap)` / `ui.resetTheme()` | lists the 13 built-in palettes (`light`, `dark`, `fluentLight`, `fluentDark`, `classic`, `obsidian`, `highContrast`, `macLight`, `macDark`, `adwaitaLight`, `adwaitaDark`, `platformLight`, `platformDark`), applies a named or custom palette map globally, or resets to the OS theme |
+| `ui.bind(control, prop, observable, mode?)` | binds a control property to a `ui.Observable` (`mode`: `"twoWay"` default, `"oneWay"`, `"oneTime"`, or `"oneWayToSource"`) |
+| `ui.messageBox(msg, title?, buttons?, icon?)` | shows a native message box (`buttons`: `"ok"`, `"okCancel"`, `"yesNo"`, `"yesNoCancel"`, `"retryCancel"`; `icon`: `"none"`, `"info"`, `"warning"`, `"error"`, `"question"`) and returns the clicked result string |
+| `ui.info` / `ui.warning` / `ui.error` / `ui.confirm` / `ui.confirmSave` | convenience message and confirmation dialogs |
+| `ui.openFile(opts?)` / `ui.saveFile(opts?)` / `ui.selectFolder(opts?)` | native file and folder picker dialogs; return the selected path(s) or `null` if cancelled |
+| `ui.chooseColor(initialHex?)` / `ui.chooseFont(opts?)` | native color (`"#RRGGBB"`) and font (`{ family, size, bold, italic }`) picker dialogs |
+| `ui.clipboardGet()` / `ui.clipboardSet(text)` / `ui.clipboardClear()` | reads, writes, or clears clipboard text |
+| `ui.screens()` / `ui.primaryScreen()` | returns monitor info maps `{ deviceName, bounds, workingArea, dpi, primary }` |
+
+### Classes and controls
+
+| Class | Highlights |
+| --- | --- |
+| `Form` | Top-level window: `title`, `width`, `height`, `startPosition`, `windowState`, `resizable`, `topMost`, `show()`, `hide()`, `close()`, `showModal(owner?)`, `setMenu(mainMenu)`, `clearMenu()`, `setTheme(nameOrMap)`, `clearTheme()`, `renderToBitmap(dpi?)`, `bindModel(map)`, `bindHandlers(controller)`, `onShown`, `onClosing`, `onClosed` |
+| `Control` (and 20 Tier 1 classes) | `Label`, `Button`, `TextBox`, `CheckBox`, `RadioButton`, `ComboBox`, `ListBox`, `ProgressBar`, `Panel`, `StackPanel`, `GridPanel` (`setColumns`, `setRows`), `WrapPanel`, `DockPanel`, `ScrollBox`, `GroupBox`, `TabControl` (`addTab`, `getTab`, `removeTabAt`, `selectedIndex`, `tabCount`), `TabPage`, `SplitContainer` (`panel1`, `panel2`, `splitterDistance`, `orientation`), `Card`, `Border`. Every control supports `add`, `remove`, `children`, `find`, `get`, `set`, `properties`, `focus`, `invalidate`, `performClick`, `setContextMenu`, `on`, `off`, `onClick`, `onChange`, `dispose`, plus dynamic property access via `ControlPropertyInspector` |
+| Menus, bars, tray, timer | `MainMenu`, `ContextMenu`, `MenuItem` (`shortcut` e.g. `"Ctrl+S"`, `addItem`, `addSeparator`, `onClick`), `ToolBar`, `ToolButton`, `StatusBar` (`addPanel`, `setPanelText`, `getPanelText`), `TrayIcon` (`toolTip`, `visible`, `setContextMenu`, `onClick`), `Timer` (`interval`, `enabled`, `start`, `stop`, `onTick`) |
+| Rich controls | `DataGrid` (`setColumns`, `setRows`, `addRow`, `getCell`, `setCell`, `sortBy`, `clearRows`), `CodeEditor` (`language`, `readOnly`, `showLineNumbers`, `showFolding`, `fontSize`, `lineCount`, `goToLine`, `selectSpan`), `TreeView` (`addRoot`, `clearNodes`, `selectedText`), `ListView` (`addColumn`, `addItem`, `clearItems`), `PaintBox` (`clear`, `fillRect`, `drawRect`, `fillRoundedRect`, `drawLine`, `fillEllipse`, `drawEllipse`, `drawText`), `SvgImage` (`loadSvg`, `loadFile`), `NumericUpDown`, `TrackBar`, `DateTimePicker` (`date`), `RichTextBox` |
+| `Observable` | Reactive value (`new ui.Observable(initial)` for string, integer, Boolean, or number) with `value`, `setSilent`, `notifyChanged`, `onChange`, `off`, `dispose` |
+
+```javascript
+import ui from "ui:native";
+
+const form = new ui.Form({ title: "Counter", width: 320, height: 160 });
+const stack = form.add(new ui.StackPanel({
+  dock: "fill", spacing: 8, padding: 12
+}));
+const lbl = stack.add(new ui.Label({ text: "Clicks: 0" }));
+const btn = stack.add(new ui.Button({ text: "Click", isDefault: true }));
+
+var n = 0;
+btn.onClick(async () => {
+  n = n + 1;
+  lbl.text = $"Clicks: {n}";
+});
+
+await ui.run(form);
 ```

@@ -1,0 +1,8 @@
+<Form Name="SettingsForm" Framework="multiplatform" Text="Settings" Width="460" Height="260">
+  <StackPanel Name="root" Dock="Fill" Spacing="10" Padding="16">
+    <Label Name="lblTitle" Text="Application Settings" />
+    <TextBox Name="txtUser" Text="{Bind userName, Mode=TwoWay}" PlaceholderText="Enter display name" />
+    <CheckBox Name="chkDark" Text="Dark Theme" Checked="{Bind darkMode, Mode=TwoWay}" />
+    <Button Name="btnSave" Text="Save" IsDefault="True" OnClick="onSaveClick" />
+  </StackPanel>
+</Form>

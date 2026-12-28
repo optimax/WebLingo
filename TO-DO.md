@@ -1,10 +1,10 @@
 # TO-DO WebLingo
 
-## [IDLE] Optional Native GUI Module (`ui:native`)
+## [DONE] Optional Native GUI Module (`ui:native`)
 
-The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. Its parts are the six tasks below.
+The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. All six parts below are complete on `main`.
 
-2026-12-28 (Gemini 4 Neon Medium): Parts 1–5 are complete on `main`; waits for Part 6 below.
+2026-12-28 (Gemini 4 Neon Medium): Parts 1–6 complete and verified on Windows x64 (`NativeUiTests` 10/10, `Architecture.Tests` 96/96, `Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification).
 
 ## [DONE] Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
 
@@ -26,9 +26,9 @@ The owner's approved direction (28 December 2026): build an optional native-only
 
 `Documents/weblingo-gui-proposal.md`, section 8, Part 5: implemented `Observable.wlg`, `Form.wlg`, and `WebLingoUiModule.ThemesAndMvvm.cs` exposing built-in and custom `ThemePalette` overrides (`ui.themes`, `ui.setTheme`, `ui.resetTheme`, `form.setTheme`), `ui.Observable` (`ObservableString`/`Int`/`Bool`/`Float` with async `onChange`), `ui.bind` (OneWay/TwoWay/OneTime/OneWayToSource), `form.bindModel` for `.nuiform` `{Bind ...}` expressions, and `form.bindHandlers` for `.nuiform` `On*` attributes; verified headlessly in `NativeUiTests.NativeUiPart5ThemesMvvmAndNuiformBindings` on Windows x64. Optional `NuiformGen --lang wlg` code generation belongs to sibling repository `../Native.UI` (never modified from here per `AGENTS.md`, section 2.2) and can be added there if desired.
 
-## Optional Native GUI Module (`ui:native`), Part 6: Cross-Platform Polish, macOS Thread-0 Hook, Installers, and Documentation
+## [DONE] Optional Native GUI Module (`ui:native`), Part 6: Cross-Platform Polish, macOS Thread-0 Hook, Installers, and Documentation
 
-`Documents/weblingo-gui-proposal.md`, section 8, Part 6: add the main-thread handoff hook in `WebLingoCommandThread` for macOS AppKit, package `ui/native.{dll,so,dylib}` into native WebLingo and MaxLingo distributions (Windows MSI/ZIP, Linux/macOS tarballs), add sample GUI scripts under `Examples.wlg/`, and document `ui:native` in `Documents/weblingo-standard-library-reference.md`.
+`Documents/weblingo-gui-proposal.md`, section 8, Part 6: added lock-free `WebLingoMainThreadLoop` in `WebLingo.Runtime` paired with thread-0 pumping in `WebLingoCommandThread` (`WebLingo.Cli`) and macOS thread-0 dispatch in `UiRuntime.TryStartRun`; fixed post-`Application.Run` teardown order in `UiRuntime` and engine-rebuild invalidation in `build-native.ps1 -Incremental`; wired optional `ui/native.{dll,so,dylib}` bundling into `Installers/Windows/{package-native,package-msi}.ps1`, `Installers/Linux/package-native.ps1`, and `Installers/macOS/package-native.ps1`; added GUI samples under `Examples.wlg/gui/` (`hello-ui.wlg`, `settings.nuiform`, `settings-app.wlg`, `README.md`); and documented `ui:native` in section 35 of `Documents/weblingo-standard-library-reference.md`. Verified on Windows x64 (`NativeUiTests` 10/10, `WebLingo.Architecture.Tests` 96/96, `WebLingo.Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification); not yet exercised on Linux, macOS, `win-x86`, or `win-arm64`.
 
 # END-OF-TO-DO
 

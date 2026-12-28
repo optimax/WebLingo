@@ -264,8 +264,10 @@ $engineArgs.Add("-o"); $engineArgs.Add($engineDll)
 $engineArgs.Add($globalUsingsFile)
 $engineArgs.Add($compilerSourcesGen)
 foreach ($s in (Get-ProjectSources $engineProjects)) { $engineArgs.Add($s) }
+$engineRebuilt = $false
 if (-not $Incremental -or -not (Test-Path $engineDll) -or -not (Test-Path $engineNlib)) {
     Invoke-Ncs "WebLingo.Engine" $engineArgs.ToArray()
+    $engineRebuilt = $true
 }
 Copy-Item -Force $engineDll (Join-Path $pubRoot $engineFileName)
 
@@ -315,7 +317,7 @@ foreach ($mod in $stdModules) {
         $modArgs.Add($gen)
     }
     foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
-    if (-not $Incremental -or -not (Test-Path $modDll)) {
+    if (-not $Incremental -or $engineRebuilt -or -not (Test-Path $modDll)) {
         Invoke-Ncs ("std-" + $mod.Stem) $modArgs.ToArray()
     }
     Copy-Item -Force $modDll (Join-Path $stdPubRoot $modFile)
@@ -338,7 +340,7 @@ if ($isWindowsTarget) {
         $modArgs.Add("-o"); $modArgs.Add($modDll)
         $modArgs.Add($globalUsingsFile)
         foreach ($s in (Get-ProjectSources @($mod.Project))) { $modArgs.Add($s) }
-        if (-not $Incremental -or -not (Test-Path $modDll)) {
+        if (-not $Incremental -or $engineRebuilt -or -not (Test-Path $modDll)) {
             Invoke-Ncs ("windows-" + [System.IO.Path]::GetFileNameWithoutExtension($mod.Dll)) $modArgs.ToArray()
         }
         Copy-Item -Force $modDll (Join-Path $winPubRoot $mod.Dll)

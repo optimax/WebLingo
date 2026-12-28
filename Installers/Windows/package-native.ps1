@@ -348,6 +348,12 @@ foreach ($winTarget in $winTargets) {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             Copy-Item -LiteralPath (Join-Path $pubDir $rel) -Destination $dst
         }
+        $optionalUiDll = Join-Path $pubDir 'ui\native.dll'
+        if (Test-Path -LiteralPath $optionalUiDll) {
+            $uiDst = Join-Path $runtime 'ui\native.dll'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $uiDst) | Out-Null
+            Copy-Item -LiteralPath $optionalUiDll -Destination $uiDst
+        }
 
         $editor = New-Item -ItemType Directory -Path (Join-Path $runtime 'VSCode') -Force
         Copy-Item -LiteralPath $vsixPath -Destination $editor.FullName

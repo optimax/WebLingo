@@ -1,0 +1,27 @@
+// Declarative .nuiform + MVVM example using ui:native (run with: weblingow settings-app.wlg)
+import ui from "ui:native";
+
+const form = ui.loadForm("settings.nuiform");
+const userName = new ui.Observable("Ada");
+const darkMode = new ui.Observable(false);
+
+darkMode.onChange((ev) => {
+  form.setTheme(darkMode.value ? "dark" : "light");
+});
+
+form.bindModel({
+  userName: userName,
+  darkMode: darkMode
+});
+
+form.bindHandlers({
+  onSaveClick: (ev) => {
+    const mode = darkMode.value ? "dark" : "light";
+    ui.info($"Saved profile for {userName.value} ({mode} theme).", "Settings");
+    form.close();
+  }
+});
+
+await ui.run(form);
+userName.dispose();
+darkMode.dispose();
