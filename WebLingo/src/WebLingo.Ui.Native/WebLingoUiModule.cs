@@ -68,6 +68,7 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
 
         RegisterMenusBarsAndTray(registry);
         RegisterRichControls(registry);
+        RegisterThemesAndMvvm(registry);
 
         registry.Function("run", 1, RunForm);
         registry.Function("exit", 0, ExitLoop);
@@ -381,6 +382,7 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
     {
         result = WebLingoValue.Null;
         UiForm? form = null;
+        NuiformMetadata? meta = null;
         string? parseErr = null;
         UiSession.RunOnUiThread(() =>
         {
@@ -388,6 +390,7 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
             try
             {
                 root = NuiformMarkup.Parse(xml);
+                meta = NuiformMetadata.Collect(root);
                 form = NuiformHydrator.HydrateForm(root, null);
             }
             catch (Exception ex)
@@ -404,6 +407,7 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
             error = Invalid($"Failed to parse .nuiform markup: {parseErr ?? "unknown error"}");
             return false;
         }
+        if (meta is not null) RecordFormMetadata(form, meta);
         return TryWrapControl(form, owns: true, heap, out result, out error);
     }
 
@@ -524,6 +528,8 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
             return _timerClass.TrySetHostObject(result, new UiHostHandle(foundTimer, ownsTarget: false), heap, out error);
         }
         if (TryWrapNonVisualPart3(found, heap, out result, out error)) return true;
+        if (error is not null) return false;
+        if (TryWrapNonVisualPart5(found, heap, out result, out error)) return true;
         if (error is not null) return false;
         result = WebLingoValue.Null;
         return true;
@@ -1055,19 +1061,8 @@ public sealed partial class WebLingoUiModule : IWebLingoNativeModule
     {
         result = WebLingoValue.Null;
         if (!TryGetForm(a[0], heap, out _, out var form, out error)) return false;
-        if (a[1].Kind != WebLingoValueKind.String)
-        {
-            error = new WebLingoArgument("setTheme", 0, 1, "the theme name", "\"light\" or \"dark\"").Wrong(a[1], heap);
-            return false;
-        }
-        var name = heap.GetString(a[1]).ToLowerInvariant();
-        if (name == "light") UiSession.RunOnUiThread(() => form.SetThemeOverride(ThemePalette.PlatformLight));
-        else if (name == "dark") UiSession.RunOnUiThread(() => form.SetThemeOverride(ThemePalette.PlatformDark));
-        else
-        {
-            error = Invalid($"Unknown theme '{name}'; expected \"light\" or \"dark\".");
-            return false;
-        }
+        if (!TryResolvePalette(a[1], heap, out var pal, out error)) return false;
+        UiSession.RunOnUiThread(() => form.SetThemeOverride(pal));
         return true;
     }
 

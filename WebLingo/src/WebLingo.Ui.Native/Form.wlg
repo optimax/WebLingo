@@ -1,0 +1,21 @@
+bindHandlers(controller) {
+  var bindings = this.__eventBindings();
+  var wired = 0;
+  for (var i = 0; i < bindings.length; i = i + 1) {
+    var b = bindings[i];
+    var ctrl = b["control"] == "" ? this : this.find(b["control"]);
+    if (ctrl == null) continue;
+    var name = b["handler"];
+    var fn = null;
+    if (controller is Map) {
+      if (controller.has(name)) fn = controller[name];
+    } else {
+      fn = controller[name];
+    }
+    if (fn != null) {
+      ctrl.on(b["event"], fn);
+      wired = wired + 1;
+    }
+  }
+  return wired;
+}

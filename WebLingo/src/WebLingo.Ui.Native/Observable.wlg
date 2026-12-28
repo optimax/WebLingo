@@ -1,0 +1,17 @@
+onChange(handler) {
+  var sub = this.__subscribeChange(handler);
+  if (sub != null) this.__pumpChange(handler, sub);
+  return this;
+}
+off() {
+  this.__unsubscribeChange();
+  return this;
+}
+async __pumpChange(handler, sub) {
+  var ev = await this.__nextChange(sub);
+  while (ev != null) {
+    var result = handler(ev);
+    if (result is Task) await result;
+    ev = await this.__nextChange(sub);
+  }
+}

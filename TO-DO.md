@@ -4,7 +4,7 @@
 
 The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. Its parts are the six tasks below.
 
-2026-12-28 (Gemini 4 Neon Medium): Parts 1–4 are complete on `main`; waits for Parts 5–6 below.
+2026-12-28 (Gemini 4 Neon Medium): Parts 1–5 are complete on `main`; waits for Part 6 below.
 
 ## [DONE] Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
 
@@ -22,9 +22,9 @@ The owner's approved direction (28 December 2026): build an optional native-only
 
 `Documents/weblingo-gui-proposal.md`, section 8, Part 4: implemented `WebLingoUiModule.RichControls.cs` exposing `DataGrid` (`DataTableSource`, sorting, cell get/set), `CodeEditor` (language highlighting, line numbers, folding, caret navigation), `TreeView`, `ListView`, `PaintBox` (retained Direct2D/Cairo/CoreGraphics command list), `SvgImage`, `NumericUpDown`, `TrackBar`, `DateTimePicker`, `RichTextBox`, plus first-class `TabControl`, `SplitContainer`, and `GridPanel` methods and rich-control events; verified headlessly in `NativeUiTests.NativeUiPart4RichControls` on Windows x64. Not yet exercised on Linux or macOS.
 
-## Optional Native GUI Module (`ui:native`), Part 5: Themes, MVVM Data Binding, and `NuiformGen --lang wlg`
+## [DONE] Optional Native GUI Module (`ui:native`), Part 5: Themes, MVVM Data Binding, and `NuiformGen --lang wlg`
 
-`Documents/weblingo-gui-proposal.md`, section 8, Part 5: expose theme palette overrides, `Observable*` wrappers, two-way `{Bind ...}` model binding, `form.bindHandlers(controller)` for `.nuiform` event attributes, and (in `../Native.UI`, under its own rules) optional `NuiformGen --lang wlg` typed code-behind generation.
+`Documents/weblingo-gui-proposal.md`, section 8, Part 5: implemented `Observable.wlg`, `Form.wlg`, and `WebLingoUiModule.ThemesAndMvvm.cs` exposing built-in and custom `ThemePalette` overrides (`ui.themes`, `ui.setTheme`, `ui.resetTheme`, `form.setTheme`), `ui.Observable` (`ObservableString`/`Int`/`Bool`/`Float` with async `onChange`), `ui.bind` (OneWay/TwoWay/OneTime/OneWayToSource), `form.bindModel` for `.nuiform` `{Bind ...}` expressions, and `form.bindHandlers` for `.nuiform` `On*` attributes; verified headlessly in `NativeUiTests.NativeUiPart5ThemesMvvmAndNuiformBindings` on Windows x64. Optional `NuiformGen --lang wlg` code generation belongs to sibling repository `../Native.UI` (never modified from here per `AGENTS.md`, section 2.2) and can be added there if desired.
 
 ## Optional Native GUI Module (`ui:native`), Part 6: Cross-Platform Polish, macOS Thread-0 Hook, Installers, and Documentation
 

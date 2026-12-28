@@ -315,6 +315,84 @@ public sealed class NativeUiTests
     }
 
     [NativeBinariesFact]
+    public void NativeUiPart5ThemesMvvmAndNuiformBindings()
+    {
+        if (!File.Exists(NativeUiDll)) return;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"weblingo-ui-part5-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var script = Path.Combine(tempDir, "test_mvvm.wlg");
+            File.WriteAllText(script, """
+                import ui from "ui:native";
+                import { writeLn } from "std:console";
+
+                const themes = ui.themes();
+                ui.setTheme("obsidian");
+
+                const xml = '<Form Name="ProfileForm" Framework="multiplatform" Text="Profile" Width="400" Height="220">' +
+                  '<StackPanel Name="root" Dock="Fill" Spacing="8" Padding="12">' +
+                    '<TextBox Name="txtName" Text="{Bind userName, Mode=TwoWay}" />' +
+                    '<CheckBox Name="chkDark" Text="Dark" Checked="{Bind darkMode, Mode=TwoWay}" />' +
+                    '<Button Name="btnSave" Text="Save" OnClick="onSaveClick" />' +
+                  '</StackPanel>' +
+                '</Form>';
+
+                const form = ui.parseForm(xml);
+                form.setTheme({ name: "Accent", isDark: true, accent: "#FF5500" });
+
+                const nameObs = new ui.Observable("Ada");
+                const darkObs = new ui.Observable(true);
+                var obsEvents = 0;
+                nameObs.onChange((ev) => { obsEvents = obsEvents + 1; });
+
+                const boundCount = form.bindModel({ userName: nameObs, darkMode: darkObs });
+                const txt = form.find("txtName");
+                const chk = form.find("chkDark");
+                const initSync = $"{txt.text}/{chk.checked}";
+
+                // Observable -> Control
+                nameObs.value = "Grace";
+                darkObs.value = false;
+                const afterObs = $"{txt.text}/{chk.checked}";
+
+                // Control -> Observable (two-way)
+                txt.text = "Alan";
+                chk.checked = true;
+                const afterCtrl = $"{nameObs.value}/{darkObs.value}";
+
+                // .nuiform OnClick handler auto-wiring
+                var savedName = "";
+                const wiredCount = form.bindHandlers({
+                  onSaveClick: (ev) => { savedName = nameObs.value; }
+                });
+                form.find("btnSave").performClick();
+                await delay(40);
+
+                const bmp = form.renderToBitmap();
+                ui.resetTheme();
+
+                writeLn($"themes={themes.length}|bound={boundCount}|wired={wiredCount}");
+                writeLn($"sync={initSync}->{afterObs}->{afterCtrl}|obsEv={obsEvents}|saved={savedName}|bmp={bmp["width"]}x{bmp["height"]}");
+                nameObs.dispose();
+                darkObs.dispose();
+                form.dispose();
+                """, new UTF8Encoding(false));
+
+            var run = RunProcess(NativeWeBlingo, [script], tempDir);
+            Assert.True(run.ExitCode == 0, $"weblingo exit {run.ExitCode}\nSTDOUT:\n{run.StdOut}\nSTDERR:\n{run.StdErr}");
+            var lines = run.StdOut.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("themes=13|bound=2|wired=1", lines);
+            Assert.Contains("sync=Ada/true->Grace/false->Alan/true|obsEv=2|saved=Alan|bmp=400x220", lines);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [NativeBinariesFact]
     public void NativeWaspRejectsUiNative()
     {
         if (!File.Exists(NativeWasp)) return;
