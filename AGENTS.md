@@ -30,7 +30,7 @@ Report to the user at least every five minutes, or they will think you hung. Run
 
 ## Sharing the Machine
 
-Never use more than 40% of the machine's logical processors, whatever you run: other agents and the user work on it too. With 32 of them (`NUMBER_OF_PROCESSORS` on Windows), that is 12. Count everything of yours that runs at once, subagents and background tasks included, and limit the parallelism of builds, tests and scripts to fit (`-m:N` for `dotnet build`, a test runner's limit of threads or workers), above all for long test suites.
+Never use more than 40% of the machine's logical processors, whatever you run: other agents and the user work on it too. With 32 of them (`NUMBER_OF_PROCESSORS` on Windows), that is 12. Count everything of yours that runs at once, subagents and background tasks included, and limit the parallelism of builds, tests and scripts to fit, above all for long test suites: `-m:N` for `dotnet build`, a test runner's limit of threads or workers, and for .NET programs `DOTNET_PROCESSOR_COUNT=N` in your environment, which is how many processors they then count.
 
 ## Claiming the Project
 
