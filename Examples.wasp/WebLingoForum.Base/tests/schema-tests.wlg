@@ -32,7 +32,8 @@ export class SchemaTests {
         var count = schema.create("sqlite").length;
         foreach (var provider in providers) {
             assertEqual(schema.create(provider).length, count);
-            assertEqual(schema.create(provider, 9).length, count);
+            assertEqual(schema.create(provider, 10).length, count - 2);
+            assertEqual(schema.create(provider, 9).length, count - 2);
         }
         var usersV10 = schema.create("mysql").find(s => s.startsWith("CREATE TABLE users "));
         assertContains(usersV10, "id VARCHAR(22) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, name VARCHAR(40) NOT NULL");
@@ -164,6 +165,49 @@ export class SchemaTests {
             var carol = await users.make(db, "Carol", "carol@example.com", "h3", now, now);
             assertEqual(users.isId(carol), true);
             assertEqual((await users.byId(db, carol))["name"], "Carol");
+        }
+    }
+
+    async testV10DatabaseUpgradesToV11WithDraftsTableOnAllProviders() {
+        foreach (var provider in providers) {
+            var stmts = schema.upgrade(provider, 10);
+            assertEqual(stmts.length, 2);
+            assertContains(stmts[0], "CREATE TABLE drafts (");
+            assertContains(stmts[0], "FOREIGN KEY (user_id) REFERENCES users (id)");
+            assertEqual(stmts[1], "CREATE INDEX drafts_user ON drafts (user_id, updated_at)");
+            // v9 -> v10 migration must not touch drafts (which is added at v11).
+            var v10 = "\n".join(schema.v10MigrationStatements(provider));
+            assertEqual(v10.contains("drafts"), false);
+        }
+        assertContains(schema.upgrade("sqlserver", 10)[0], "user_id NVARCHAR(22) COLLATE Latin1_General_BIN2 NOT NULL");
+        assertContains(schema.upgrade("mysql", 10)[0], "user_id VARCHAR(22) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL");
+        assertContains(schema.upgrade("postgresql", 10)[0], "user_id VARCHAR(22) NOT NULL");
+        assertContains(schema.upgrade("sqlite", 10)[0], "user_id TEXT NOT NULL");
+
+        using (var db = await Database.open("sqlite::memory:")) {
+            await db.execute("PRAGMA foreign_keys = ON");
+            foreach (var statement in schema.create("sqlite", 10)) {
+                await db.execute(statement);
+            }
+            await db.execute("INSERT INTO schema_version (version) VALUES (10)");
+            var now = DateTime.utc(2026, 12, 29, 12, 0);
+            var anna = await users.make(db, "Anna", "anna@example.com", "h1", now, now);
+            assertEqual(users.isId(anna), true);
+
+            await db.transaction(async () => {
+                foreach (var statement in schema.upgrade("sqlite", 10)) {
+                    await db.execute(statement);
+                }
+                await db.execute("UPDATE schema_version SET version = 11");
+            });
+            assertEqual(await schema.versionOf(db), 11);
+            await db.execute("""
+                INSERT INTO drafts (user_id, kind, board_id, topic_id, title, body, pinned, locked, created_at, updated_at)
+                VALUES (@user, 'topic', 1, NULL, 'Draft title', 'Draft body', 0, 0, @now, @now)
+                """, { user: anna, now: now });
+            assertDeepEqual(await db.query("PRAGMA foreign_key_check"), []);
+            var rows = await db.query("SELECT user_id, title FROM drafts");
+            assertDeepEqual([rows.length, rows[0]["user_id"], rows[0]["title"]], [1, anna, "Draft title"]);
         }
     }
 }

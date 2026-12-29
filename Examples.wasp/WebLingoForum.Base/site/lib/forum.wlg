@@ -11,6 +11,7 @@ import { load } from "./texts.wlg";
 import permissions from "./permissions.wlg";
 import { banOf } from "./moderation.wlg";
 import messages from "./messages.wlg";
+import drafts from "./drafts.wlg";
 import hooks from "./hooks.wlg";
 import { render } from "./markdown.wlg";
 import { isId } from "./users.wlg";
@@ -22,8 +23,9 @@ export class Forum {
         this.user = user;
         this.permissions = can;
         this.zone = user?["time_zone"] ?? values["timeZone"];
-        // How many private messages are new to the member.
+        // How many private messages are new to the member, and how many drafts they have saved.
         this.unread = 0;
+        this.drafts = 0;
         this.kept = {};
         // Its plugins' hooks (section 3.8), none until begin loads them.
         this.hooks = new hooks.Hooks([]);
@@ -74,14 +76,23 @@ export async function begin(request) {
         var user = null;
         var can = null;
         var unread = 0;
+        var draftCount = 0;
         using (var db = await open()) {
             values = await settings.load(db);
             user = await signedIn(db, request);
             can = await permissions.of(db, user?["id"], values["offlineBoards"]);
             unread = user == null ? 0 : await messages.unread(db, user["id"]);
+            if (user != null) {
+                try {
+                    draftCount = await drafts.countOf(db, user["id"]);
+                } catch (DatabaseError e) {
+                    // Database not upgraded to schema version 11 yet.
+                }
+            }
         }
         current = new Forum(values, await load(user?["language"] ?? values["language"]), user, can);
         current.unread = unread;
+        current.drafts = draftCount;
         current.hooks = await hooks.load();
     }
     return current;

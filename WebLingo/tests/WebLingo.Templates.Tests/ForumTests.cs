@@ -137,10 +137,10 @@ public sealed class ForumTests
         {
             var forum1 = Path.Combine(copy, "WebLingoForum");
             var forum2 = Path.Combine(copy, "WebLingoForum2");
-            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'forum' on sqlite, version 10, with its administrator Anna.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'forum' on sqlite, version 11, with its administrator Anna.\n", ""),
                 Run("run", Path.Combine(forum1, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
                     "uploads=" + Path.Combine(forum1, "data", "uploads")));
-            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'forum' on sqlite, version 10, with its administrator Anna.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'forum' on sqlite, version 11, with its administrator Anna.\n", ""),
                 Run("run", Path.Combine(forum2, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
                     "uploads=" + Path.Combine(forum2, "data", "uploads")));
 
@@ -210,6 +210,22 @@ public sealed class ForumTests
                 Assert.Contains("<p>Launch ready \U0001F680 \u2728</p>", body);
                 Assert.DoesNotContain("Launch ready", (await browser1.Get("/topic?id=1")).Item2);
 
+                // Drafts work seamlessly in Forum 2 with its dark sidebar navigation and plugin shortcodes.
+                (status, body, at) = await anna.Post("/post/reply?topic=1", ("body", "Drafted note :rocket:"), ("action", "draft"));
+                Assert.True(status == HttpStatusCode.OK && at.StartsWith("/drafts/edit?id=", StringComparison.Ordinal), at + "\n" + body);
+                Assert.Contains("<aside class=\"f2-rail\"", body);
+                Assert.Contains("Drafts (1)</a>", body);
+                var f2DraftId = Regex.Match(at, "id=(\\d+)").Groups[1].Value;
+                (status, body) = await anna.Get("/drafts");
+                Assert.Equal(HttpStatusCode.OK, status);
+                Assert.Contains("<aside class=\"f2-rail\"", body);
+                Assert.Contains("Drafted note :rocket:", body);
+                (status, body, at) = await anna.Post($"/drafts/edit?id={f2DraftId}", ("body", "Published note :spark:"), ("action", "post"));
+                Assert.True(status == HttpStatusCode.OK && at.StartsWith("/topic?id=1", StringComparison.Ordinal), at + "\n" + body);
+                Assert.Contains("<p>Published note \u2728</p>", body);
+                Assert.DoesNotContain(" · Edited ", body);
+                Assert.Contains(">Drafts</a>", (await anna.Get("/")).Item2);
+
                 // A forum whose wasp.config names no mail server, as Forum 2's: a newcomer is told their mail could not be
                 // sent, and not that it was; signing in before confirming, the same.
                 using var newcomer = new Browser(address2);
@@ -277,9 +293,9 @@ public sealed class ForumTests
             var setup = Path.Combine(forum, "setup", "setup.wlg");
             // Its members' files' folder made by setup.wlg, given as a path of its own, the tests' folder being no forum's.
             var uploads = "uploads=" + Path.Combine(forum, "data", "uploads");
-            Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 10, with its administrator Anna.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 11, with its administrator Anna.\n", ""),
                 Run("run", setup, "name=Anna", "email=anna@example.com", "password=correct-horse", uploads));
-            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 10 already: nothing to do.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 11 already: nothing to do.\n", ""),
                 Run("run", setup, uploads));
             Assert.True(Directory.Exists(Path.Combine(forum, "data", "uploads")));
 
@@ -409,6 +425,7 @@ public sealed class ForumTests
                     await BoardOffLineAsync(address, anna, bob);
                     await AdministratorsMailAsync(address, smtp, anna, bob, bobId);
                     await SignUpAgainAsync(address, smtp, anna);
+                    await DraftsAsync(address, anna, bob);
                 }
             }
             finally
@@ -1405,9 +1422,10 @@ public sealed class ForumTests
     }
 
     /// <summary>
-    /// Upgrading an existing v9 SQLite forum database to v10 through <c>setup.wlg</c>: existing users, groups, topics,
-    /// posts and uploaded avatars are preserved under new 22-character Base-62 GUID user ids, legacy integer sessions are
-    /// safely treated as signed out, and legacy integer member/avatar URLs return 404.
+    /// Upgrading an existing v9 SQLite forum database to v11 through <c>setup.wlg</c>: existing users, groups, topics,
+    /// posts and uploaded avatars are preserved under new 22-character Base-62 GUID user ids, the v11 <c>drafts</c>
+    /// table is added cleanly with a matching Base-62 <c>user_id</c> foreign key, legacy integer sessions are safely
+    /// treated as signed out, and legacy integer member/avatar URLs return 404.
     /// </summary>
     [Fact]
     public async Task AV9DatabaseIsUpgradedToV10WithExistingData()
@@ -1468,9 +1486,9 @@ public sealed class ForumTests
 
             var setup = Path.Combine(forum, "setup", "setup.wlg");
             var uploads = "uploads=" + uploadsDir;
-            Assert.Equal((WebLingoCommandLine.Success, "Upgraded the forum's database 'forum' on sqlite from version 9 to 10.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "Upgraded the forum's database 'forum' on sqlite from version 9 to 11.\n", ""),
                 Run("run", setup, uploads));
-            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 10 already: nothing to do.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 11 already: nothing to do.\n", ""),
                 Run("run", setup, uploads));
 
             var server = WebLingoWaspServer.Create(Path.Combine(forum, "site"), 0, new Dictionary<string, string>(), out var error, out _);
@@ -1523,6 +1541,11 @@ public sealed class ForumTests
                 Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/members/member?id=1")).Item1);
                 Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/admin/member?id=2")).Item1);
                 Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/avatar?id=2")).Item1);
+
+                // Drafts work immediately after upgrading v9 -> v11 with the new Base-62 user id.
+                (status, body, at) = await anna.Post("/post/reply?topic=1", ("body", "Post-upgrade draft."), ("action", "draft"));
+                Assert.True(status == HttpStatusCode.OK && at.StartsWith("/drafts/edit?id=", StringComparison.Ordinal), at + "\n" + body);
+                Assert.Contains("Drafts (1)</a>", body);
             }
             finally
             {
@@ -1534,6 +1557,172 @@ public sealed class ForumTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             Directory.Delete(copy, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// Upgrading an existing v10 SQLite forum database (already using Base-62 GUID user ids) to v11 through
+    /// <c>setup.wlg</c>: adds the <c>drafts</c> table without running <c>upgradeToV10</c>, preserves existing Base-62
+    /// user ids and posts, and lets members save and post drafts immediately.
+    /// </summary>
+    [Fact]
+    public async Task AV10DatabaseIsUpgradedToV11WithDrafts()
+    {
+        var copy = CopyForum();
+        var forum = Path.Combine(copy, "WebLingoForum");
+        try
+        {
+            var uploadsDir = Path.Combine(forum, "data", "uploads");
+            Directory.CreateDirectory(uploadsDir);
+            var seed = Path.Combine(forum, "setup", "seed-v10.wlg");
+            File.WriteAllText(seed, """
+                import { Database } from "std:db";
+                import { DateTime } from "std:datetime";
+                import schema from "../../WebLingoForum.Base/site/lib/schema.wlg";
+                import users from "../../WebLingoForum.Base/site/lib/users.wlg";
+                import permissions from "../../WebLingoForum.Base/site/lib/permissions.wlg";
+                import search from "../../WebLingoForum.Base/site/lib/search.wlg";
+                using (var db = await Database.open("forum")) {
+                    foreach (var stmt in schema.create(db.provider, 10)) {
+                        await db.execute(stmt);
+                    }
+                    await db.execute("INSERT INTO schema_version (version) VALUES (10)");
+                    var now = DateTime.utc(2026, 12, 29, 10, 0);
+                    await db.execute("INSERT INTO member_groups (id, name, kind) VALUES (1, 'Guests', 'guests'), (2, 'Members', 'members'), (3, 'Moderators', 'moderators'), (4, 'Administrators', 'administrators')");
+                    var anna = await users.make(db, "Anna", "anna@example.com", await users.hash("correct-horse"), now, now);
+                    await users.join(db, anna, "members");
+                    await users.join(db, anna, "administrators");
+                    await db.execute("INSERT INTO categories (id, name, sort_order) VALUES (1, 'General', 1)");
+                    await db.execute("INSERT INTO boards (id, category_id, name, description, sort_order, topic_count, post_count, last_post_id) VALUES (1, 1, 'Welcome', 'v10 board.', 1, 1, 1, 1)");
+                    await permissions.giveDefaults(db, 1);
+                    await db.execute("INSERT INTO topics (id, board_id, user_id, title, created_at, post_count, view_count, last_post_id, last_post_at, pinned, locked, deleted) VALUES (1, 1, @u, 'Existing v10 topic', @now, 1, 0, 1, @now, 0, 0, 0)", { u: anna, now: now });
+                    await db.execute("INSERT INTO posts (id, topic_id, user_id, body, created_at, edited_at, edited_by, deleted) VALUES (1, 1, @u, 'From Anna in v10.', @now, NULL, NULL, 0)", { u: anna, now: now });
+                    await search.indexAll(db);
+                }
+                """);
+            Assert.Equal((WebLingoCommandLine.Success, "", ""), Run("run", seed));
+
+            var setup = Path.Combine(forum, "setup", "setup.wlg");
+            var uploads = "uploads=" + uploadsDir;
+            Assert.Equal((WebLingoCommandLine.Success, "Upgraded the forum's database 'forum' on sqlite from version 10 to 11.\n", ""),
+                Run("run", setup, uploads));
+            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 11 already: nothing to do.\n", ""),
+                Run("run", setup, uploads));
+
+            var server = WebLingoWaspServer.Create(Path.Combine(forum, "site"), 0, new Dictionary<string, string>(), out var error, out _);
+            Assert.True(server is not null, error);
+            await server.StartAsync();
+            try
+            {
+                var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+                using var anna = new Browser(address);
+                var (status, body, at) = await anna.Post("/account/sign-in", ("name", "Anna"), ("password", "correct-horse"));
+                Assert.Equal((HttpStatusCode.OK, "/"), (status, at));
+                (status, body, at) = await anna.Post("/post/reply?topic=1", ("body", "Saved after v10->v11 upgrade."), ("action", "draft"));
+                Assert.True(status == HttpStatusCode.OK && at.StartsWith("/drafts/edit?id=", StringComparison.Ordinal), at + "\n" + body);
+                Assert.Contains("Drafts (1)</a>", body);
+            }
+            finally
+            {
+                await server.StopAsync();
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(copy, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Drafts: saved topics and replies are visible only to their author in <c>/drafts</c>, never shown on boards or in
+    /// search, can be edited repeatedly without marking the eventual post as edited, can be deleted, and when posted take
+    /// the posting timestamp with no edit mark until edited after posting.
+    /// </summary>
+    private static async Task DraftsAsync(string address, Browser anna, Browser bob)
+    {
+        using var guest = new Browser(address);
+        var (_, _, guestAt) = await guest.Visit("/drafts");
+        Assert.EndsWith("/account/sign-in?back=/drafts", guestAt);
+        Assert.DoesNotContain("href=\"/drafts\"", (await guest.Get("/")).Item2);
+
+        // Anna starts with no drafts.
+        var (status, body) = await anna.Get("/drafts");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("You have no drafts.", body);
+        Assert.Contains("href=\"/drafts\">Drafts</a>", body);
+
+        // Empty draft is refused cleanly.
+        (status, body, _) = await anna.Post("/post/new?board=1", ("title", ""), ("body", ""), ("action", "draft"));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("Write a title or some text before saving a draft.", body);
+
+        // Anna saves a partial new-topic draft (title only, body empty), then edits it twice.
+        (status, body, var at) = await anna.Post("/post/new?board=1", ("title", "Unfinished Draft Topic"), ("body", ""), ("action", "draft"));
+        Assert.True(status == HttpStatusCode.OK && at.StartsWith("/drafts/edit?id=", StringComparison.Ordinal) && at.EndsWith("&saved=1", StringComparison.Ordinal), at + "\n" + body);
+        Assert.Contains("Your draft is saved.", body);
+        Assert.Contains("Drafts (1)</a>", body);
+        var topicDraftId = Regex.Match(at, "id=(\\d+)").Groups[1].Value;
+
+        (status, body, at) = await anna.Post($"/drafts/edit?id={topicDraftId}", ("title", "Draft Topic v2"), ("body", "First draft text."), ("action", "draft"));
+        Assert.Equal((HttpStatusCode.OK, $"/drafts/edit?id={topicDraftId}&saved=1"), (status, at));
+        Assert.Contains("Your draft is saved.", body);
+
+        // Anna also saves a reply draft on topic 32.
+        (status, body, at) = await anna.Post("/post/reply?topic=32", ("body", "Unposted reply draft zephyrword."), ("action", "draft"));
+        Assert.True(status == HttpStatusCode.OK && at.StartsWith("/drafts/edit?id=", StringComparison.Ordinal), at + "\n" + body);
+        var replyDraftId = Regex.Match(at, "id=(\\d+)").Groups[1].Value;
+
+        // Anna sees both drafts in one place (/drafts) and header shows Drafts (2).
+        (status, body) = await anna.Get("/drafts");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("Drafts (2)</a>", body);
+        Assert.Contains("Draft Topic v2", body);
+        Assert.Contains("Unposted reply draft zephyrword.", body);
+
+        // Neither draft appears on the board, in topic 32, or in search.
+        Assert.DoesNotContain("Draft Topic v2", (await bob.Get("/board?id=1")).Item2);
+        Assert.DoesNotContain("zephyrword", (await bob.Get("/topic?id=32")).Item2);
+        var searchDraft = (await bob.Get("/search?q=zephyrword")).Item2;
+        Assert.Contains("No post has all of those words.", searchDraft);
+        Assert.DoesNotContain("Unposted reply draft", searchDraft);
+
+        // Strict privacy: Bob sees 0 drafts on /drafts and gets 404 on Anna's draft edit and delete URLs.
+        (status, body) = await bob.Get("/drafts");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("You have no drafts.", body);
+        Assert.DoesNotContain("Draft Topic v2", body);
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.Get($"/drafts/edit?id={topicDraftId}")).Item1);
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.Get($"/drafts/delete?id={topicDraftId}")).Item1);
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.Get($"/drafts/edit?id={replyDraftId}")).Item1);
+
+        // Anna edits and posts the topic draft -> published with no "Edited" marker, and draft is removed.
+        (status, body, at) = await anna.Post($"/drafts/edit?id={topicDraftId}",
+            ("title", "Final Draft Topic"), ("body", "Published body from draft."), ("action", "post"));
+        Assert.True(status == HttpStatusCode.OK && at.StartsWith("/topic?id=", StringComparison.Ordinal), at + "\n" + body);
+        Assert.Contains("<h1>Final Draft Topic</h1>", body);
+        Assert.Contains("<p>Published body from draft.</p>", body);
+        Assert.DoesNotContain(" · Edited ", body);
+        Assert.Contains("Drafts (1)</a>", body);
+        Assert.Equal(HttpStatusCode.NotFound, (await anna.Get($"/drafts/edit?id={topicDraftId}")).Item1);
+
+        // Editing the now-posted message DOES mark it as edited.
+        var postedId = Regex.Match(body, "href=\"/post/edit\\?id=(\\d+)\"").Groups[1].Value;
+        (status, body, _) = await anna.Post($"/post/edit?id={postedId}",
+            ("title", "Final Draft Topic"), ("body", "Edited after posting."), ("action", "post"));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("<p>Edited after posting.</p>", body);
+        Assert.Contains(" · Edited ", body);
+
+        // Anna deletes the remaining reply draft via /drafts/delete.
+        (status, body) = await anna.Get($"/drafts/delete?id={replyDraftId}");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("Delete this draft?", body);
+        Assert.Contains("Unposted reply draft zephyrword.", body);
+        (status, body, at) = await anna.Post($"/drafts/delete?id={replyDraftId}");
+        Assert.Equal((HttpStatusCode.OK, "/drafts"), (status, at));
+        Assert.Contains("You have no drafts.", body);
+        Assert.Contains("href=\"/drafts\">Drafts</a>", body);
+        Assert.DoesNotContain("zephyrword", (await anna.Get("/topic?id=32")).Item2);
     }
 
     private static (int, string, string) Run(params string[] arguments)

@@ -9,5 +9,5 @@
 <% await renderComponent("/components/problems.wasp", { site: site, problems: view.problems }); %>
 <% await renderComponent("/components/post-form.wasp", { site: site, token: request.csrfToken, action: view.action, values: view.values,
                                                         submit: site.t("post.start"), titled: true, preview: view.preview, files: view.files,
-                                                        moderation: view.moderation }); %>
+                                                        moderation: view.moderation, draft: site.t("draft.save") }); %>
 <% } %>

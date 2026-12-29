@@ -21,6 +21,7 @@
     <span class="f2-nav-divider" aria-hidden="true"></span>
     <a class="f2-nav-item" href="/members"><%= site.t("nav.members") %></a>
     <a class="f2-nav-item" href="/messages"><%= site.unread == 0 ? site.t("nav.messages") : site.f("nav.messagesNew", { count: site.unread }) %></a>
+    <a class="f2-nav-item" href="/drafts"><%= site.drafts == 0 ? site.t("nav.drafts") : site.f("nav.draftsCount", { count: site.drafts }) %></a>
     <a class="f2-nav-item" href="/account/profile"><%= site.t("nav.profile") %></a>
 <% if (site.permissions.moderates()) { %>
     <a class="f2-nav-item" href="/mod/reports"><%= site.t("nav.moderation") %></a>

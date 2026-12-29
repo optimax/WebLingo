@@ -66,7 +66,8 @@
 <section id="reply">
   <h2 class="plain"><%= site.t("topic.yourReply") %></h2>
 <% await renderComponent("/components/post-form.wasp", { site: site, token: request.csrfToken, action: $"/post/reply?topic={topic['id']}",
-                                                        values: { title: "", body: "" }, submit: site.t("post.send"), files: view.files }); %>
+                                                        values: { title: "", body: "" }, submit: site.t("post.send"), files: view.files,
+                                                        draft: site.t("draft.save") }); %>
 </section>
 <% } %>
 <% } %>

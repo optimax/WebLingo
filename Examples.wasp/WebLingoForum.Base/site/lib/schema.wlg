@@ -7,8 +7,9 @@ import { newId } from "./users.wlg";
 // The schema's version, which the table schema_version holds: 1, the forum's first part's; 2, its members' tokens and
 // failed sign-ins; 3, what each member has read, and the topics they watch; 4, each board's permissions for each group,
 // bans, reports and the moderation log; 5, private messages; 6, the search's index; 7, members' uploaded files; 8, failed
-// sign-ins by the address they came from; 9, the mail the forum sent; 10, members' ids as 22-character Base-62 GUIDs.
-export const version = 10;
+// sign-ins by the address they came from; 9, the mail the forum sent; 10, members' ids as 22-character Base-62 GUIDs;
+// 11, members' saved drafts.
+export const version = 11;
 
 function id() { return { name: "id", type: "id", nullable: false }; }
 function userId(name) { return { name: name, type: "userId", nullable: false }; }
@@ -129,7 +130,15 @@ export const tables = [
     { name: "mail_sent", since: 9, columns: [
         id(), string("to_address", 254), optional(userId("user_id")), string("kind", 20), string("subject", 300),
         optional(userId("written_by")), boolean("sent"), optional(string("failure", 500)), date("created_at")],
-      indexes: [{ name: "mail_sent_time", columns: ["created_at"], unique: false }] }
+      indexes: [{ name: "mail_sent_time", columns: ["created_at"], unique: false }] },
+    // A member's saved draft, not posted yet: either a new topic on a board or a reply to a topic, visible only to its
+    // author. Posting creates a normal post at the time of posting, with no edit mark, and removes the draft.
+    { name: "drafts", since: 11, columns: [
+        id(), userId("user_id"), string("kind", 20), optional(integer("board_id")), optional(integer("topic_id")),
+        optional(string("title", 200)), text("body"), boolean("pinned"), boolean("locked"),
+        date("created_at"), date("updated_at")],
+      references: { "user_id": "users" },
+      indexes: [{ name: "drafts_user", columns: ["user_id", "updated_at"], unique: false }] }
 ];
 
 // The schema's version that added a table.
@@ -221,6 +230,9 @@ function userMigrationParts() {
     var userForeignKeys = [];
     var userIndexes = [];
     foreach (var table in tables) {
+        if (sinceOf(table) > 10) {
+            continue;
+        }
         var userCols = table["columns"].filter(col => col["type"] == "userId");
         if (userCols.length == 0) {
             continue;

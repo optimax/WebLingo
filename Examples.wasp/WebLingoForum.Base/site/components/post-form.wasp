@@ -1,4 +1,4 @@
-<% param site; param token; param action; param values; param submit; param titled = false; param preview = null; param files = null; param moderation = null; %>
+<% param site; param token; param action; param values; param submit; param titled = false; param preview = null; param files = null; param moderation = null; param draft = null; param deleteLink = null; %>
 <% if (preview != null) { %>
 <section class="preview">
   <h2 class="plain"><%= site.t("post.preview") %></h2>
@@ -31,6 +31,12 @@
 <% } %>
   <div class="buttons">
     <button name="action" value="post"><%= submit %></button>
-    <button name="action" value="preview" class="secondary"><%= site.t("post.preview") %></button>
+<% if (draft != null) { %>
+    <button name="action" value="draft" class="secondary" formnovalidate><%= draft %></button>
+<% } %>
+    <button name="action" value="preview" class="secondary" formnovalidate><%= site.t("post.preview") %></button>
+<% if (deleteLink != null) { %>
+    <a href="<%= deleteLink %>"><%= site.t("draft.delete") %></a>
+<% } %>
   </div>
 </form>

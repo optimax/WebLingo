@@ -151,6 +151,7 @@ body.f2-body {
 .f2-rail[data-path="/guidelines"] .f2-nav-item[href="/guidelines"],
 .f2-rail[data-path^="/members"] .f2-nav-item[href="/members"],
 .f2-rail[data-path^="/messages"] .f2-nav-item[href="/messages"],
+.f2-rail[data-path^="/drafts"] .f2-nav-item[href="/drafts"],
 .f2-rail[data-path^="/account/profile"] .f2-nav-item[href="/account/profile"],
 .f2-rail[data-path^="/mod/"] .f2-nav-item[href="/mod/reports"],
 .f2-rail[data-path^="/admin"] .f2-nav-item[href="/admin"] {

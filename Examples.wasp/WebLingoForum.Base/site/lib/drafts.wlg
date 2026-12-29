@@ -1,0 +1,111 @@
+// Members' saved drafts (Documents/weblingo-forum.md, section 2, "Topics and posts"): a new topic or a reply saved
+// before it is posted, seen, edited, posted and deleted by its author alone. Editing a draft changes only its own
+// updated_at; posting creates a normal topic or reply at the time of posting with edited_at null, then removes the draft.
+
+import { insert, page } from "./sql.wlg";
+import posts from "./posts.wlg";
+
+// What is wrong with a draft's title and text, each a text's name: a topic draft needs at least a title or some text,
+// a reply draft needs some text, and neither may exceed a post's length limits.
+export function problems(kind, title, body) {
+    var found = [];
+    if (kind == "topic") {
+        if (title == "" && body == "") {
+            found.push("draft.empty");
+        }
+        if (title.length > posts.longestTitle) {
+            found.push("post.titleTooLong");
+        }
+    } else if (body == "") {
+        found.push("draft.empty");
+    }
+    if (body.length > posts.longestPost) {
+        found.push("post.tooLong");
+    }
+    return found;
+}
+
+// How many drafts a member has saved.
+export async function countOf(db, user) {
+    return (await db.query("SELECT COUNT(*) AS n FROM drafts WHERE user_id = @user", { user: user }))[0]["n"];
+}
+
+// A page of a member's drafts, the most recently saved first, each with its target board's or topic's current details
+// (null where the board was removed or the topic does not exist).
+export async function list(db, user, skip, count) {
+    return await db.query($"""
+        SELECT d.id, d.user_id, d.kind, d.board_id, d.topic_id, d.title, d.body, d.pinned, d.locked,
+               d.created_at, d.updated_at,
+               b.name AS board_name,
+               t.title AS topic_title, t.board_id AS topic_board_id, t.locked AS topic_locked, t.deleted AS topic_deleted,
+               tb.name AS topic_board_name
+        FROM drafts d
+        LEFT JOIN boards b ON b.id = d.board_id
+        LEFT JOIN topics t ON t.id = d.topic_id
+        LEFT JOIN boards tb ON tb.id = t.board_id
+        WHERE d.user_id = @user
+        ORDER BY d.updated_at DESC, d.id DESC
+        {page(db.provider)}
+        """, { user: user, skip: skip, count: count });
+}
+
+// One of a member's drafts, by its id, or null where there is none of that id or it is another member's.
+export async function one(db, id, user) {
+    if (id == null || user == null) {
+        return null;
+    }
+    var rows = await db.query("""
+        SELECT d.id, d.user_id, d.kind, d.board_id, d.topic_id, d.title, d.body, d.pinned, d.locked,
+               d.created_at, d.updated_at,
+               b.name AS board_name,
+               t.title AS topic_title, t.board_id AS topic_board_id, t.locked AS topic_locked, t.deleted AS topic_deleted,
+               tb.name AS topic_board_name
+        FROM drafts d
+        LEFT JOIN boards b ON b.id = d.board_id
+        LEFT JOIN topics t ON t.id = d.topic_id
+        LEFT JOIN boards tb ON tb.id = t.board_id
+        WHERE d.id = @id AND d.user_id = @user
+        """, { id: id, user: user });
+    return rows.length == 0 ? null : rows[0];
+}
+
+// Saves a new topic draft on a board, at a time; gives its id.
+export async function saveTopic(db, user, board, title, body, pinned, locked, now) {
+    return await insert(db, "drafts", {
+        user_id: user, kind: "topic", board_id: board, topic_id: null, title: title, body: body,
+        pinned: pinned == true, locked: locked == true, created_at: now, updated_at: now
+    });
+}
+
+// Saves a new reply draft for a topic, at a time; gives its id.
+export async function saveReply(db, user, topic, board, body, now) {
+    return await insert(db, "drafts", {
+        user_id: user, kind: "reply", board_id: board, topic_id: topic, title: null, body: body,
+        pinned: false, locked: false, created_at: now, updated_at: now
+    });
+}
+
+// Updates a member's existing draft, at a time; gives whether it existed and belonged to them.
+export async function update(db, id, user, title, body, pinned, locked, now) {
+    return await db.execute("""
+        UPDATE drafts SET title = @title, body = @body, pinned = @pinned, locked = @locked, updated_at = @now
+        WHERE id = @id AND user_id = @user
+        """, { id: id, user: user, title: title, body: body, pinned: pinned == true, locked: locked == true, now: now }) == 1;
+}
+
+// Deletes a member's draft; gives whether it existed and belonged to them.
+export async function remove(db, id, user) {
+    return await db.execute("DELETE FROM drafts WHERE id = @id AND user_id = @user", { id: id, user: user }) == 1;
+}
+
+// A short one-line excerpt of a draft's Markdown text for the drafts list.
+export function snippetOf(body, limit = 160) {
+    var clean = (body ?? "").replace("\r", " ").replace("\n", " ").replace("\t", " ").trim();
+    while (clean.contains("  ")) {
+        clean = clean.replace("  ", " ");
+    }
+    if (clean.length <= limit) {
+        return clean;
+    }
+    return clean.slice(0, limit).trimEnd() + "…";
+}

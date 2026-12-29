@@ -24,6 +24,7 @@
 <% } %>
 <% if (site.user != null) { %>
       <a href="/messages"><%= site.unread == 0 ? site.t("nav.messages") : site.f("nav.messagesNew", { count: site.unread }) %></a>
+      <a href="/drafts"><%= site.drafts == 0 ? site.t("nav.drafts") : site.f("nav.draftsCount", { count: site.drafts }) %></a>
       <a href="/account/profile"><%= site.t("nav.profile") %></a>
 <% if (site.permissions.moderates()) { %>
       <a href="/mod/reports"><%= site.t("nav.moderation") %></a>

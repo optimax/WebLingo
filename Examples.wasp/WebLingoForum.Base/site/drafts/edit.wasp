@@ -1,0 +1,21 @@
+<% param request; param response; import { editDraftPage } from "/lib/writing.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await editDraftPage(request, response)).title, crumbs: (await editDraftPage(request, response)).crumbs }; %>
+<% var view = await editDraftPage(request, response); var site = view.site; %>
+<% if (view.refused != null) { %>
+<h1><%= view.title %></h1>
+<p class="notice"><%= site.t(view.refused) %></p>
+<% } else if (site.user != null && !view.done) { %>
+<h1><%= view.title %></h1>
+<p class="note draft-context"><% if (view.titled) { %><% if (view.board != null) { %><%= site.t("draft.kindTopic") %> · <a href="/board?id=<%= view.board["id"] %>"><%= view.board["name"] %></a><% } else { %><%= site.t("draft.boardGone") %><% } %><% } else { %><% if (view.topic != null) { %><%= site.t("draft.kindReply") %> · <a href="/topic?id=<%= view.topic["id"] %>"><%= view.topic["title"] %></a><% } else { %><%= site.t("draft.topicGone") %><% } %><% } %> · <%= site.f("draft.savedAt", { time: site.time(view.draft["updated_at"]) }) %></p>
+<% if (view.saved) { %>
+<p class="notice"><%= site.t("draft.savedNotice") %> <a href="/drafts"><%= site.t("draft.all") %></a>.</p>
+<% } %>
+<% if (view.postBlocker != null && !view.problems.contains(view.postBlocker)) { %>
+<p class="notice"><%= site.t(view.postBlocker) %></p>
+<% } %>
+<% await renderComponent("/components/problems.wasp", { site: site, problems: view.problems }); %>
+<% await renderComponent("/components/post-form.wasp", { site: site, token: request.csrfToken, action: view.action, values: view.values,
+                                                        submit: site.t(view.titled ? "post.start" : "post.send"), titled: view.titled,
+                                                        preview: view.preview, files: view.files, moderation: view.moderation,
+                                                        draft: site.t("draft.save"), deleteLink: view.deleteLink }); %>
+<% } %>

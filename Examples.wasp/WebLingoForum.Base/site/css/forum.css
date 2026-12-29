@@ -127,6 +127,7 @@ header.site nav a:focus-visible, header.site nav button.link:focus-visible { out
 header.site[data-path="/search"] nav a[href="/search"],
 header.site[data-path^="/members"] nav a[href="/members"],
 header.site[data-path^="/messages"] nav a[href="/messages"],
+header.site[data-path^="/drafts"] nav a[href="/drafts"],
 header.site[data-path^="/account/"] nav a[href="/account/profile"],
 header.site[data-path^="/account/sign-in"] nav a[href^="/account/sign-in"],
 header.site[data-path^="/account/sign-up"] nav a[href="/account/sign-up"],
@@ -134,11 +135,12 @@ header.site[data-path^="/mod/"] nav a[href="/mod/reports"],
 header.site[data-path^="/admin"] nav a[href="/admin"] { background: color-mix(in srgb, var(--accent-text) 24%, transparent); font-weight: 600; opacity: 1; }
 header.site nav a[href^="/members/member"] { font-weight: 600; opacity: 1; background: color-mix(in srgb, var(--accent) 78%, #000); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 22%, transparent); }
 header.site nav a[href^="/members/member"]:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
-header.site nav :is(a[href="/search"], a[href="/members"], a[href^="/members/member"], a[href="/messages"], a[href="/account/profile"], a[href="/mod/reports"], a[href="/admin"], button.link, a[href^="/account/sign-in"], a[href="/account/sign-up"])::before { content: ""; width: 1.05em; height: 1.05em; flex-shrink: 0; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+header.site nav :is(a[href="/search"], a[href="/members"], a[href^="/members/member"], a[href="/messages"], a[href="/drafts"], a[href="/account/profile"], a[href="/mod/reports"], a[href="/admin"], button.link, a[href^="/account/sign-in"], a[href="/account/sign-up"])::before { content: ""; width: 1.05em; height: 1.05em; flex-shrink: 0; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 header.site nav a[href="/search"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M16.5 16.5L21 21'/%3E%3C/svg%3E"); }
 header.site nav a[href="/members"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.5'/%3E%3Cpath d='M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6'/%3E%3Ccircle cx='17' cy='9' r='2.5'/%3E%3Cpath d='M16.5 14.1c2.9.3 5 2.4 5 5.4'/%3E%3C/svg%3E"); }
 header.site nav a[href^="/members/member"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7'/%3E%3C/svg%3E"); }
 header.site nav a[href="/messages"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='14' rx='2'/%3E%3Cpath d='M3.5 6.5L12 13l8.5-6.5'/%3E%3C/svg%3E"); }
+header.site nav a[href="/drafts"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9'/%3E%3Cpath d='M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'/%3E%3C/svg%3E"); }
 header.site nav a[href="/account/profile"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h3M11 7h9M4 17h9M17 17h3'/%3E%3Ccircle cx='9' cy='7' r='2'/%3E%3Ccircle cx='15' cy='17' r='2'/%3E%3C/svg%3E"); }
 header.site nav a[href="/mod/reports"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z'/%3E%3Cpath d='M9 12l2 2 4-4'/%3E%3C/svg%3E"); }
 header.site nav a[href="/admin"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1'/%3E%3C/svg%3E"); }
@@ -182,3 +184,8 @@ ul.facts { padding-left: 1.2rem; color: var(--muted); }
 fieldset.files, fieldset.moderation { border: 1px solid var(--border); border-radius: 6px; }
 header.site .logo { height: 1.75rem; vertical-align: middle; margin-right: 0.5rem; }
 .logo.large { height: 4rem; }
+
+/* Saved drafts list and editor context. */
+.draft-context { margin: 0 0 0.65rem; }
+.draft-snippet { margin-top: 0.2rem; overflow-wrap: anywhere; }
+.draft-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.35rem; font-size: 0.875rem; }

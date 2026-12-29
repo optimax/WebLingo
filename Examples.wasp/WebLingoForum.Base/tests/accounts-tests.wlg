@@ -73,14 +73,15 @@ export class AccountsTests {
     }
 
     async testTheFirstVersionIsUpgradedToThisOne() {
-        assertEqual(schema.version, 10);
+        assertEqual(schema.version, 11);
         var upgraded = schema.create("postgresql", 1);
         foreach (var statement in schema.upgrade("postgresql", 1, 9)) {
             upgraded.push(statement);
         }
         assertDeepEqual(upgraded, schema.create("postgresql", 9));
-        assertEqual(schema.upgrade("mysql", 10).length, 0);
-        assertEqual(schema.upgrade("mysql", 9).length, 0);
+        assertEqual(schema.upgrade("mysql", 11).length, 0);
+        assertEqual(schema.upgrade("mysql", 10).length, 2);
+        assertEqual(schema.upgrade("mysql", 9, 9).length, 0);
         assertEqual(schema.upgrade("mysql", 8, 9).length, 2);
         assertEqual(schema.upgrade("mysql", 7, 9).length, 5);
         assertEqual(schema.upgrade("mysql", 6, 9).length, 8);
@@ -96,9 +97,15 @@ export class AccountsTests {
                 await db.execute(statement);
             }
             await db.execute("PRAGMA foreign_keys = OFF");
-            await db.transaction(async () => { await schema.upgradeToV10(db); });
+            await db.transaction(async () => {
+                await schema.upgradeToV10(db);
+                foreach (var statement in schema.upgrade(db.provider, 10, schema.version)) {
+                    await db.execute(statement);
+                }
+            });
             await db.execute("PRAGMA foreign_keys = ON");
             assertEqual((await db.query("SELECT COUNT(*) AS n FROM tokens"))[0]["n"], 0);
+            assertEqual((await db.query("SELECT COUNT(*) AS n FROM drafts"))[0]["n"], 0);
         }
     }
 }

@@ -158,7 +158,8 @@ export async function runSetup(options) {
         } else if (version != 0) {
             // The tables added since, what they hold at first, and the version, in one transaction where the database takes DDL
             // in one: from version 4, each board's permissions for each group, its defaults; from version 6, the search's index
-            // of the posts there are; from version 10, users.id and all referencing user-id columns migrated to Base-62 GUIDs.
+            // of the posts there are; from version 10, users.id and all referencing user-id columns migrated to Base-62 GUIDs;
+            // from version 11, the drafts table added after v10.
             async function upgrade() {
                 var baseTarget = version < 10 ? 9 : schema.version;
                 foreach (var statement in schema.upgrade(db.provider, version, baseTarget)) {
@@ -166,6 +167,9 @@ export async function runSetup(options) {
                 }
                 if (version < 10) {
                     await schema.upgradeToV10(db);
+                    foreach (var statement in schema.upgrade(db.provider, 10, schema.version)) {
+                        await db.execute(statement);
+                    }
                 }
                 if (version < 4) {
                     foreach (var board in await db.query("SELECT id FROM boards")) {
