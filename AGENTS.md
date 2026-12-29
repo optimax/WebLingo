@@ -202,6 +202,10 @@ Run each such test and program on a desktop of its own. On Windows: `CreateDeskt
 
 What cannot run that way is not run: say it was not exercised. Your own app's panes, such as its browser pane, are exempt.
 
+## Publishing
+
+Publish a project's final artefacts (installers, executables, websites) to one place: its folder on the publishing drive, `%OPTIMAX_PUBLISH_DRIVE%\Software\<ProjectName>`. The publishing drive is a drive of the user's web server, mapped on each machine to a letter of its own, which the environment variable `OPTIMAX_PUBLISH_DRIVE` holds there (as `O:`): the user sets it. A script takes the drive from the variable only, and stops with a message where it is not set. A website's folder is its staging folder, from which the live site, in `WWW` on the same drive, is copied. `implementation.md` says what the project publishes and when.
+
 # 12. Lessons Learned and Known Traps
 
 Record a durable lesson where it applies: a trap of the project or its technology in the root `implementation.md`, a component's in its own, and a trap of working in any repository in this file's master (section 14).
@@ -283,7 +287,7 @@ Never name a machine in full in a commit message or a tracked file: drop its dig
 
 # 17. Data Access
 
-Access local hard drives only. Never access a network or removable drive without explicit authorization.
+Access local hard drives only. Never access a network or removable drive without explicit authorization. The publishing drive is authorized, for publishing (section 11).
 
 # 18. Authority
 
