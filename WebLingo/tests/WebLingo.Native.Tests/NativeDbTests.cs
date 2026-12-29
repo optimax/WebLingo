@@ -159,33 +159,45 @@ public sealed class NativeDbTests
     [NativeBinariesFact]
     public async Task NativeWaspServesWebLingoForumOnSqlite()
     {
-        var srcForum = Path.Combine(ExamplesWaspRoot, "WebLingoForum");
-        Assert.True(Directory.Exists(srcForum), $"Examples.wasp\\WebLingoForum not found at '{srcForum}'.");
-
         var tempDir = Path.Combine(Path.GetTempPath(), $"wasp-native-forum-{Guid.NewGuid():N}");
-        CopyDirectory(srcForum, tempDir);
+        foreach (var name in new[] { "WebLingoForum.Base", "WebLingoForum", "WebLingoForum2" })
+        {
+            var src = Path.Combine(ExamplesWaspRoot, name);
+            Assert.True(Directory.Exists(src), $"Examples.wasp\\{name} not found at '{src}'.");
+            CopyDirectory(src, Path.Combine(tempDir, name));
+        }
         try
         {
-            var setupDir = Path.Combine(tempDir, "setup");
-            var setup = RunProcess(NativeWeBlingo, ["run", Path.Combine(setupDir, "setup.wlg"), "name=Admin", "email=admin@example.com", "password=SecretPassword123!"], setupDir);
-            Assert.True(setup.ExitCode == 0, $"WebLingoForum setup.wlg failed ({setup.ExitCode}):\n{setup.StdOut}\n{setup.StdErr}");
-
-            var siteDir = Path.Combine(tempDir, "site");
-            int port = FindFreePort();
-            using var server = StartServer(NativeWasp, ["serve", "--root", siteDir, "--port", port.ToString()], siteDir, out var ready);
-            try
+            foreach (var (name, expectedTitle, expectedMarker) in new[]
             {
-                Assert.Contains($"http://localhost:{port}/", ready, StringComparison.Ordinal);
-                using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(15) };
-
-                using var home = await http.GetAsync("/");
-                string html = await home.Content.ReadAsStringAsync();
-                Assert.True(home.StatusCode == HttpStatusCode.OK, $"WebLingoForum GET / -> {home.StatusCode}:\n{html}");
-                Assert.Contains("<!doctype html>", html, StringComparison.OrdinalIgnoreCase);
-            }
-            finally
+                ("WebLingoForum", "<title>Boards · WASP Forum</title>", "<table class=\"list\">"),
+                ("WebLingoForum2", "<title>Discussions · Web Lingo Forum 2</title>", "<div class=\"f2-board-grid\">")
+            })
             {
-                KillProcess(server);
+                var forumDir = Path.Combine(tempDir, name);
+                var setupDir = Path.Combine(forumDir, "setup");
+                var setup = RunProcess(NativeWeBlingo, ["run", Path.Combine(setupDir, "setup.wlg"), "name=Admin", "email=admin@example.com", "password=SecretPassword123!"], setupDir);
+                Assert.True(setup.ExitCode == 0, $"{name} setup.wlg failed ({setup.ExitCode}):\n{setup.StdOut}\n{setup.StdErr}");
+
+                var siteDir = Path.Combine(forumDir, "site");
+                int port = FindFreePort();
+                using var server = StartServer(NativeWasp, ["serve", "--root", siteDir, "--port", port.ToString()], siteDir, out var ready);
+                try
+                {
+                    Assert.Contains($"http://localhost:{port}/", ready, StringComparison.Ordinal);
+                    using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(15) };
+
+                    using var home = await http.GetAsync("/");
+                    string html = await home.Content.ReadAsStringAsync();
+                    Assert.True(home.StatusCode == HttpStatusCode.OK, $"{name} GET / -> {home.StatusCode}:\n{html}");
+                    Assert.Contains("<!doctype html>", html, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains(expectedTitle, html, StringComparison.Ordinal);
+                    Assert.Contains(expectedMarker, html, StringComparison.Ordinal);
+                }
+                finally
+                {
+                    KillProcess(server);
+                }
             }
         }
         finally

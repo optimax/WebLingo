@@ -1,0 +1,80 @@
+// Creates or upgrades Web Lingo Forum 2's database in the database setup/weblingo.config names "forum"
+// (sqlite:../data/forum.db by default), using the shared installer from WebLingoForum.Base with Forum 2's own
+// name, dark editorial palette, and starter boards.
+// Run from this folder:
+//
+//   weblingo run setup.wlg
+//   weblingo run setup.wlg name=Anna email=anna@example.com
+
+param name = null;
+param email = null;
+param password = null;
+param database = "forum";
+param uploads = "../data/uploads";
+
+import { runSetup } from "../../WebLingoForum.Base/setup/installer.wlg";
+
+await runSetup({
+    name: name,
+    email: email,
+    password: password,
+    database: database,
+    uploads: uploads,
+    settings: {
+        "name": "Web Lingo Forum 2",
+        "description": "A dark editorial community hosted on the shared WebLingo Forum base.",
+        "mailFrom": "Web Lingo Forum 2 <forum2@example.com>",
+        "colors": {
+            "accent": "#e07a22",
+            "accentText": "#111317",
+            "background": "#111317",
+            "surface": "#1a1e24",
+            "text": "#eef1f5",
+            "muted": "#94a0b2",
+            "border": "#2a313c"
+        }
+    },
+    seed: [
+        {
+            name: "Community",
+            boards: [
+                {
+                    name: "Lounge",
+                    description: "Introductions, everyday conversation, and community news.",
+                    topics: [
+                        {
+                            title: "Welcome to Web Lingo Forum 2",
+                            body: "Welcome aboard :rocket:\n\nThis site runs on the exact same shared **WebLingoForum.Base** installation as WebLingo Forum, with its own database, sidebar layout, card views, dark editorial theme, texts, and plugin.",
+                            pinned: true
+                        }
+                    ]
+                },
+                {
+                    name: "Announcements",
+                    description: "Updates, milestones, and release notes.",
+                    topics: [
+                        {
+                            title: "Two forums, one shared base",
+                            body: "Both **WebLingo Forum** and **Web Lingo Forum 2** share every module, database driver, and account, moderation, message, and admin page from `WebLingoForum.Base`, while each site overrides only its own look and extensions :spark:"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            name: "Craft & Code",
+            boards: [
+                {
+                    name: "Showcase",
+                    description: "Share themes, plugins, and sites built with WASP.",
+                    topics: [
+                        {
+                            title: "Customizing a forum with WASP overlays",
+                            body: "Drop a replacement layout, include, component, stylesheet, text module, or plugin into a site folder whose `wasp.config` sets `\"base\": \"../../WebLingoForum.Base/site\"`."
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+});

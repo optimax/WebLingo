@@ -1,0 +1,10 @@
+// Web Lingo Forum 2's own texts, overriding the base forum's texts of the same names (Documents/weblingo-forum.md, section 3.5).
+
+export const texts = {
+    "en": {
+        "index.title": "Discussions",
+        "board.newTopic": "Start a discussion",
+        "forum.poweredBy": "Web Lingo Forum 2 · Hosted on the shared WebLingo Forum base",
+        "post.markdownHint": "Written in Markdown: **bold**, *italics*, > quotes, - lists, plus :rocket: and :spark:."
+    }
+};

@@ -1,0 +1,215 @@
+// Shared database and uploads installer for any forum site based on WebLingoForum.Base (Documents/weblingo-forum.md,
+// section 3.3). A forum's own setup.wlg imports runSetup from here and optionally supplies initial settings and starter
+// categories, boards and topics; WebLingoForum.Base/setup/setup.wlg runs it with the classic defaults.
+
+import { write, writeLn, prompt, readPassword } from "std:console";
+import fs from "std:fs";
+import { DateTime } from "std:datetime";
+import { Database } from "std:db";
+import { Json } from "std:json";
+import schema from "../site/lib/schema.wlg";
+import { insert } from "../site/lib/sql.wlg";
+import users from "../site/lib/users.wlg";
+import { load } from "../site/lib/texts.wlg";
+import permissions from "../site/lib/permissions.wlg";
+import search from "../site/lib/search.wlg";
+
+const defaultSeed = [
+    {
+        name: "General",
+        boards: [
+            {
+                name: "Welcome",
+                description: "Introductions, and news of the forum.",
+                topics: [
+                    {
+                        title: "Welcome to the forum",
+                        body: "This is the forum's first post. Introduce yourself here, and read the forum's news.",
+                        pinned: true
+                    }
+                ]
+            }
+        ]
+    }
+];
+
+// A value its parameter gives, or the one asked for, checked by problem, which gives the name of a text that says what is
+// wrong with it, or null.
+async function given(texts, value, question, problem, unseen) {
+    var answer = value;
+    while (true) {
+        if (answer == null) {
+            if (unseen) {
+                write(question);
+                answer = await readPassword();
+            } else {
+                answer = await prompt(question);
+            }
+            if (answer == null) {
+                throw new Error("The input ended before the administrator was given.");
+            }
+        }
+        var wrong = problem(answer);
+        if (wrong == null) {
+            return answer.trim() == answer || unseen ? answer : answer.trim();
+        }
+        if (value != null) {
+            throw new Error(texts.get(wrong));
+        }
+        writeLn(texts.get(wrong));
+        answer = null;
+    }
+}
+
+// The forum's tables, optional initial settings, its groups, its administrator, and its starter categories, boards,
+// topics and posts.
+async function make(db, admin, options) {
+    foreach (var statement in schema.create(db.provider)) {
+        await db.execute(statement);
+    }
+    await db.execute("INSERT INTO schema_version (version) VALUES (@version)", { version: schema.version });
+    if (options?["settings"] != null) {
+        foreach (var (key, value) in options["settings"]) {
+            await db.execute("INSERT INTO settings (name, value) VALUES (@name, @value)",
+                { name: key, value: Json.stringify(value) });
+        }
+    }
+    var now = DateTime.utcNow();
+    foreach (var group in [["guests", "Guests"], ["members", "Members"], ["moderators", "Moderators"], ["administrators", "Administrators"]]) {
+        await insert(db, "member_groups", { name: group[1], kind: group[0] });
+    }
+    var user = await users.make(db, admin["name"], admin["email"], admin["passwordHash"], now, now);
+    foreach (var kind in ["members", "administrators"]) {
+        await users.join(db, user, kind);
+    }
+    var categories = options?["seed"] ?? defaultSeed;
+    var totalPosts = 0;
+    var categoryOrder = 0;
+    foreach (var cat in categories) {
+        categoryOrder++;
+        var categoryId = await insert(db, "categories", { name: cat["name"], sort_order: categoryOrder });
+        var boardOrder = 0;
+        foreach (var b in cat["boards"]) {
+            boardOrder++;
+            var boardId = await insert(db, "boards", {
+                category_id: categoryId, name: b["name"], description: b?["description"], sort_order: boardOrder,
+                topic_count: 0, post_count: 0, last_post_id: null });
+            await permissions.giveDefaults(db, boardId);
+            var boardTopics = 0;
+            var boardPosts = 0;
+            var boardLastPost = null;
+            foreach (var t in b?["topics"] ?? []) {
+                var topicId = await insert(db, "topics", {
+                    board_id: boardId, user_id: user, title: t["title"], created_at: now, post_count: 1, view_count: 0,
+                    last_post_id: null, last_post_at: now, pinned: t?["pinned"] == true, locked: t?["locked"] == true,
+                    deleted: false });
+                var postId = await insert(db, "posts", {
+                    topic_id: topicId, user_id: user, created_at: now, edited_at: null, edited_by: null, deleted: false,
+                    body: t["body"] });
+                await db.execute("UPDATE topics SET last_post_id = @post WHERE id = @topic", { post: postId, topic: topicId });
+                boardTopics++;
+                boardPosts++;
+                totalPosts++;
+                boardLastPost = postId;
+            }
+            if (boardTopics > 0) {
+                await db.execute("UPDATE boards SET topic_count = @topics, post_count = @posts, last_post_id = @post WHERE id = @board",
+                    { topics: boardTopics, posts: boardPosts, post: boardLastPost, board: boardId });
+            }
+        }
+    }
+    if (totalPosts > 0) {
+        await db.execute("UPDATE users SET post_count = @posts WHERE id = @user", { posts: totalPosts, user: user });
+    }
+    await search.indexAll(db);
+}
+
+// A folder, made, with the folders it is in, where it is not there.
+async function makeFolders(path) {
+    var at = path.replace("\\", "/").trimEnd("/");
+    if (at == "" || await fs.exists(at)) {
+        return;
+    }
+    var slash = at.lastIndexOf("/");
+    if (slash > 0) {
+        await makeFolders(at.slice(0, slash));
+    }
+    await fs.makeFolder(at);
+}
+
+// Creates or upgrades a forum database and ensures its uploads folder exists.
+export async function runSetup(options) {
+    var texts = await load("en");
+    var database = options?["database"] ?? "forum";
+    var uploads = options?["uploads"] ?? "../data/uploads";
+    await makeFolders(uploads);
+
+    using (var db = await Database.open(database)) {
+        // SQLite's journal written ahead, so that pages that read go on while one writes, a topic's view counted among them
+        // (Documents/weblingo-forum.md, section 6, part 10, "Under load"); kept by the database's file, set again each run.
+        if (db.provider == "sqlite") {
+            await db.query("PRAGMA journal_mode=WAL");
+        }
+        var version = await schema.versionOf(db);
+        if (version == schema.version) {
+            writeLn($"The forum's database '{database}' is at version {version} already: nothing to do.");
+        } else if (version > schema.version) {
+            throw new Error($"The forum's database '{database}' is at version {version}, later than this forum's, {schema.version}.");
+        } else if (version != 0) {
+            // The tables added since, what they hold at first, and the version, in one transaction where the database takes DDL
+            // in one: from version 4, each board's permissions for each group, its defaults; from version 6, the search's index
+            // of the posts there are; from version 10, users.id and all referencing user-id columns migrated to Base-62 GUIDs.
+            async function upgrade() {
+                var baseTarget = version < 10 ? 9 : schema.version;
+                foreach (var statement in schema.upgrade(db.provider, version, baseTarget)) {
+                    await db.execute(statement);
+                }
+                if (version < 10) {
+                    await schema.upgradeToV10(db);
+                }
+                if (version < 4) {
+                    foreach (var board in await db.query("SELECT id FROM boards")) {
+                        await permissions.giveDefaults(db, board["id"]);
+                    }
+                }
+                if (version < 6) {
+                    await search.indexAll(db);
+                }
+                await db.execute("UPDATE schema_version SET version = @version", { version: schema.version });
+            }
+            if (db.provider == "mysql") {
+                await upgrade();
+            } else if (db.provider == "sqlite" && version < 10) {
+                // SQLite ignores PRAGMA foreign_keys inside a transaction, so toggle it around the v9 -> v10 table rebuild.
+                await db.execute("PRAGMA foreign_keys = OFF");
+                try {
+                    await db.transaction(upgrade);
+                } finally {
+                    await db.execute("PRAGMA foreign_keys = ON");
+                }
+                var broken = await db.query("PRAGMA foreign_key_check");
+                if (broken.length > 0) {
+                    throw new Error($"Foreign key check failed after upgrading '{database}' to version {schema.version}.");
+                }
+            } else {
+                await db.transaction(upgrade);
+            }
+            writeLn($"Upgraded the forum's database '{database}' on {db.provider} from version {version} to {schema.version}.");
+        } else {
+            var admin = {
+                name: await given(texts, options?["name"], "The administrator's name: ", users.nameProblem, false),
+                email: await given(texts, options?["email"], "The administrator's address: ", users.emailProblem, false),
+                password: await given(texts, options?["password"], "The administrator's password: ", users.passwordProblem, true)
+            };
+            admin["passwordHash"] = await users.hash(admin["password"]);
+            // Made in one transaction where the database takes DDL in one, so that a failure leaves nothing behind; MySQL
+            // commits each statement of DDL as it runs it.
+            if (db.provider == "mysql") {
+                await make(db, admin, options);
+            } else {
+                await db.transaction(async () => { await make(db, admin, options); });
+            }
+            writeLn($"Made the forum's database '{database}' on {db.provider}, version {schema.version}, with its administrator {admin['name'].trim()}.");
+        }
+    }
+}

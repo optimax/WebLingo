@@ -1,0 +1,8 @@
+<footer class="f2-footer">
+  <p><%= site.t("forum.poweredBy") %></p>
+  <nav class="f2-footer-links" aria-label="Footer">
+    <a href="/"><%= site.t("index.title") %></a>
+    <a href="/search"><%= site.t("nav.search") %></a>
+    <a href="/guidelines">Guidelines</a>
+  </nav>
+</footer>

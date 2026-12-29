@@ -1,0 +1,1 @@
+Web Lingo Forum 2's SQLite database (`forum.db`) and uploaded files (`uploads/`) live here, outside `site/`, so that WASP never serves them as static files or reloads the site when they change. Run `setup/setup.wlg` to create them; git ignores everything here except this file.

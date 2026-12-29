@@ -295,8 +295,10 @@ reached over a network should have a certificate its clients trust, in place of 
 IIS, the site reaches the database as its application pool's account, which needs a login on that server, and the
 rights to read and change the database, which `Scripts/add-sql-server-login.wlg` gives it (`Scripts/README.md`).
 
-## WebLingoForum: WebLingo Forum, a discussion forum
+## WebLingoForum.Base, WebLingoForum, and WebLingoForum2: multiple forums over one shared base
 
-A discussion forum written in WASP, on SQLite, SQL Server, MySQL or PostgreSQL, built in parts, as
-`Documents/weblingo-forum.md` designs it: its categories, boards and topics so far, read from its database, made by its
-`setup/setup.wlg`, and its members, signed up, their addresses confirmed by mail. Its own `README.md` says how to run it.
+A full discussion forum written in WASP, supporting SQLite, SQL Server, MySQL, and PostgreSQL (`Documents/weblingo-forum.md`), split into one shared base installation and two independently hosted forum sites:
+
+- **`WebLingoForum.Base`** holds the shared forum engine, pages, layouts, components, modules, setup installer, and unit tests (`WebLingoForum.Base/README.md`).
+- **`WebLingoForum`** is the classic light-blue forum hosted over `WebLingoForum.Base` with its own database and uploads (`WebLingoForum/README.md`).
+- **`WebLingoForum2`** ("Web Lingo Forum 2") is a second, independently themed dark editorial forum (sidebar navigation, board card grid, discussion feed, horizontal post cards, custom texts, plugin, and `/guidelines` page) hosted over the exact same `WebLingoForum.Base` with completely isolated data (`WebLingoForum2/README.md`).

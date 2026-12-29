@@ -1,0 +1,21 @@
+<% param site; param topic; param views = true; %>
+<article class="f2-topic-card<% if (topic["pinned"]) { %> is-pinned<% } %><% if (topic["new"]) { %> is-new<% } %>">
+  <div class="f2-topic-main">
+    <div class="f2-topic-title-line">
+<% if (topic["pinned"]) { %>      <span class="tag f2-tag-accent"><%= site.t("board.pinned") %></span><% } %>
+<% if (topic["locked"]) { %>      <span class="tag"><%= site.t("board.locked") %></span><% } %>
+<% if (topic["new"]) { %>      <a class="tag new" href="<%= $"/topic?id={topic['id']}&unread=1" %>"><%= site.t("board.new") %></a><% } %>
+      <a class="f2-topic-link" href="/topic?id=<%= topic["id"] %>"><%= topic["title"] %></a>
+    </div>
+    <p class="note"><%= site.f("topic.startedBy", { name: topic["user_name"] ?? site.t("user.deleted"), time: site.time(topic["created_at"]) }) %></p>
+  </div>
+  <div class="f2-topic-meta">
+    <span class="f2-pill"><%= site.f("board.replies", { count: topic["post_count"] - 1 }) %></span>
+<% if (views) { %>
+    <span class="f2-pill"><%= site.f("board.views", { count: topic["view_count"] }) %></span>
+<% } %>
+  </div>
+  <div class="f2-topic-last">
+    <span class="note"><%= site.f("board.lastPostBy", { name: topic["last_post_by"] ?? site.t("user.deleted"), time: site.time(topic["last_post_at"]) }) %></span>
+  </div>
+</article>

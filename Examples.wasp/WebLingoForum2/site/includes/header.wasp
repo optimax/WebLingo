@@ -1,0 +1,49 @@
+<aside class="f2-rail" data-path="<%= request.path %>">
+  <div class="f2-brand">
+    <a class="f2-brand-link" href="/">
+<% if (site.settings["logo"] != null) { %>
+      <img class="f2-brand-logo" src="/logo?v=<%= site.settings["logo"] %>" alt="">
+<% } else { %>
+      <span class="f2-monogram" aria-hidden="true">F2</span>
+<% } %>
+      <span class="f2-brand-name"><%= site.settings["name"] %></span>
+    </a>
+    <p class="f2-brand-desc"><%= site.settings["description"] %></p>
+  </div>
+
+  <nav class="f2-nav" aria-label="Primary">
+    <a class="f2-nav-item" href="/"><%= site.t("index.title") %></a>
+    <a class="f2-nav-item" href="/search"><%= site.t("nav.search") %></a>
+<% foreach (var link in await site.links()) { %>
+    <a class="f2-nav-item" href="<%= link[1] %>"><%= link[0] %></a>
+<% } %>
+<% if (site.user != null) { %>
+    <span class="f2-nav-divider" aria-hidden="true"></span>
+    <a class="f2-nav-item" href="/members"><%= site.t("nav.members") %></a>
+    <a class="f2-nav-item" href="/messages"><%= site.unread == 0 ? site.t("nav.messages") : site.f("nav.messagesNew", { count: site.unread }) %></a>
+    <a class="f2-nav-item" href="/account/profile"><%= site.t("nav.profile") %></a>
+<% if (site.permissions.moderates()) { %>
+    <a class="f2-nav-item" href="/mod/reports"><%= site.t("nav.moderation") %></a>
+<% } %>
+<% if (site.permissions.admin) { %>
+    <a class="f2-nav-item" href="/admin"><%= site.t("nav.administration") %></a>
+<% } %>
+<% } %>
+  </nav>
+
+  <div class="f2-account">
+<% if (site.user == null) { %>
+    <a class="f2-btn f2-btn-primary" href="/account/sign-in?back=<%= hereOf(request) %>"><%= site.t("nav.signIn") %></a>
+    <a class="f2-btn f2-btn-ghost" href="/account/sign-up"><%= site.t("nav.signUp") %></a>
+<% } else { %>
+    <a class="f2-user-chip" href="/members/member?id=<%= site.user["id"] %>">
+      <span class="f2-user-dot" aria-hidden="true"></span>
+      <span><%= site.user["name"] %></span>
+    </a>
+    <form method="post" action="/account/sign-out">
+      <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
+      <button class="f2-btn f2-btn-ghost"><%= site.t("nav.signOut") %></button>
+    </form>
+<% } %>
+  </div>
+</aside>

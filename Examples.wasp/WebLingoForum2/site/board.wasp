@@ -1,0 +1,60 @@
+<% session readonly; %>
+<% param request; param response; import { boardPage } from "/lib/pages.wlg"; import posts from "/lib/posts.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await boardPage(request)).title, crumbs: (await boardPage(request)).crumbs }; %>
+<% var view = await boardPage(request); var site = view.site; %>
+<% if (view.board == null) { response.status = 404; %>
+<h1><%= site.t("board.notFound") %></h1>
+<p><%= site.t("forum.notFoundText") %> <a href="/"><%= site.t("forum.goHome") %></a>.</p>
+<% } else { var board = view.board; var base = $"/board?id={board['id']}"; %>
+<section class="f2-board-banner">
+  <div>
+    <h1><%= board["name"] %><% if (view.membersOnly) { %> <span class="tag"><%= site.t("board.membersOnly") %></span><% } %><% if (view.offline) { %> <span class="tag"><%= site.t("board.offline") %></span><% } %></h1>
+<% if (board["description"] != null) { %>
+    <p class="f2-board-banner-desc"><%= board["description"] %></p>
+<% } %>
+  </div>
+  <div class="tools">
+<% if (site.user == null) { %>
+    <a class="f2-btn f2-btn-ghost" href="/account/sign-in?back=<%= base %>"><%= site.t(view.readable ? "board.signInToStart" : "board.signInToRead") %></a>
+<% } else if (posts.mayStart(site, board["id"])) { %>
+    <a class="button" href="/post/new?board=<%= board["id"] %>"><%= site.t("board.newTopic") %></a>
+<% } %>
+  </div>
+</section>
+<% if (view.moderates) { %>
+<details class="moderation">
+  <summary><%= site.t("mod.boardTools") %></summary>
+  <div class="tools">
+    <form method="post" action="/mod/board">
+      <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
+      <input type="hidden" name="board" value="<%= board["id"] %>">
+      <button name="action" value="<%= view.membersOnly ? "openToGuests" : "membersOnly" %>" class="secondary"><%= site.t(view.membersOnly ? "mod.openToGuests" : "mod.membersOnly") %></button>
+    </form>
+    <span class="note"><%= site.t(view.membersOnly ? "mod.membersOnlyNote" : "mod.openNote") %></span>
+<% if (view.admin) { %>
+    <form method="post" action="/mod/board">
+      <input type="hidden" name="csrfToken" value="<%= request.csrfToken %>">
+      <input type="hidden" name="board" value="<%= board["id"] %>">
+      <button name="action" value="<%= view.offline ? "bringOnline" : "takeOffline" %>" class="secondary"><%= site.t(view.offline ? "mod.bringBoardOnline" : "mod.takeBoardOffline") %></button>
+    </form>
+    <span class="note"><%= site.t(view.offline ? "mod.boardOfflineNote" : "mod.boardOnlineNote") %></span>
+<% } %>
+  </div>
+</details>
+<% } %>
+<% if (!view.readable) { response.status = 403; %>
+<p class="notice"><%= site.t("board.mayNotRead") %></p>
+<% } else { %>
+<% await renderComponent("/components/pages.wasp", { site: site, base: base, page: view.page, pages: view.pages }); %>
+<% if (view.topics.length == 0) { %>
+<p class="note"><%= site.t("board.noTopics") %></p>
+<% } else { %>
+<div class="f2-topic-feed">
+<% foreach (var topic in view.topics) { %>
+<% await renderComponent("/components/topic-row.wasp", { site: site, topic: topic, views: !site.settings["boardsWithoutViews"].contains(board["id"]) }); %>
+<% } %>
+</div>
+<% } %>
+<% await renderComponent("/components/pages.wasp", { site: site, base: base, page: view.page, pages: view.pages }); %>
+<% } %>
+<% } %>

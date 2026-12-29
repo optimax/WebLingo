@@ -98,11 +98,11 @@ $RECYCLE.BIN/
 # The fish store example's database, which its setup.wlg makes (Examples.wasp/README.md)
 Examples.wasp/example2/database/fish.db
 
-# WebLingo Forum's data, its database and its members' files, which its setup.wlg and its members make
+# WebLingo Forum sites' data, their databases and members' files, which setup.wlg and their members make
 Examples.wasp/WebLingoForum/data/*
 !Examples.wasp/WebLingoForum/data/README.md
-Examples.wasp/WebLingoForum/clients/*/data/*
-!Examples.wasp/WebLingoForum/clients/*/data/README.md
+Examples.wasp/WebLingoForum2/data/*
+!Examples.wasp/WebLingoForum2/data/README.md
 
 # Local configuration / secrets
 appsettings.Local.json

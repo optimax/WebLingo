@@ -18,7 +18,7 @@ namespace WebLingo.Templates.Tests;
 /// </summary>
 public sealed class ForumTests
 {
-    private static string Forum()
+    private static string ExamplesWasp()
     {
         var folder = new DirectoryInfo(AppContext.BaseDirectory);
         while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "Examples.wasp", "WebLingoForum", "site", "web.config")))
@@ -26,13 +26,13 @@ public sealed class ForumTests
             folder = folder.Parent;
         }
         Assert.NotNull(folder);
-        return Path.Combine(folder.FullName, "Examples.wasp", "WebLingoForum");
+        return Path.Combine(folder.FullName, "Examples.wasp");
     }
 
     [Fact]
     public void TheForumsModulesPassTheirOwnTests()
     {
-        var tests = Directory.GetFiles(Path.Combine(Forum(), "tests"), "*.wlg").Order(StringComparer.Ordinal).ToArray();
+        var tests = Directory.GetFiles(Path.Combine(ExamplesWasp(), "WebLingoForum.Base", "tests"), "*.wlg").Order(StringComparer.Ordinal).ToArray();
         Assert.NotEmpty(tests);
         var (output, error) = (new StringWriter(), new StringWriter());
         var exit = WebLingoCommandLine.Run(["test", .. tests], output, error);
@@ -98,69 +98,121 @@ public sealed class ForumTests
     /// sent to the tests' SMTP server; its pages read as a reader reads them, and its members' pages used as a member
     /// uses them.
     /// </summary>
-    /// <summary>A copy of the forum in a folder of its own, without what its data folders hold but their READMEs.</summary>
+    /// <summary>
+    /// Copies <c>WebLingoForum.Base</c>, <c>WebLingoForum</c>, and <c>WebLingoForum2</c> side by side into a temporary
+    /// directory (without database or upload files under <c>data/</c>, keeping only <c>data/README.md</c>) so relative
+    /// <c>"base": "../../WebLingoForum.Base/site"</c> references resolve identically to the repository checkout.
+    /// </summary>
     internal static string CopyForum()
     {
-        var forum = Forum();
+        var examples = ExamplesWasp();
         var copy = Path.Combine(Path.GetTempPath(), "weblingo-forum-" + Guid.NewGuid().ToString("N"));
-        foreach (var file in Directory.GetFiles(forum, "*", SearchOption.AllDirectories))
+        foreach (var name in new[] { "WebLingoForum.Base", "WebLingoForum", "WebLingoForum2" })
         {
-            var relative = Path.GetRelativePath(forum, file);
-            var data = relative.Split(Path.DirectorySeparatorChar).Contains("data");
-            if (data && !relative.EndsWith("README.md", StringComparison.Ordinal)) continue;
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(copy, relative))!);
-            File.Copy(file, Path.Combine(copy, relative));
+            var source = Path.Combine(examples, name);
+            var target = Path.Combine(copy, name);
+            foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(source, file);
+                var data = relative.Split(Path.DirectorySeparatorChar).Contains("data");
+                if (data && !relative.EndsWith("README.md", StringComparison.Ordinal)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, relative))!);
+                File.Copy(file, Path.Combine(target, relative));
+            }
         }
         return copy;
     }
 
     /// <summary>
-    /// Acme's forum, <c>clients/acme</c> (<c>Documents/weblingo-forum.md</c>, section 3.5), served over the forum's site, its
-    /// base, on a SQLite database of its own, which the forum's <c>setup.wlg</c> makes: its own stylesheet after the forum's,
-    /// its own texts in place of the forum's, its plugin's link in the header and its cup of tea in a reply, and a page
-    /// of its own in the forum's layout.
+    /// Both <c>WebLingoForum</c> and <c>WebLingoForum2</c> served simultaneously from the same shared
+    /// <c>WebLingoForum.Base</c> installation, each with its own SQLite database, uploads, look, texts, and plugins:
+    /// verifies completely distinct HTML structure and theme, custom <c>/guidelines</c> page, <c>forum2</c> plugin
+    /// shortcodes, strict data isolation between the two sites, and failed-mail handling when no mail server is configured.
     /// </summary>
     [Fact]
-    public async Task TheExampleClientIsServedOverTheForum()
+    public async Task MultipleForumsAreServedFromTheSameBase()
     {
         var copy = CopyForum();
         try
         {
-            var acme = Path.Combine(copy, "clients", "acme");
-            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'sqlite:" + Path.Combine(acme, "data", "forum.db")
-                + "' on sqlite, version 10, with its administrator Anna.\n", ""),
-                Run("run", Path.Combine(copy, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
-                    "database=sqlite:" + Path.Combine(acme, "data", "forum.db"), "uploads=" + Path.Combine(acme, "data", "uploads")));
-            var server = WebLingoWaspServer.Create(Path.Combine(acme, "site"), 0, new Dictionary<string, string>(), out var error, out _);
-            Assert.True(server is not null, error);
-            await server.StartAsync();
+            var forum1 = Path.Combine(copy, "WebLingoForum");
+            var forum2 = Path.Combine(copy, "WebLingoForum2");
+            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'forum' on sqlite, version 10, with its administrator Anna.\n", ""),
+                Run("run", Path.Combine(forum1, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
+                    "uploads=" + Path.Combine(forum1, "data", "uploads")));
+            Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'forum' on sqlite, version 10, with its administrator Anna.\n", ""),
+                Run("run", Path.Combine(forum2, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
+                    "uploads=" + Path.Combine(forum2, "data", "uploads")));
+
+            var server1 = WebLingoWaspServer.Create(Path.Combine(forum1, "site"), 0, new Dictionary<string, string>(), out var error1, out _);
+            Assert.True(server1 is not null, error1);
+            var server2 = WebLingoWaspServer.Create(Path.Combine(forum2, "site"), 0, new Dictionary<string, string>(), out var error2, out _);
+            Assert.True(server2 is not null, error2);
+            await server1.StartAsync();
+            await server2.StartAsync();
             try
             {
-                var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-                using var anna = new Browser(address);
-                var (status, home) = await anna.Get("/");
-                Assert.Equal(HttpStatusCode.OK, status);
-                Assert.True(home.IndexOf("</style>", StringComparison.Ordinal) < home.IndexOf("<link rel=\"stylesheet\" href=\"/css/custom.css\">",
-                    StringComparison.Ordinal), home);
-                Assert.Contains("<a href=\"/rules\">Rules</a>", home);
-                Assert.Contains("The Acme Tea Club, on WebLingo Forum", home);
-                Assert.Contains("Welcome to the forum", home);
-                Assert.Contains("font-family: Georgia", (await anna.Get("/css/custom.css")).Item2);
-                Assert.Contains("h1 { font-size: 1.5rem;", (await anna.Get("/css/forum.css")).Item2);
-                var (_, rules) = await anna.Get("/rules");
-                Assert.Contains("<title>Rules · WASP Forum</title>", rules);
-                Assert.Contains("<h1>The club's rules</h1>", rules);
+                var address1 = server1.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+                var address2 = server2.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 
+                using var browser1 = new Browser(address1);
+                using var anna = new Browser(address2);
+
+                // Forum 1: classic light-blue table layout over WebLingoForum.Base.
+                var (status1, home1) = await browser1.Get("/");
+                Assert.Equal(HttpStatusCode.OK, status1);
+                Assert.Contains("<title>Boards · WASP Forum</title>", home1);
+                Assert.Contains("--accent: #2a6f97;", home1);
+                Assert.Contains("<table class=\"list\">", home1);
+                Assert.Contains("Welcome to the forum", home1);
+                Assert.DoesNotContain("f2-rail", home1);
+                Assert.Equal(HttpStatusCode.NotFound, (await browser1.Get("/guidelines")).Item1);
+
+                // Forum 2: dark editorial sidebar + card-grid layout over the exact same WebLingoForum.Base.
+                var (status, home2) = await anna.Get("/");
+                Assert.Equal(HttpStatusCode.OK, status);
+                Assert.True(home2.IndexOf("</style>", StringComparison.Ordinal) < home2.IndexOf("<link rel=\"stylesheet\" href=\"/css/custom.css\">",
+                    StringComparison.Ordinal), home2);
+                Assert.Contains("<title>Discussions · Web Lingo Forum 2</title>", home2);
+                Assert.Contains("--accent: #e07a22;", home2);
+                Assert.Contains("--background: #111317;", home2);
+                Assert.Contains("<aside class=\"f2-rail\"", home2);
+                Assert.Contains("<div class=\"f2-board-grid\">", home2);
+                Assert.Contains("<article class=\"f2-board-card\">", home2);
+                Assert.Contains("<a class=\"f2-nav-item\" href=\"/guidelines\">Guidelines</a>", home2);
+                Assert.Contains("Web Lingo Forum 2 · Hosted on the shared WebLingo Forum base", home2);
+                Assert.Contains("Welcome to Web Lingo Forum 2", home2);
+                Assert.Contains("grid-template-columns: 16.5rem", (await anna.Get("/css/custom.css")).Item2);
+                Assert.Contains("h1 { font-size: 1.5rem;", (await anna.Get("/css/forum.css")).Item2);
+
+                // Forum 2's custom /guidelines page, board feed, and horizontal post cards.
+                var (gStatus, guidelines) = await anna.Get("/guidelines");
+                Assert.Equal(HttpStatusCode.OK, gStatus);
+                Assert.Contains("<title>Guidelines · Web Lingo Forum 2</title>", guidelines);
+                Assert.Contains("<h1>Community Guidelines</h1>", guidelines);
+
+                var (bStatus, board2) = await anna.Get("/board?id=1");
+                Assert.Equal(HttpStatusCode.OK, bStatus);
+                Assert.Contains("<div class=\"f2-topic-feed\">", board2);
+                Assert.Contains("<article class=\"f2-topic-card is-pinned\">", board2);
+
+                var (tStatus, topic2) = await anna.Get("/topic?id=1");
+                Assert.Equal(HttpStatusCode.OK, tStatus);
+                Assert.Contains("<article class=\"post f2-post\"", topic2);
+                Assert.Contains("\U0001F680", topic2);
+
+                // Forum 2 plugin shortcodes & database isolation from Forum 1.
                 (status, _, _) = await anna.Post("/account/sign-in", ("name", "Anna"), ("password", "correct-horse"));
                 Assert.Equal(HttpStatusCode.OK, status);
-                Assert.Contains(":tea: for a cup of tea.", (await anna.Get("/post/reply?topic=1")).Item2);
-                (status, var body, var at) = await anna.Post("/post/reply?topic=1", ("body", "Green, :tea: please."), ("action", "post"));
+                Assert.Contains(":rocket: and :spark:", (await anna.Get("/post/reply?topic=1")).Item2);
+                (status, var body, var at) = await anna.Post("/post/reply?topic=1", ("body", "Launch ready :rocket: :spark:"), ("action", "post"));
                 Assert.True(status == HttpStatusCode.OK && at.StartsWith("/topic?id=1", StringComparison.Ordinal), at + "\n" + body);
-                Assert.Contains("<p>Green, \U0001F375 please.</p>", body);
+                Assert.Contains("<p>Launch ready \U0001F680 \u2728</p>", body);
+                Assert.DoesNotContain("Launch ready", (await browser1.Get("/topic?id=1")).Item2);
 
-                // A forum whose wasp.config names no mail server, as Acme's: a newcomer is told their mail could not be
+                // A forum whose wasp.config names no mail server, as Forum 2's: a newcomer is told their mail could not be
                 // sent, and not that it was; signing in before confirming, the same.
-                using var newcomer = new Browser(address);
+                using var newcomer = new Browser(address2);
                 (status, body, _) = await newcomer.Post("/account/sign-up", ("name", "Dora"), ("email", "dora@example.com"),
                     ("password", "doras-password"), ("passwordAgain", "doras-password"));
                 Assert.True(status == HttpStatusCode.OK, body);
@@ -189,7 +241,8 @@ public sealed class ForumTests
             }
             finally
             {
-                await server.StopAsync();
+                await server2.StopAsync();
+                await server1.StopAsync();
             }
         }
         finally
@@ -202,40 +255,42 @@ public sealed class ForumTests
     private static async Task ServesTheForumAsync(string? connection, string provider)
     {
         var copy = CopyForum();
+        var forum = Path.Combine(copy, "WebLingoForum");
         using var smtp = new SmtpTestServer { Tls = SmtpTestTls.None }.Start();
         try
         {
             var databases = new Dictionary<string, string> { ["forum"] = connection ?? "sqlite:../data/forum.db" };
             if (connection is not null)
             {
-                File.WriteAllText(Path.Combine(copy, "setup", "weblingo.config"),
+                File.WriteAllText(Path.Combine(forum, "setup", "weblingo.config"),
                     JsonSerializer.Serialize(new Dictionary<string, object> { ["databases"] = databases }));
             }
-            File.WriteAllText(Path.Combine(copy, "site", "wasp.config"), JsonSerializer.Serialize(new Dictionary<string, object>
+            File.WriteAllText(Path.Combine(forum, "site", "wasp.config"), JsonSerializer.Serialize(new Dictionary<string, object>
             {
+                ["base"] = "../../WebLingoForum.Base/site",
                 ["databases"] = databases,
                 ["files"] = new Dictionary<string, object> { ["write"] = new[] { "../data/uploads" } },
                 // The tests' own address a trusted proxy's, so that a browser may say it is another client (section 3.4).
                 ["proxies"] = new[] { "127.0.0.1", "::1" },
                 ["mail"] = new Dictionary<string, object> { ["default"] = new Dictionary<string, object> { ["host"] = "127.0.0.1", ["port"] = smtp.Port, ["tls"] = "none" } }
             }));
-            var setup = Path.Combine(copy, "setup", "setup.wlg");
+            var setup = Path.Combine(forum, "setup", "setup.wlg");
             // Its members' files' folder made by setup.wlg, given as a path of its own, the tests' folder being no forum's.
-            var uploads = "uploads=" + Path.Combine(copy, "data", "uploads");
+            var uploads = "uploads=" + Path.Combine(forum, "data", "uploads");
             Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 10, with its administrator Anna.\n", ""),
                 Run("run", setup, "name=Anna", "email=anna@example.com", "password=correct-horse", uploads));
             Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 10 already: nothing to do.\n", ""),
                 Run("run", setup, uploads));
-            Assert.True(Directory.Exists(Path.Combine(copy, "data", "uploads")));
+            Assert.True(Directory.Exists(Path.Combine(forum, "data", "uploads")));
 
             // 30 topics, each of one post but the first, of 45, on 2 January 2026 and the day before, the last locked; and a
             // second board, the staff's, which guests do not see, and members read only.
-            var more = Path.Combine(copy, "setup", "more.wlg");
+            var more = Path.Combine(forum, "setup", "more.wlg");
             File.WriteAllText(more, """
                 import { Database } from "std:db";
                 import { DateTime } from "std:datetime";
-                import { insert } from "../site/lib/sql.wlg";
-                import permissions from "../site/lib/permissions.wlg";
+                import { insert } from "../../WebLingoForum.Base/site/lib/sql.wlg";
+                import permissions from "../../WebLingoForum.Base/site/lib/permissions.wlg";
                 using (var db = await Database.open("forum")) {
                     var anna = (await db.query("SELECT id FROM users WHERE name_key = 'anna'"))[0]["id"];
                     var start = DateTime.utc(2026, 1, 1);
@@ -266,7 +321,7 @@ public sealed class ForumTests
                 """);
             Assert.Equal((WebLingoCommandLine.Success, "", ""), Run("run", more));
 
-            var server = WebLingoWaspServer.Create(Path.Combine(copy, "site"), 0, new Dictionary<string, string>(), out var error, out _);
+            var server = WebLingoWaspServer.Create(Path.Combine(forum, "site"), 0, new Dictionary<string, string>(), out var error, out _);
             Assert.True(server is not null, error);
             await server.StartAsync();
             try
@@ -348,7 +403,7 @@ public sealed class ForumTests
                     await AdministrationAsync(address, anna, bob, annaId, bobId);
                     await MessagesAsync(address, anna, bob, annaId);
                     await SearchAsync(address, bob);
-                    await FilesAsync(address, copy, anna, bob, annaId, bobId);
+                    await FilesAsync(address, forum, anna, bob, annaId, bobId);
                     await AnnouncementAsync(anna, bob);
                     await MembersOnlyBoardAsync(address, anna, bob);
                     await BoardOffLineAsync(address, anna, bob);
@@ -1358,9 +1413,10 @@ public sealed class ForumTests
     public async Task AV9DatabaseIsUpgradedToV10WithExistingData()
     {
         var copy = CopyForum();
+        var forum = Path.Combine(copy, "WebLingoForum");
         try
         {
-            var uploadsDir = Path.Combine(copy, "data", "uploads");
+            var uploadsDir = Path.Combine(forum, "data", "uploads");
             Directory.CreateDirectory(uploadsDir);
             byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52];
             File.WriteAllBytes(Path.Combine(uploadsDir, "b0b00000000000000000000000000001"), png);
@@ -1368,21 +1424,22 @@ public sealed class ForumTests
             // Seed a genuine v9 database with Anna (1, admin) and Bob (2, member), topic, posts, avatar, and a legacy
             // database session holding integer user id 1.
             var databases = new Dictionary<string, string> { ["forum"] = "sqlite:../data/forum.db" };
-            File.WriteAllText(Path.Combine(copy, "site", "wasp.config"), JsonSerializer.Serialize(new Dictionary<string, object>
+            File.WriteAllText(Path.Combine(forum, "site", "wasp.config"), JsonSerializer.Serialize(new Dictionary<string, object>
             {
+                ["base"] = "../../WebLingoForum.Base/site",
                 ["databases"] = databases,
                 ["files"] = new Dictionary<string, object> { ["write"] = new[] { "../data/uploads" } },
                 ["sessions"] = new Dictionary<string, object> { ["store"] = "database", ["database"] = "forum", ["create"] = true }
             }));
             var legacySessionId = "0123456789abcdef0123456789abcdef";
-            var seed = Path.Combine(copy, "setup", "seed-v9.wlg");
+            var seed = Path.Combine(forum, "setup", "seed-v9.wlg");
             File.WriteAllText(seed, $$"""
                 import { Database } from "std:db";
                 import { DateTime } from "std:datetime";
-                import schema from "../site/lib/schema.wlg";
-                import users from "../site/lib/users.wlg";
-                import permissions from "../site/lib/permissions.wlg";
-                import search from "../site/lib/search.wlg";
+                import schema from "../../WebLingoForum.Base/site/lib/schema.wlg";
+                import users from "../../WebLingoForum.Base/site/lib/users.wlg";
+                import permissions from "../../WebLingoForum.Base/site/lib/permissions.wlg";
+                import search from "../../WebLingoForum.Base/site/lib/search.wlg";
                 using (var db = await Database.open("forum")) {
                     foreach (var stmt in schema.create(db.provider, 9)) {
                         await db.execute(stmt);
@@ -1409,14 +1466,14 @@ public sealed class ForumTests
                 """);
             Assert.Equal((WebLingoCommandLine.Success, "", ""), Run("run", seed));
 
-            var setup = Path.Combine(copy, "setup", "setup.wlg");
+            var setup = Path.Combine(forum, "setup", "setup.wlg");
             var uploads = "uploads=" + uploadsDir;
             Assert.Equal((WebLingoCommandLine.Success, "Upgraded the forum's database 'forum' on sqlite from version 9 to 10.\n", ""),
                 Run("run", setup, uploads));
             Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 10 already: nothing to do.\n", ""),
                 Run("run", setup, uploads));
 
-            var server = WebLingoWaspServer.Create(Path.Combine(copy, "site"), 0, new Dictionary<string, string>(), out var error, out _);
+            var server = WebLingoWaspServer.Create(Path.Combine(forum, "site"), 0, new Dictionary<string, string>(), out var error, out _);
             Assert.True(server is not null, error);
             await server.StartAsync();
             try

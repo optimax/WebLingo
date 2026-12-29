@@ -1,0 +1,12 @@
+// Web Lingo Forum 2's plugin (Documents/weblingo-forum.md, section 3.8): replaces :rocket: and :spark: shortcodes
+// in rendered Markdown, adds a Guidelines link in the sidebar navigation, and logs each newly created post.
+
+import { info } from "std:log";
+
+export const hooks = {
+    "html": (html, values) => html.replace(":rocket:", "\u{1f680}").replace(":spark:", "\u{2728}"),
+    "nav.links": (links, values) => [...links, ["Guidelines", "/guidelines"]],
+    "post.created": (values) => {
+        info($"Web Lingo Forum 2: post {values['post']} written in topic {values['topic']} by member {values['user']}.");
+    }
+};
