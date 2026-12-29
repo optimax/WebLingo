@@ -13,6 +13,7 @@ import { banOf } from "./moderation.wlg";
 import messages from "./messages.wlg";
 import hooks from "./hooks.wlg";
 import { render } from "./markdown.wlg";
+import { isId } from "./users.wlg";
 
 export class Forum {
     constructor(values, texts, user, can) {
@@ -87,10 +88,10 @@ export async function begin(request) {
 }
 
 // The member the request's session keeps, whose address is confirmed, with when they joined, or null, as for a member
-// banned; when they were last seen kept, to five minutes.
+// banned, or a legacy session whose id is not a Base-62 GUID; when they were last seen kept, to five minutes.
 async function signedIn(db, request) {
-    var id = request.session?["user"];
-    if (!(id is Integer)) {
+    var id = userIdOf(request.session?["user"]);
+    if (id == null) {
         return null;
     }
     var rows = await db.query("""
@@ -191,15 +192,22 @@ export function backOf(text) {
     return text;
 }
 
-// Where a request is, as a link back to it gives it: its path, and its id and page where the query gives them.
+// Where a request is, as a link back to it gives it: its path, and its id (integer or Base-62 user id) and page where
+// the query gives them.
 export function hereOf(request) {
-    var id = idOf(request.query?["id"]);
+    var rawId = request.query?["id"];
+    var id = idOf(rawId) ?? userIdOf(rawId);
     var page = idOf(request.query?["page"]);
     var query = id == null ? "" : $"?id={id}";
     if (page != null) {
         query = query + (query == "" ? "?" : "&") + $"page={page}";
     }
     return backOf(request.path + query);
+}
+
+// A Base-62 GUID user id from a query's text or session, or null where it is not one.
+export function userIdOf(text) {
+    return isId(text) ? text : null;
 }
 
 // A positive integer from a query's text, or null where it is not one.

@@ -31,10 +31,10 @@ WebLingoForum/
                 sent.wasp, every mail the forum sent or tried to
     messages/   private messages, /messages: a member's conversations, new.wasp, a new one, and conversation.wasp
     search.wasp /search?q=tea     the posts with all the words, on a board and by an author where asked
-    avatar.wlg  /avatar?id=1      a member's avatar; attachment.wlg, /attachment?id=1, a post's attachment, to those
+    avatar.wlg  /avatar?id=<id>   a member's avatar (22-char Base-62 GUID); attachment.wlg, /attachment?id=1, a post's attachment, to those
                 who may read its board; logo.wlg, /logo, the forum's logo
     account/    signing up, confirming an address, signing in and out, a forgotten password, the member's profile
-    members/    /members, the members by name, and /members/member?id=1, a member's page
+    members/    /members, the members by name, and /members/member?id=<id>, a member's page
     lib/        the forum's modules: the database's SQL, its schema, settings, texts, members, their mail and tokens,
                 posts, what each member has read and watches, the Markdown, permissions, moderation, and what each
                 page shows and does
@@ -57,14 +57,7 @@ cd ../../..
 dotnet run --project WebLingo/src/WebLingo.Wasp.Cli -- serve --root Examples.wasp/WebLingoForum/site
 ```
 
-and open <http://localhost:8080/>. `setup.wlg` asks for the forum's first administrator, their name, address and
-password, unless its parameters give them, `name=Anna email=anna@example.com`; it makes the forum's tables, its groups,
-its administrator, and a first category, board and topic. Run on a database it has made, it does nothing; on one an
-earlier version of the forum made, it adds the tables this version adds. It makes `data/uploads`, the folder of members'
-files, where it is not there, from the folder it is run in, or where `uploads=` says: the site's `wasp.config` lets the
-site write that folder alone, `"files": { "write": ["../data/uploads"] }`, outside the site, so that nothing written
-there is served as it is, or reloads the site. On a server, give the site's application pool write access to it, as to
-the database's folder.
+and open <http://localhost:8080/>. `setup.wlg` asks for the forum's first administrator, their name, address and password, unless its parameters give them, `name=Anna email=anna@example.com`; it makes the forum's tables (schema version 10), its groups, its administrator, and a first category, board and topic. Member ids are cryptographically random 128-bit UUIDv4 GUIDs encoded in fixed-width zero-padded Base 62 (`0-9A-Za-z`, 22 characters, compared case-sensitively on all four database providers). Run on a database it has made, `setup.wlg` does nothing; on one an earlier version of the forum made (including live v9 databases), it adds any missing tables and migrates `users.id` and all referencing user-id columns in-place to Base-62 GUIDs while preserving all existing users, groups, topics, posts, uploads, avatars, bans, reports, private messages and mail records (existing sessions holding legacy integer user ids are safely treated as signed out once). It makes `data/uploads`, the folder of members' files, where it is not there, from the folder it is run in, or where `uploads=` says: the site's `wasp.config` lets the site write that folder alone, `"files": { "write": ["../data/uploads"] }`, outside the site, so that nothing written there is served as it is, or reloads the site. On a server, give the site's application pool write access to it, as to the database's folder.
 
 The forum's own tests, from `tests`:
 

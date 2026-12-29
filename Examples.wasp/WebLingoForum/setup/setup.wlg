@@ -121,10 +121,14 @@ using (var db = await Database.open(database)) {
     } else if (version != 0) {
         // The tables added since, what they hold at first, and the version, in one transaction where the database takes DDL
         // in one: from version 4, each board's permissions for each group, its defaults; from version 6, the search's index
-        // of the posts there are.
+        // of the posts there are; from version 10, users.id and all referencing user-id columns migrated to Base-62 GUIDs.
         async function upgrade() {
-            foreach (var statement in schema.upgrade(db.provider, version)) {
+            var baseTarget = version < 10 ? 9 : schema.version;
+            foreach (var statement in schema.upgrade(db.provider, version, baseTarget)) {
                 await db.execute(statement);
+            }
+            if (version < 10) {
+                await schema.upgradeToV10(db);
             }
             if (version < 4) {
                 foreach (var board in await db.query("SELECT id FROM boards")) {
@@ -138,6 +142,18 @@ using (var db = await Database.open(database)) {
         }
         if (db.provider == "mysql") {
             await upgrade();
+        } else if (db.provider == "sqlite" && version < 10) {
+            // SQLite ignores PRAGMA foreign_keys inside a transaction, so toggle it around the v9 -> v10 table rebuild.
+            await db.execute("PRAGMA foreign_keys = OFF");
+            try {
+                await db.transaction(upgrade);
+            } finally {
+                await db.execute("PRAGMA foreign_keys = ON");
+            }
+            var broken = await db.query("PRAGMA foreign_key_check");
+            if (broken.length > 0) {
+                throw new Error($"Foreign key check failed after upgrading '{database}' to version {schema.version}.");
+            }
         } else {
             await db.transaction(upgrade);
         }

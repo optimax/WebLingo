@@ -42,21 +42,23 @@ class Posted {
     }
 }
 
-// A database of the forum's in memory, with a member, Anna, 1, and a board, 1, with two topics of a post each, 1 and 2.
+// A database of the forum's in memory, with a member, Anna, and a board, 1, with two topics of a post each, 1 and 2;
+// returns Anna's Base-62 GUID id.
 async function forum(db) {
     foreach (var statement in schema.create(db.provider)) {
         await db.execute(statement);
     }
-    await users.make(db, "Anna", "anna@example.com", "no hash", now, now);
+    var anna = await users.make(db, "Anna", "anna@example.com", "no hash", now, now);
     var category = await insert(db, "categories", { name: "General", sort_order: 1 });
     await insert(db, "boards", { category_id: category, name: "Welcome", description: null, sort_order: 1, topic_count: 0,
                                  post_count: 0, last_post_id: null });
-    await posts.start(db, 1, 1, "Tea", "Green.", now);
-    await posts.start(db, 1, 1, "Cake", "Lemon.", now);
+    await posts.start(db, 1, anna, "Tea", "Green.", now);
+    await posts.start(db, 1, anna, "Cake", "Lemon.", now);
+    return anna;
 }
 
-function row(kind, post, name) {
-    return { user_id: 1, kind: kind, stored_name: name, type: "image/png", name: name + ".png", size: 16, created_at: now, post_id: post };
+function row(user, kind, post, name) {
+    return { user_id: user, kind: kind, stored_name: name, type: "image/png", name: name + ".png", size: 16, created_at: now, post_id: post };
 }
 
 export class UploadsTests {
@@ -124,13 +126,14 @@ export class UploadsTests {
 
     async testAMembersAvatarAndAPostsFilesAreFound() {
         using (var db = await Database.open("sqlite::memory:")) {
-            await forum(db);
-            foreach (var made in [row("avatar", null, "a1"), row("avatar", null, "a2"), row("attachment", 1, "p1"), row("attachment", 2, "p2"),
-                                  row("attachment", 1, "p3"), row("logo", null, "l1")]) {
+            var anna = await forum(db);
+            var other = users.newId();
+            foreach (var made in [row(anna, "avatar", null, "a1"), row(anna, "avatar", null, "a2"), row(anna, "attachment", 1, "p1"),
+                                  row(anna, "attachment", 2, "p2"), row(anna, "attachment", 1, "p3"), row(anna, "logo", null, "l1")]) {
                 await insert(db, "uploads", made);
             }
-            assertEqual((await uploads.avatarOf(db, 1))["stored_name"], "a2");
-            assertEqual(await uploads.avatarOf(db, 2), null);
+            assertEqual((await uploads.avatarOf(db, anna))["stored_name"], "a2");
+            assertEqual(await uploads.avatarOf(db, other), null);
             assertDeepEqual((await uploads.ofPost(db, 1)).map(file => file["name"]), ["p1.png", "p3.png"]);
             var found = await uploads.ofPosts(db, [1, 2, 3]);
             assertDeepEqual([found[1].map(file => file["id"]), found[2].map(file => file["id"]), found.has(3)], [[3, 5], [4], false]);
@@ -139,7 +142,7 @@ export class UploadsTests {
             assertEqual(await uploads.one(db, null), null);
             // Its row removed, a file already gone left so.
             await uploads.remove(db, await uploads.one(db, 2));
-            assertEqual((await uploads.avatarOf(db, 1))["stored_name"], "a1");
+            assertEqual((await uploads.avatarOf(db, anna))["stored_name"], "a1");
         }
     }
 }

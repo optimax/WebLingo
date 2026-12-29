@@ -14,7 +14,7 @@ import admin from "../site/lib/administration.wlg";
 
 const now = DateTime.utc(2026, 11, 25, 12, 0);
 
-// A database of the forum's in memory, with its four groups and a member, Bob, 1, in the members' group.
+// A database of the forum's in memory, with its four groups and a member, Bob, in the members' group; returns Bob's id.
 async function forum(db) {
     foreach (var statement in schema.create(db.provider)) {
         await db.execute(statement);
@@ -22,7 +22,9 @@ async function forum(db) {
     foreach (var kind in ["guests", "members", "moderators", "administrators"]) {
         await insert(db, "member_groups", { name: kind, kind: kind });
     }
-    await users.join(db, await users.make(db, "Bob", "bob@example.com", "no hash", now, null), "members");
+    var bob = await users.make(db, "Bob", "bob@example.com", "no hash", now, null);
+    await users.join(db, bob, "members");
+    return bob;
 }
 
 // A settings form as the settings page sends it, each value as text.
@@ -66,7 +68,7 @@ export class AdministrationTests {
 
     async testCategoriesAndBoardsAreMadeChangedAndRemoved() {
         using (var db = await Database.open("sqlite::memory:")) {
-            await forum(db);
+            var bob = await forum(db);
             var general = await admin.makeCategory(db, "General");
             var other = await admin.makeCategory(db, "Other");
             assertDeepEqual((await db.query("SELECT sort_order FROM categories ORDER BY id")).map(row => row["sort_order"]), [1, 2]);
@@ -84,7 +86,7 @@ export class AdministrationTests {
 
             // A category with boards, and a board that has had a topic, deleted ones counted, stay.
             assertEqual(await admin.removeCategory(db, other), false);
-            var made = await posts.start(db, tea, 1, "Tea", "Tea.", now);
+            var made = await posts.start(db, tea, bob, "Tea", "Tea.", now);
             await db.execute("UPDATE topics SET deleted = @deleted", { deleted: true });
             assertEqual(await admin.removeBoard(db, tea), false);
             assertEqual(await admin.removeBoard(db, cake), true);
@@ -96,7 +98,7 @@ export class AdministrationTests {
 
     async testGroupsAndTheirPermissionsOnABoard() {
         using (var db = await Database.open("sqlite::memory:")) {
-            await forum(db);
+            var bobId = await forum(db);
             var board = await admin.makeBoard(db, await admin.makeCategory(db, "General"), "Tea", null);
             var tasters = await admin.makeGroup(db, "Tea tasters");
             var listed = await admin.groups(db);
@@ -113,37 +115,37 @@ export class AdministrationTests {
             }
             await admin.setBoardPermissions(db, board, checked);
             assertEqual((await permissions.of(db, null)).has(board, "see"), false);
-            await admin.setGroups(db, 1, [tasters]);
-            assertDeepEqual(await admin.groupsOf(db, 1), [tasters]);
-            var bob = await permissions.of(db, 1);
+            await admin.setGroups(db, bobId, [tasters]);
+            assertDeepEqual(await admin.groupsOf(db, bobId), [tasters]);
+            var bob = await permissions.of(db, bobId);
             assertDeepEqual([bob.has(board, "read"), bob.has(board, "reply"), bob.has(board, "start")], [true, true, false]);
 
             await admin.renameGroup(db, tasters, "Tasters");
             assertEqual(await admin.removeGroup(db, 1), false);
             assertEqual(await admin.removeGroup(db, tasters), true);
-            assertDeepEqual(await admin.groupsOf(db, 1), []);
+            assertDeepEqual(await admin.groupsOf(db, bobId), []);
             assertEqual((await db.query("SELECT COUNT(*) AS n FROM board_permissions WHERE group_id = @group", { group: tasters }))[0]["n"], 0);
         }
     }
 
     async testAMembersAddressIsConfirmedAndEveryMemberListed() {
         using (var db = await Database.open("sqlite::memory:")) {
-            await forum(db);
+            var bob = await forum(db);
             await users.make(db, "Anna", "anna@example.com", "no hash", now, now);
             assertEqual(await admin.memberCount(db), 2);
             var listed = await admin.members(db, 0, 10);
             assertDeepEqual(listed.map(member => [member["name"], member["confirmed_at"] == null]), [["Anna", false], ["Bob", true]]);
-            await admin.confirm(db, 1, now.addHours(1));
-            await admin.confirm(db, 1, now.addHours(2));
-            assertEqual((await users.byId(db, 1))["confirmed_at"], now.addHours(1));
+            await admin.confirm(db, bob, now.addHours(1));
+            await admin.confirm(db, bob, now.addHours(2));
+            assertEqual((await users.byId(db, bob))["confirmed_at"], now.addHours(1));
         }
     }
 
     async testAMailsRecipientsAreAddressesOrMembersNames() {
         using (var db = await Database.open("sqlite::memory:")) {
-            await forum(db);
+            var bob = await forum(db);
             var named = await admin.recipientsOf(db, " bob ; carol@example.com, BOB@example.com,, someone, Carol@EXAMPLE.com, x@y");
-            assertDeepEqual(named["found"], [{ given: "bob", email: "bob@example.com", member: 1 },
+            assertDeepEqual(named["found"], [{ given: "bob", email: "bob@example.com", member: bob },
                                              { given: "carol@example.com", email: "carol@example.com", member: null }]);
             assertDeepEqual(named["unknown"], ["someone", "x@y"]);
             assertDeepEqual(await admin.recipientsOf(db, null), { found: [], unknown: [] });

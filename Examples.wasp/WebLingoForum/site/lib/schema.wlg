@@ -2,14 +2,16 @@
 // setup.wlg makes them, and a later version of the forum upgrades a database to its version, step by step.
 
 import { columnType } from "./sql.wlg";
+import { newId } from "./users.wlg";
 
 // The schema's version, which the table schema_version holds: 1, the forum's first part's; 2, its members' tokens and
 // failed sign-ins; 3, what each member has read, and the topics they watch; 4, each board's permissions for each group,
 // bans, reports and the moderation log; 5, private messages; 6, the search's index; 7, members' uploaded files; 8, failed
-// sign-ins by the address they came from; 9, the mail the forum sent.
-export const version = 9;
+// sign-ins by the address they came from; 9, the mail the forum sent; 10, members' ids as 22-character Base-62 GUIDs.
+export const version = 10;
 
 function id() { return { name: "id", type: "id", nullable: false }; }
+function userId(name) { return { name: name, type: "userId", nullable: false }; }
 function integer(name) { return { name: name, type: "integer", nullable: false }; }
 function boolean(name) { return { name: name, type: "boolean", nullable: false }; }
 function string(name, size) { return { name: name, type: "string", size: size, nullable: false }; }
@@ -23,13 +25,14 @@ export const tables = [
     { name: "schema_version", columns: [integer("version")] },
     { name: "settings", columns: [string("name", 100), text("value")], key: ["name"] },
     { name: "users", columns: [
-        id(), string("name", 40), string("name_key", 40), string("email", 254), string("email_key", 254),
+        userId("id"), string("name", 40), string("name_key", 40), string("email", 254), string("email_key", 254),
         string("password_hash", 200), date("created_at"), optional(date("confirmed_at")), optional(string("time_zone", 64)),
         optional(string("language", 16)), optional(text("signature")), integer("post_count"), optional(date("last_seen_at"))],
+      key: ["id"],
       indexes: [{ name: "users_name_key", columns: ["name_key"], unique: true },
                 { name: "users_email_key", columns: ["email_key"], unique: true }] },
     { name: "member_groups", columns: [id(), string("name", 60), optional(string("kind", 20))] },
-    { name: "group_members", columns: [integer("group_id"), integer("user_id")], key: ["group_id", "user_id"],
+    { name: "group_members", columns: [integer("group_id"), userId("user_id")], key: ["group_id", "user_id"],
       references: { "group_id": "member_groups", "user_id": "users" },
       indexes: [{ name: "group_members_user", columns: ["user_id"], unique: false }] },
     { name: "categories", columns: [id(), string("name", 100), integer("sort_order")] },
@@ -39,32 +42,32 @@ export const tables = [
       references: { "category_id": "categories" },
       indexes: [{ name: "boards_category", columns: ["category_id", "sort_order"], unique: false }] },
     { name: "topics", columns: [
-        id(), integer("board_id"), integer("user_id"), string("title", 200), date("created_at"), integer("post_count"),
+        id(), integer("board_id"), userId("user_id"), string("title", 200), date("created_at"), integer("post_count"),
         integer("view_count"), optional(integer("last_post_id")), date("last_post_at"), boolean("pinned"), boolean("locked"),
         boolean("deleted")],
       references: { "board_id": "boards", "user_id": "users" },
       indexes: [{ name: "topics_board", columns: ["board_id", "pinned", "last_post_at"], unique: false }] },
     { name: "posts", columns: [
-        id(), integer("topic_id"), integer("user_id"), text("body"), date("created_at"), optional(date("edited_at")),
-        optional(integer("edited_by")), boolean("deleted")],
+        id(), integer("topic_id"), userId("user_id"), text("body"), date("created_at"), optional(date("edited_at")),
+        optional(userId("edited_by")), boolean("deleted")],
       references: { "topic_id": "topics", "user_id": "users" },
       indexes: [{ name: "posts_topic", columns: ["topic_id", "id"], unique: false },
                 { name: "posts_user", columns: ["user_id"], unique: false }] },
     // A link's token mailed to a member, to confirm their address or reset their password: kept only as its hash, used once.
     { name: "tokens", since: 2, columns: [
-        id(), integer("user_id"), string("kind", 20), string("token_hash", 64), date("created_at"), date("expires_at"),
+        id(), userId("user_id"), string("kind", 20), string("token_hash", 64), date("created_at"), date("expires_at"),
         optional(date("used_at"))],
       references: { "user_id": "users" },
       indexes: [{ name: "tokens_hash", columns: ["token_hash"], unique: true }] },
     // A failed sign-in to a member's account, which too many of in a short time make the next wait.
-    { name: "sign_in_failures", since: 2, columns: [id(), integer("user_id"), date("failed_at")],
+    { name: "sign_in_failures", since: 2, columns: [id(), userId("user_id"), date("failed_at")],
       references: { "user_id": "users" },
       indexes: [{ name: "sign_in_failures_user", columns: ["user_id", "failed_at"], unique: false }] },
     // The last post of a topic a member has read.
-    { name: "topic_reads", since: 3, columns: [integer("user_id"), integer("topic_id"), integer("last_read_post_id")],
+    { name: "topic_reads", since: 3, columns: [userId("user_id"), integer("topic_id"), integer("last_read_post_id")],
       key: ["user_id", "topic_id"], references: { "user_id": "users", "topic_id": "topics" } },
     // A topic a member watches, mailed of its next reply; notified until they read it again, so that they get one mail.
-    { name: "topic_watches", since: 3, columns: [integer("user_id"), integer("topic_id"), boolean("notified")],
+    { name: "topic_watches", since: 3, columns: [userId("user_id"), integer("topic_id"), boolean("notified")],
       key: ["user_id", "topic_id"], references: { "user_id": "users", "topic_id": "topics" },
       indexes: [{ name: "topic_watches_topic", columns: ["topic_id"], unique: false }] },
     // What a group may do on a board: see it, read it, start topics, reply, edit and delete its members' own posts, and
@@ -75,33 +78,33 @@ export const tables = [
       key: ["board_id", "group_id"], references: { "board_id": "boards", "group_id": "member_groups" } },
     // A member banned by a moderator, until a time, or for good where it has none, and why; lifted, where it ended early.
     { name: "bans", since: 4, columns: [
-        id(), integer("user_id"), optional(date("ends_at")), optional(string("reason", 500)), date("created_at"),
-        integer("created_by"), optional(date("lifted_at"))],
+        id(), userId("user_id"), optional(date("ends_at")), optional(string("reason", 500)), date("created_at"),
+        userId("created_by"), optional(date("lifted_at"))],
       references: { "user_id": "users" },
       indexes: [{ name: "bans_user", columns: ["user_id"], unique: false }] },
     // A post a member reported to the moderators, and why; resolved, where a moderator dealt with it.
     { name: "reports", since: 4, columns: [
-        id(), integer("post_id"), integer("user_id"), string("reason", 500), date("created_at"), optional(date("resolved_at")),
-        optional(integer("resolved_by"))],
+        id(), integer("post_id"), userId("user_id"), string("reason", 500), date("created_at"), optional(date("resolved_at")),
+        optional(userId("resolved_by"))],
       references: { "post_id": "posts", "user_id": "users" },
       indexes: [{ name: "reports_post", columns: ["post_id"], unique: false }] },
     // Each of a moderator's actions: who, what, on which topic, post or member, with what, and when.
     { name: "moderation_log", since: 4, columns: [
-        id(), integer("user_id"), string("action", 30), optional(integer("topic_id")), optional(integer("post_id")),
-        optional(integer("member_id")), optional(string("details", 500)), date("created_at")],
+        id(), userId("user_id"), string("action", 30), optional(integer("topic_id")), optional(integer("post_id")),
+        optional(userId("member_id")), optional(string("details", 500)), date("created_at")],
       references: { "user_id": "users" },
       indexes: [{ name: "moderation_log_time", columns: ["created_at"], unique: false }] },
     // A conversation of members' private messages: its subject, who began it and when, and its latest message.
     { name: "conversations", since: 5, columns: [
-        id(), string("subject", 200), integer("created_by"), date("created_at"), optional(integer("last_message_id")),
+        id(), string("subject", 200), userId("created_by"), date("created_at"), optional(integer("last_message_id")),
         date("last_message_at")],
       references: { "created_by": "users" } },
     // A member of a conversation, and the last of its messages they have read, 0 for none.
-    { name: "conversation_members", since: 5, columns: [integer("conversation_id"), integer("user_id"), integer("last_read_id")],
+    { name: "conversation_members", since: 5, columns: [integer("conversation_id"), userId("user_id"), integer("last_read_id")],
       key: ["conversation_id", "user_id"], references: { "conversation_id": "conversations", "user_id": "users" },
       indexes: [{ name: "conversation_members_user", columns: ["user_id"], unique: false }] },
     // A private message: its conversation, who wrote it and when, and its Markdown.
-    { name: "messages", since: 5, columns: [id(), integer("conversation_id"), integer("user_id"), text("body"), date("created_at")],
+    { name: "messages", since: 5, columns: [id(), integer("conversation_id"), userId("user_id"), text("body"), date("created_at")],
       references: { "conversation_id": "conversations", "user_id": "users" },
       indexes: [{ name: "messages_conversation", columns: ["conversation_id", "id"], unique: false }] },
     // A word of a post's, its text's, or its topic's title's for the topic's first post: the search's index.
@@ -111,7 +114,7 @@ export const tables = [
     // A file a member uploaded, kept in data/uploads under a random name: an avatar, a post's attachment or the forum's
     // logo; its type, as its first bytes give it, the name it came with, its size, and its post, for an attachment.
     { name: "uploads", since: 7, columns: [
-        id(), integer("user_id"), string("kind", 20), string("stored_name", 64), string("type", 100), string("name", 200),
+        id(), userId("user_id"), string("kind", 20), string("stored_name", 64), string("type", 100), string("name", 200),
         integer("size"), date("created_at"), optional(integer("post_id"))],
       references: { "user_id": "users", "post_id": "posts" },
       indexes: [{ name: "uploads_post", columns: ["post_id"], unique: false },
@@ -124,8 +127,8 @@ export const tables = [
     // its subject, the administrator who wrote it, where one did, whether it went, and why not; never its text, whose
     // links hold tokens.
     { name: "mail_sent", since: 9, columns: [
-        id(), string("to_address", 254), optional(integer("user_id")), string("kind", 20), string("subject", 300),
-        optional(integer("written_by")), boolean("sent"), optional(string("failure", 500)), date("created_at")],
+        id(), string("to_address", 254), optional(userId("user_id")), string("kind", 20), string("subject", 300),
+        optional(userId("written_by")), boolean("sent"), optional(string("failure", 500)), date("created_at")],
       indexes: [{ name: "mail_sent_time", columns: ["created_at"], unique: false }] }
 ];
 
@@ -134,27 +137,50 @@ function sinceOf(table) {
     return table?["since"] ?? 1;
 }
 
-// The statements that make a table and its indexes in the provider's DDL.
-export function createTable(provider, table) {
-    var parts = [];
+// A table as it stood at atVersion: before version 10, users.id was an identity and every userId column was an integer.
+function tableAt(table, atVersion) {
+    if (atVersion >= 10) {
+        return table;
+    }
+    var columns = [];
     foreach (var column in table["columns"]) {
+        if (table["name"] == "users" && column["name"] == "id") {
+            columns.push(id());
+        } else if (column["type"] == "userId") {
+            columns.push({ ...column, type: "integer" });
+        } else {
+            columns.push(column);
+        }
+    }
+    var made = { ...table, columns: columns };
+    if (table["name"] == "users") {
+        made.remove("key");
+    }
+    return made;
+}
+
+// The statements that make a table and its indexes in the provider's DDL, at atVersion (this version by default).
+export function createTable(provider, table, atVersion = version) {
+    var shaped = tableAt(table, atVersion);
+    var parts = [];
+    foreach (var column in shaped["columns"]) {
         var type = columnType(provider, column["type"], column?["size"]);
         parts.push(column["type"] == "id" ? $"{column['name']} {type}"
                                          : $"{column['name']} {type} {(column['nullable'] ? 'NULL' : 'NOT NULL')}");
     }
-    if (table.has("key")) {
-        parts.push($"PRIMARY KEY ({', '.join(table['key'])})");
+    if (shaped.has("key")) {
+        parts.push($"PRIMARY KEY ({', '.join(shaped['key'])})");
     }
-    if (table.has("references")) {
-        foreach (var (name, target) in table["references"]) {
+    if (shaped.has("references")) {
+        foreach (var (name, target) in shaped["references"]) {
             parts.push($"FOREIGN KEY ({name}) REFERENCES {target} (id)");
         }
     }
-    var statements = [$"CREATE TABLE {table['name']} ({', '.join(parts)})"];
-    if (table.has("indexes")) {
-        foreach (var index in table["indexes"]) {
+    var statements = [$"CREATE TABLE {shaped['name']} ({', '.join(parts)})"];
+    if (shaped.has("indexes")) {
+        foreach (var index in shaped["indexes"]) {
             var unique = index["unique"] ? "UNIQUE " : "";
-            statements.push($"CREATE {unique}INDEX {index['name']} ON {table['name']} ({', '.join(index['columns'])})");
+            statements.push($"CREATE {unique}INDEX {index['name']} ON {shaped['name']} ({', '.join(index['columns'])})");
         }
     }
     return statements;
@@ -165,7 +191,7 @@ export function create(provider, upTo = version) {
     var statements = [];
     foreach (var table in tables) {
         if (sinceOf(table) <= upTo) {
-            foreach (var statement in createTable(provider, table)) {
+            foreach (var statement in createTable(provider, table, upTo)) {
                 statements.push(statement);
             }
         }
@@ -173,18 +199,317 @@ export function create(provider, upTo = version) {
     return statements;
 }
 
-// The statements that upgrade a database's schema from a version to this one, in the provider's DDL: the tables added
-// since.
-export function upgrade(provider, from) {
+// The statements that add tables added after from up to upTo, in the provider's DDL.
+export function upgrade(provider, from, upTo = version) {
     var statements = [];
     foreach (var table in tables) {
-        if (sinceOf(table) > from) {
-            foreach (var statement in createTable(provider, table)) {
+        if (sinceOf(table) > from && sinceOf(table) <= upTo) {
+            foreach (var statement in createTable(provider, table, upTo)) {
                 statements.push(statement);
             }
         }
     }
     return statements;
+}
+
+// The tables, child columns, composite keys, foreign keys and indexes that hold or reference a member's id, derived
+// directly from tables so the v9 -> v10 migration never drifts from the schema.
+function userMigrationParts() {
+    var userTables = [];
+    var childColumns = [];
+    var compositeKeys = [];
+    var userForeignKeys = [];
+    var userIndexes = [];
+    foreach (var table in tables) {
+        var userCols = table["columns"].filter(col => col["type"] == "userId");
+        if (userCols.length == 0) {
+            continue;
+        }
+        userTables.push(table);
+        var names = userCols.map(col => col["name"]);
+        if (table["name"] != "users") {
+            foreach (var col in userCols) {
+                childColumns.push({ table: table["name"], column: col["name"], nullable: col["nullable"] });
+            }
+            if (table.has("key") && table["key"].any(k => names.contains(k))) {
+                compositeKeys.push({ table: table["name"], key: table["key"] });
+            }
+        }
+        if (table.has("references")) {
+            foreach (var (col, target) in table["references"]) {
+                if (target == "users") {
+                    userForeignKeys.push({ table: table["name"], column: col });
+                }
+            }
+        }
+        if (table.has("indexes")) {
+            foreach (var index in table["indexes"]) {
+                if (index["columns"].any(c => names.contains(c))) {
+                    userIndexes.push({ table: table["name"], index: index });
+                }
+            }
+        }
+    }
+    return {
+        tables: userTables, childColumns: childColumns, compositeKeys: compositeKeys,
+        foreignKeys: userForeignKeys, indexes: userIndexes
+    };
+}
+
+// The statements that rebuild a table on SQLite with Base-62 user ids from _v10_user_id_map, preserving every row.
+function sqliteRebuildStatements(table) {
+    var tempName = "_v10_new_" + table["name"];
+    var tempTable = { ...table, name: tempName };
+    tempTable.remove("indexes");
+    var statements = [createTable("sqlite", tempTable, 10)[0]];
+    var colNames = [];
+    var selectParts = [];
+    var joins = [];
+    var joinIndex = 0;
+    foreach (var col in table["columns"]) {
+        colNames.push(col["name"]);
+        if (col["type"] == "userId") {
+            var alias = $"m{joinIndex}";
+            joinIndex = joinIndex + 1;
+            joins.push($"LEFT JOIN _v10_user_id_map {alias} ON {alias}.old_id = t.{col['name']}");
+            selectParts.push($"{alias}.new_id");
+        } else {
+            selectParts.push($"t.{col['name']}");
+        }
+    }
+    statements.push(
+        $"INSERT INTO {tempName} ({', '.join(colNames)}) SELECT {', '.join(selectParts)} FROM {table['name']} t {' '.join(joins)}"
+    );
+    statements.push($"DROP TABLE {table['name']}");
+    statements.push($"ALTER TABLE {tempName} RENAME TO {table['name']}");
+    if (table.has("indexes")) {
+        foreach (var index in table["indexes"]) {
+            var unique = index["unique"] ? "UNIQUE " : "";
+            statements.push($"CREATE {unique}INDEX {index['name']} ON {table['name']} ({', '.join(index['columns'])})");
+        }
+    }
+    return statements;
+}
+
+// The deterministic DDL statements (after dropping existing dynamic constraints) for migrating a v9 database's user ids
+// to v10 Base-62 GUIDs on provider. Exported so schema tests verify every provider's DDL.
+export function v10MigrationStatements(provider) {
+    var parts = userMigrationParts();
+    var uidType = columnType(provider, "userId");
+    var statements = [];
+    if (provider == "sqlite") {
+        foreach (var table in parts["tables"]) {
+            foreach (var stmt in sqliteRebuildStatements(table)) {
+                statements.push(stmt);
+            }
+        }
+        statements.push("DROP TABLE _v10_user_id_map");
+        return statements;
+    }
+    if (provider == "sqlserver") {
+        statements.push($"ALTER TABLE users ADD id_v10 {uidType} NULL");
+        statements.push("UPDATE u SET u.id_v10 = m.new_id FROM users u JOIN _v10_user_id_map m ON m.old_id = u.id");
+        statements.push($"ALTER TABLE users ALTER COLUMN id_v10 {uidType} NOT NULL");
+        statements.push("ALTER TABLE users DROP COLUMN id");
+        statements.push("EXEC sp_rename 'users.id_v10', 'id', 'COLUMN'");
+        statements.push("ALTER TABLE users ADD PRIMARY KEY (id)");
+        foreach (var item in parts["childColumns"]) {
+            var t = item["table"];
+            var c = item["column"];
+            statements.push($"ALTER TABLE {t} ADD {c}_v10 {uidType} NULL");
+            statements.push($"UPDATE t SET t.{c}_v10 = m.new_id FROM {t} t JOIN _v10_user_id_map m ON m.old_id = t.{c}");
+            if (!item["nullable"]) {
+                statements.push($"ALTER TABLE {t} ALTER COLUMN {c}_v10 {uidType} NOT NULL");
+            }
+            statements.push($"ALTER TABLE {t} DROP COLUMN {c}");
+            statements.push($"EXEC sp_rename '{t}.{c}_v10', '{c}', 'COLUMN'");
+        }
+        foreach (var pk in parts["compositeKeys"]) {
+            statements.push($"ALTER TABLE {pk['table']} ADD PRIMARY KEY ({', '.join(pk['key'])})");
+        }
+        foreach (var fk in parts["foreignKeys"]) {
+            statements.push($"ALTER TABLE {fk['table']} ADD FOREIGN KEY ({fk['column']}) REFERENCES users (id)");
+        }
+        foreach (var item in parts["indexes"]) {
+            var index = item["index"];
+            var unique = index["unique"] ? "UNIQUE " : "";
+            statements.push($"CREATE {unique}INDEX {index['name']} ON {item['table']} ({', '.join(index['columns'])})");
+        }
+        statements.push("DROP TABLE _v10_user_id_map");
+        return statements;
+    }
+    if (provider == "postgresql") {
+        foreach (var item in parts["indexes"]) {
+            statements.push($"DROP INDEX IF EXISTS {item['index']['name']}");
+        }
+        statements.push("ALTER TABLE users ALTER COLUMN id DROP IDENTITY IF EXISTS");
+        statements.push($"ALTER TABLE users ADD COLUMN id_v10 {uidType} NULL");
+        statements.push("UPDATE users SET id_v10 = m.new_id FROM _v10_user_id_map m WHERE m.old_id = users.id");
+        statements.push("ALTER TABLE users ALTER COLUMN id_v10 SET NOT NULL");
+        statements.push("ALTER TABLE users DROP COLUMN id");
+        statements.push("ALTER TABLE users RENAME COLUMN id_v10 TO id");
+        statements.push("ALTER TABLE users ADD PRIMARY KEY (id)");
+        foreach (var item in parts["childColumns"]) {
+            var t = item["table"];
+            var c = item["column"];
+            statements.push($"ALTER TABLE {t} ADD COLUMN {c}_v10 {uidType} NULL");
+            statements.push($"UPDATE {t} SET {c}_v10 = m.new_id FROM _v10_user_id_map m WHERE m.old_id = {t}.{c}");
+            if (!item["nullable"]) {
+                statements.push($"ALTER TABLE {t} ALTER COLUMN {c}_v10 SET NOT NULL");
+            }
+            statements.push($"ALTER TABLE {t} DROP COLUMN {c}");
+            statements.push($"ALTER TABLE {t} RENAME COLUMN {c}_v10 TO {c}");
+        }
+        foreach (var pk in parts["compositeKeys"]) {
+            statements.push($"ALTER TABLE {pk['table']} ADD PRIMARY KEY ({', '.join(pk['key'])})");
+        }
+        foreach (var fk in parts["foreignKeys"]) {
+            statements.push($"ALTER TABLE {fk['table']} ADD FOREIGN KEY ({fk['column']}) REFERENCES users (id)");
+        }
+        foreach (var item in parts["indexes"]) {
+            var index = item["index"];
+            var unique = index["unique"] ? "UNIQUE " : "";
+            statements.push($"CREATE {unique}INDEX {index['name']} ON {item['table']} ({', '.join(index['columns'])})");
+        }
+        statements.push("DROP TABLE _v10_user_id_map");
+        return statements;
+    }
+    if (provider == "mysql") {
+        var pkByTable = {};
+        foreach (var pk in parts["compositeKeys"]) {
+            pkByTable[pk["table"]] = pk["key"];
+        }
+        statements.push("ALTER TABLE users MODIFY COLUMN id BIGINT NOT NULL");
+        statements.push("ALTER TABLE users DROP PRIMARY KEY");
+        statements.push($"ALTER TABLE users ADD COLUMN id_v10 {uidType} NULL");
+        statements.push("UPDATE users u JOIN _v10_user_id_map m ON m.old_id = u.id SET u.id_v10 = m.new_id");
+        statements.push($"ALTER TABLE users DROP COLUMN id, CHANGE COLUMN id_v10 id {uidType} NOT NULL, ADD PRIMARY KEY (id)");
+        foreach (var item in parts["childColumns"]) {
+            var t = item["table"];
+            var c = item["column"];
+            statements.push($"ALTER TABLE {t} ADD COLUMN {c}_v10 {uidType} NULL");
+            statements.push($"UPDATE {t} t JOIN _v10_user_id_map m ON m.old_id = t.{c} SET t.{c}_v10 = m.new_id");
+            if (pkByTable.has(t)) {
+                var key = ", ".join(pkByTable[t]);
+                statements.push(
+                    $"ALTER TABLE {t} DROP PRIMARY KEY, DROP COLUMN {c}, CHANGE COLUMN {c}_v10 {c} {uidType} NOT NULL, ADD PRIMARY KEY ({key})"
+                );
+            } else {
+                var nullability = item["nullable"] ? "NULL" : "NOT NULL";
+                statements.push($"ALTER TABLE {t} DROP COLUMN {c}, CHANGE COLUMN {c}_v10 {c} {uidType} {nullability}");
+            }
+        }
+        foreach (var fk in parts["foreignKeys"]) {
+            statements.push($"ALTER TABLE {fk['table']} ADD FOREIGN KEY ({fk['column']}) REFERENCES users (id)");
+        }
+        foreach (var item in parts["indexes"]) {
+            var index = item["index"];
+            var unique = index["unique"] ? "UNIQUE " : "";
+            statements.push($"CREATE {unique}INDEX {index['name']} ON {item['table']} ({', '.join(index['columns'])})");
+        }
+        statements.push("DROP TABLE _v10_user_id_map");
+        return statements;
+    }
+    throw new Error($"The forum does not run on the database '{provider}'.");
+}
+
+// Upgrades a v9 database (with all v1..v9 tables present and integer user ids) in-place to v10 Base-62 GUID user ids,
+// preserving all existing users, groups, topics, posts, avatars, uploads, bans, reports, messages and mail records.
+// On SQLite, the caller must execute PRAGMA foreign_keys = OFF before starting the surrounding transaction.
+export async function upgradeToV10(db) {
+    var provider = db.provider;
+    var intType = columnType(provider, "integer");
+    var uidType = columnType(provider, "userId");
+    var parts = userMigrationParts();
+    await db.execute(
+        $"CREATE TABLE _v10_user_id_map (old_id {intType} NOT NULL, new_id {uidType} NOT NULL, PRIMARY KEY (old_id))"
+    );
+    var assigned = #{};
+    function freshId() {
+        while (true) {
+            var candidate = newId();
+            if (assigned.add(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    var mapped = #{};
+    foreach (var row in await db.query("SELECT id FROM users ORDER BY id")) {
+        var oldId = row["id"];
+        if (mapped.add(oldId)) {
+            await db.execute("INSERT INTO _v10_user_id_map (old_id, new_id) VALUES (@oldId, @newId)",
+                             { oldId: oldId, newId: freshId() });
+        }
+    }
+    // Defensive: map any legacy non-null bans.created_by whose user row was manually removed so NOT NULL never fails.
+    foreach (var row in await db.query("SELECT DISTINCT created_by AS id FROM bans WHERE created_by NOT IN (SELECT id FROM users)")) {
+        var oldId = row["id"];
+        if (oldId != null && mapped.add(oldId)) {
+            await db.execute("INSERT INTO _v10_user_id_map (old_id, new_id) VALUES (@oldId, @newId)",
+                             { oldId: oldId, newId: freshId() });
+        }
+    }
+    if (provider == "sqlserver") {
+        foreach (var fk in await db.query("""
+            SELECT OBJECT_SCHEMA_NAME(parent_object_id) AS s, OBJECT_NAME(parent_object_id) AS t, name AS c
+            FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID('users')
+            """)) {
+            await db.execute($"ALTER TABLE [{fk['s']}].[{fk['t']}] DROP CONSTRAINT [{fk['c']}]");
+        }
+        foreach (var pk in await db.query("""
+            SELECT OBJECT_SCHEMA_NAME(parent_object_id) AS s, OBJECT_NAME(parent_object_id) AS t, name AS c
+            FROM sys.key_constraints
+            WHERE type = 'PK' AND parent_object_id IN (
+                OBJECT_ID('users'), OBJECT_ID('group_members'), OBJECT_ID('topic_reads'),
+                OBJECT_ID('topic_watches'), OBJECT_ID('conversation_members'))
+            """)) {
+            await db.execute($"ALTER TABLE [{pk['s']}].[{pk['t']}] DROP CONSTRAINT [{pk['c']}]");
+        }
+        foreach (var item in parts["indexes"]) {
+            var rows = await db.query(
+                "SELECT OBJECT_SCHEMA_NAME(object_id) AS s FROM sys.indexes WHERE name = @name AND object_id = OBJECT_ID(@table)",
+                { name: item["index"]["name"], table: item["table"] });
+            if (rows.length > 0) {
+                await db.execute($"DROP INDEX [{item['index']['name']}] ON [{rows[0]['s']}].[{item['table']}]");
+            }
+        }
+    } else if (provider == "postgresql") {
+        foreach (var fk in await db.query("""
+            SELECT conrelid::regclass::text AS t, conname AS c
+            FROM pg_constraint WHERE contype = 'f' AND confrelid = 'users'::regclass
+            """)) {
+            await db.execute($"ALTER TABLE {fk['t']} DROP CONSTRAINT \"{fk['c']}\"");
+        }
+        foreach (var pk in await db.query("""
+            SELECT conrelid::regclass::text AS t, conname AS c
+            FROM pg_constraint
+            WHERE contype = 'p' AND conrelid IN (
+                'users'::regclass, 'group_members'::regclass, 'topic_reads'::regclass,
+                'topic_watches'::regclass, 'conversation_members'::regclass)
+            """)) {
+            await db.execute($"ALTER TABLE {pk['t']} DROP CONSTRAINT \"{pk['c']}\"");
+        }
+    } else if (provider == "mysql") {
+        foreach (var fk in await db.query("""
+            SELECT DISTINCT TABLE_NAME AS t, CONSTRAINT_NAME AS c
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = 'users'
+            """)) {
+            await db.execute($"ALTER TABLE `{fk['t']}` DROP FOREIGN KEY `{fk['c']}`");
+        }
+        foreach (var item in parts["indexes"]) {
+            var rows = await db.query("""
+                SELECT 1 AS n FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @table AND INDEX_NAME = @name
+                """, { table: item["table"], name: item["index"]["name"] });
+            if (rows.length > 0) {
+                await db.execute($"DROP INDEX `{item['index']['name']}` ON `{item['table']}`");
+            }
+        }
+    }
+    foreach (var statement in v10MigrationStatements(provider)) {
+        await db.execute(statement);
+    }
 }
 
 // The version of the schema a database holds: 0 where it holds none of the forum's tables.

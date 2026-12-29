@@ -159,7 +159,7 @@ export class ViewsTests {
             }
             assertDeepEqual([await written(), topics.unwritten(id)], [0, topics.viewsWritten - 1]);
             assertEqual((await topics.one(db, id))["view_count"], topics.viewsWritten - 1);
-            assertEqual((await topics.onBoard(db, board, 0, 0, 20))[0]["view_count"], topics.viewsWritten - 1);
+            assertEqual((await topics.onBoard(db, board, "", 0, 20))[0]["view_count"], topics.viewsWritten - 1);
             await topics.viewed(db, id, now);
             assertDeepEqual([await written(), topics.unwritten(id)], [topics.viewsWritten, 0]);
 

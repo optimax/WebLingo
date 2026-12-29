@@ -2,7 +2,62 @@
 
 import crypto from "std:crypto";
 import { Regex } from "std:regex";
-import { insert, page } from "./sql.wlg";
+import { page } from "./sql.wlg";
+
+// A member's id: a 128-bit random GUID (UUIDv4) encoded in fixed-width zero-padded Base 62 (0-9A-Za-z, 22 characters).
+// 62^22 > 2^128 - 1 > 62^21, and the alphabet follows ASCII order, so lexicographical order matches 128-bit order.
+export const idLength = 22;
+export const base62Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+export const maxId = "7n42DGM5Tflk9n8mt7Fhc7";
+const zeroId = "0000000000000000000000";
+
+// Encodes 16 bytes (a big-endian unsigned 128-bit integer) as a fixed 22-character zero-padded Base-62 string.
+export function encodeId(bytes) {
+    if (bytes == null || bytes.length != 16) {
+        throw new Error("A user id needs 16 bytes.");
+    }
+    var digits = [];
+    for (var i = 0; i < 16; i++) {
+        digits.push(bytes[i]);
+    }
+    var chars = [];
+    for (var k = 0; k < idLength; k++) {
+        var rem = 0;
+        for (var i = 0; i < 16; i++) {
+            var value = rem * 256 + digits[i];
+            digits[i] = value \ 62;
+            rem = value % 62;
+        }
+        chars.push(base62Alphabet[rem]);
+    }
+    return "".join(chars.reverse());
+}
+
+// Generates a cryptographically random 128-bit UUIDv4 encoded as a 22-character zero-padded Base-62 string.
+export function newId() {
+    var raw = crypto.randomBytes(16);
+    var digits = [];
+    for (var i = 0; i < 16; i++) {
+        digits.push(raw[i]);
+    }
+    // RFC 4122 version 4 (0100xxxx) and variant (10xxxxxx).
+    digits[6] = (digits[6] % 16) + 64;
+    digits[8] = (digits[8] % 64) + 128;
+    return encodeId(digits);
+}
+
+// Whether text is a valid 22-character zero-padded Base-62 128-bit user id (non-zero and at most 2^128 - 1).
+export function isId(text) {
+    if (!(text is String) || text.length != idLength || text == zeroId || text > maxId) {
+        return false;
+    }
+    foreach (var c in text) {
+        if (!base62Alphabet.contains(c)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // A name: 2 to 40 letters and digits of any script, with spaces, dots, hyphens and underscores between them.
 const namePattern = new Regex("^[\\p{L}\\p{N}](?:[\\p{L}\\p{N} ._-]*[\\p{L}\\p{N}])?$");
@@ -67,14 +122,21 @@ export async function verify(password, passwordHash) {
     return matches && passwordHash != null;
 }
 
-// Makes a member, its name and address checked by the caller, given its password's hash, and gives its id. confirmed
-// is when its address was confirmed, or null.
+// Makes a member, its name and address checked by the caller, given its password's hash, and gives its Base-62 GUID id.
+// confirmed is when its address was confirmed, or null.
 export async function make(db, name, email, passwordHash, now, confirmed) {
-    return await insert(db, "users", {
-        name: name.trim(), name_key: keyOf(name), email: email.trim(), email_key: keyOf(email),
+    var id = newId();
+    await db.execute("""
+        INSERT INTO users (id, name, name_key, email, email_key, password_hash, created_at, confirmed_at,
+                           time_zone, language, signature, post_count, last_seen_at)
+        VALUES (@id, @name, @name_key, @email, @email_key, @password_hash, @created_at, @confirmed_at,
+                @time_zone, @language, @signature, @post_count, @last_seen_at)
+        """, {
+        id: id, name: name.trim(), name_key: keyOf(name), email: email.trim(), email_key: keyOf(email),
         password_hash: passwordHash, created_at: now, confirmed_at: confirmed,
         time_zone: null, language: null, signature: null, post_count: 0, last_seen_at: null
     });
+    return id;
 }
 
 // Puts a member in the group of a kind: "members", "moderators" or "administrators".
@@ -87,6 +149,9 @@ const columns = "id, name, email, password_hash, created_at, confirmed_at, time_
 
 // The member of an id, a name's key or an address's key, or null.
 export async function byId(db, id) {
+    if (!isId(id)) {
+        return null;
+    }
     var rows = await db.query($"SELECT {columns} FROM users WHERE id = @id", { id: id });
     return rows.length == 0 ? null : rows[0];
 }

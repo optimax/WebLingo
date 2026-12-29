@@ -3,7 +3,7 @@
 // ban. Each page's work runs once for each request, from its layout's values, before anything is written.
 
 import { DateTime } from "std:datetime";
-import { begin, open, viewOf, formOf, redirect, idOf, pageOf, pagesOf, topicCrumbs, refuse, signInFirst } from "./forum.wlg";
+import { begin, open, viewOf, formOf, redirect, idOf, userIdOf, pageOf, pagesOf, topicCrumbs, refuse, signInFirst } from "./forum.wlg";
 import boards from "./boards.wlg";
 import topics from "./topics.wlg";
 import posts from "./posts.wlg";
@@ -231,13 +231,13 @@ export async function logPage(request, response) {
     });
 }
 
-// /mod/ban?member=2: a member banned by a moderator, for a day, a week, 30 days or for good, and why, which they are shown
-// when they sign in; or the ban they are under lifted. Never an administrator, nor the moderator themselves.
+// /mod/ban?member=<base62>: a member banned by a moderator, for a day, a week, 30 days or for good, and why, which they
+// are shown when they sign in; or the ban they are under lifted. Never an administrator, nor the moderator themselves.
 export async function banPage(request, response) {
     var site = await begin(request);
     return await site.once("ban", async () => {
         using (var db = await open()) {
-            var member = await users.byId(db, idOf(request.query?["member"]));
+            var member = await users.byId(db, userIdOf(request.query?["member"]));
             if (member != null && member["confirmed_at"] == null) {
                 member = null;
             }

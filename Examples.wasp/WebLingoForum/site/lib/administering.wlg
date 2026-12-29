@@ -4,7 +4,7 @@
 // from its layout's values, before anything is written.
 
 import { DateTime } from "std:datetime";
-import { begin, open, viewOf, formOf, redirect, idOf, pageOf, pagesOf, refuse, signInFirst } from "./forum.wlg";
+import { begin, open, viewOf, formOf, redirect, idOf, userIdOf, pageOf, pagesOf, refuse, signInFirst } from "./forum.wlg";
 import boards from "./boards.wlg";
 import users from "./users.wlg";
 import admin from "./administration.wlg";
@@ -315,13 +315,13 @@ export async function membersPage(request, response) {
     });
 }
 
-// /admin/member?id=2: a member's groups, and their address confirmed. An administrator never takes themselves out of the
-// administrators' group, so that the forum keeps one.
+// /admin/member?id=<base62>: a member's groups, and their address confirmed. An administrator never takes themselves out
+// of the administrators' group, so that the forum keeps one.
 export async function memberPage(request, response) {
     var site = await begin(request);
     return await site.once("member", async () => {
         using (var db = await open()) {
-            var member = await users.byId(db, idOf(request.query?["id"]));
+            var member = await users.byId(db, userIdOf(request.query?["id"]));
             var page = view(site, member == null ? site.t("member.notFound") : member["name"]);
             page.crumbs.push([site.t("admin.members"), "/admin/members"]);
             if (member == null) {

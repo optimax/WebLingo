@@ -1,9 +1,12 @@
-// The forum's tables, written as each database's DDL (site/lib/schema.wlg). weblingo test schema-tests.wlg
+// The forum's tables, written as each database's DDL, and the v9 -> v10 Base-62 user id upgrade (site/lib/schema.wlg).
+// weblingo test schema-tests.wlg
 
-import { assertEqual, assertContains } from "std:test";
+import { assertEqual, assertDeepEqual, assertContains } from "std:test";
 import { Database } from "std:db";
+import { DateTime } from "std:datetime";
 import schema from "../site/lib/schema.wlg";
 import { providers } from "../site/lib/sql.wlg";
+import users from "../site/lib/users.wlg";
 
 export class SchemaTests {
     testATableIsWrittenInEachDatabasesDdl() {
@@ -17,7 +20,8 @@ export class SchemaTests {
         // Its foreign keys come in the order of a map's entries, which is not defined.
         var statements = schema.createTable("sqlserver", members);
         assertEqual(statements.length, 2);
-        assertContains(statements[0], "CREATE TABLE group_members (group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, ");
+        assertContains(statements[0],
+            "CREATE TABLE group_members (group_id BIGINT NOT NULL, user_id NVARCHAR(22) COLLATE Latin1_General_BIN2 NOT NULL, ");
         assertContains(statements[0], "PRIMARY KEY (group_id, user_id)");
         assertContains(statements[0], "FOREIGN KEY (group_id) REFERENCES member_groups (id)");
         assertContains(statements[0], "FOREIGN KEY (user_id) REFERENCES users (id)");
@@ -28,11 +32,43 @@ export class SchemaTests {
         var count = schema.create("sqlite").length;
         foreach (var provider in providers) {
             assertEqual(schema.create(provider).length, count);
+            assertEqual(schema.create(provider, 9).length, count);
         }
-        var users = schema.create("mysql").find(s => s.startsWith("CREATE TABLE users "));
-        assertContains(users, "id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(40) NOT NULL");
-        assertContains(users, "confirmed_at DATETIME(3) NULL");
+        var usersV10 = schema.create("mysql").find(s => s.startsWith("CREATE TABLE users "));
+        assertContains(usersV10, "id VARCHAR(22) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, name VARCHAR(40) NOT NULL");
+        assertContains(usersV10, "PRIMARY KEY (id)");
+        assertContains(usersV10, "confirmed_at DATETIME(3) NULL");
+        var usersV9 = schema.create("mysql", 9).find(s => s.startsWith("CREATE TABLE users "));
+        assertContains(usersV9, "id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(40) NOT NULL");
         assertContains(schema.create("postgresql"), "CREATE UNIQUE INDEX users_name_key ON users (name_key)");
+        assertContains(schema.create("postgresql").find(s => s.startsWith("CREATE TABLE users ")), "id VARCHAR(22) NOT NULL");
+    }
+
+    testV10MigrationDdlCoversAllFourProviders() {
+        foreach (var provider in providers) {
+            var stmts = schema.v10MigrationStatements(provider);
+            assertEqual(stmts.length > 0, true);
+            assertEqual(stmts[stmts.length - 1], "DROP TABLE _v10_user_id_map");
+        }
+        var mssql = "\n".join(schema.v10MigrationStatements("sqlserver"));
+        assertContains(mssql, "ALTER TABLE users ADD id_v10 NVARCHAR(22) COLLATE Latin1_General_BIN2 NULL");
+        assertContains(mssql, "EXEC sp_rename 'users.id_v10', 'id', 'COLUMN'");
+        assertContains(mssql, "ALTER TABLE users ADD PRIMARY KEY (id)");
+        assertContains(mssql, "ALTER TABLE group_members ADD PRIMARY KEY (group_id, user_id)");
+        assertContains(mssql, "ALTER TABLE mail_sent ADD written_by_v10 NVARCHAR(22) COLLATE Latin1_General_BIN2 NULL");
+        assertContains(mssql, "ALTER TABLE uploads ADD FOREIGN KEY (user_id) REFERENCES users (id)");
+        assertContains(mssql, "CREATE INDEX uploads_user ON uploads (user_id, kind)");
+
+        var pg = "\n".join(schema.v10MigrationStatements("postgresql"));
+        assertContains(pg, "ALTER TABLE users ALTER COLUMN id DROP IDENTITY IF EXISTS");
+        assertContains(pg, "ALTER TABLE users RENAME COLUMN id_v10 TO id");
+        assertContains(pg, "ALTER TABLE topic_reads ADD PRIMARY KEY (user_id, topic_id)");
+        assertContains(pg, "ALTER TABLE conversations ADD FOREIGN KEY (created_by) REFERENCES users (id)");
+
+        var mysql = "\n".join(schema.v10MigrationStatements("mysql"));
+        assertContains(mysql, "ALTER TABLE users MODIFY COLUMN id BIGINT NOT NULL");
+        assertContains(mysql, "CHANGE COLUMN id_v10 id VARCHAR(22) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, ADD PRIMARY KEY (id)");
+        assertContains(mysql, "ALTER TABLE group_members DROP PRIMARY KEY, DROP COLUMN user_id, CHANGE COLUMN user_id_v10 user_id");
     }
 
     async testTheSchemaIsMadeAndItsVersionRead() {
@@ -44,6 +80,90 @@ export class SchemaTests {
             assertEqual(await schema.versionOf(db), 0);
             await db.execute("INSERT INTO schema_version (version) VALUES (@version)", { version: schema.version });
             assertEqual(await schema.versionOf(db), schema.version);
+        }
+    }
+
+    async testV9DatabaseUpgradesInPlaceToV10PreservingAllDataAndForeignKeys() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            foreach (var statement in schema.create("sqlite", 9)) {
+                await db.execute(statement);
+            }
+            await db.execute("INSERT INTO schema_version (version) VALUES (9)");
+            var now = DateTime.utc(2026, 12, 28, 12, 0);
+            await db.execute("""
+                INSERT INTO users (id, name, name_key, email, email_key, password_hash, created_at, confirmed_at, post_count)
+                VALUES (1, 'Anna', 'anna', 'anna@example.com', 'anna@example.com', 'h1', @now, @now, 2),
+                       (2, 'Bob', 'bob', 'bob@example.com', 'bob@example.com', 'h2', @now, @now, 1)
+                """, { now: now });
+            await db.execute("INSERT INTO member_groups (id, name, kind) VALUES (1, 'Members', 'members'), (2, 'Administrators', 'administrators')");
+            await db.execute("INSERT INTO group_members (group_id, user_id) VALUES (1, 1), (2, 1), (1, 2)");
+            await db.execute("INSERT INTO categories (id, name, sort_order) VALUES (1, 'General', 1)");
+            await db.execute("INSERT INTO boards (id, category_id, name, sort_order, topic_count, post_count, last_post_id) VALUES (1, 1, 'Welcome', 1, 1, 2, 2)");
+            await db.execute("""
+                INSERT INTO topics (id, board_id, user_id, title, created_at, post_count, view_count, last_post_id, last_post_at, pinned, locked, deleted)
+                VALUES (1, 1, 1, 'Hello', @now, 2, 5, 2, @now, 0, 0, 0)
+                """, { now: now });
+            await db.execute("""
+                INSERT INTO posts (id, topic_id, user_id, body, created_at, edited_at, edited_by, deleted)
+                VALUES (1, 1, 1, 'First', @now, NULL, NULL, 0),
+                       (2, 1, 2, 'Reply', @now, @now, 1, 0)
+                """, { now: now });
+            await db.execute("INSERT INTO tokens (id, user_id, kind, token_hash, created_at, expires_at) VALUES (1, 2, 'reset', 'abc', @now, @now)", { now: now });
+            await db.execute("INSERT INTO sign_in_failures (id, user_id, failed_at) VALUES (1, 2, @now)", { now: now });
+            await db.execute("INSERT INTO topic_reads (user_id, topic_id, last_read_post_id) VALUES (1, 1, 2)");
+            await db.execute("INSERT INTO topic_watches (user_id, topic_id, notified) VALUES (1, 1, 0)");
+            await db.execute("INSERT INTO bans (id, user_id, ends_at, reason, created_at, created_by) VALUES (1, 2, NULL, 'Test', @now, 1)", { now: now });
+            await db.execute("INSERT INTO reports (id, post_id, user_id, reason, created_at, resolved_at, resolved_by) VALUES (1, 2, 1, 'Spam', @now, @now, 1)", { now: now });
+            await db.execute("INSERT INTO moderation_log (id, user_id, action, topic_id, post_id, member_id, details, created_at) VALUES (1, 1, 'ban', NULL, NULL, 2, 'Test', @now)", { now: now });
+            await db.execute("INSERT INTO conversations (id, subject, created_by, created_at, last_message_id, last_message_at) VALUES (1, 'Hi', 1, @now, 1, @now)", { now: now });
+            await db.execute("INSERT INTO conversation_members (conversation_id, user_id, last_read_id) VALUES (1, 1, 1), (1, 2, 0)");
+            await db.execute("INSERT INTO messages (id, conversation_id, user_id, body, created_at) VALUES (1, 1, 1, 'Hey Bob', @now)", { now: now });
+            await db.execute("INSERT INTO post_words (word, post_id) VALUES ('first', 1), ('reply', 2)");
+            await db.execute("INSERT INTO uploads (id, user_id, kind, stored_name, type, name, size, created_at, post_id) VALUES (1, 2, 'avatar', 'deadbeef', 'image/png', 'bob.png', 16, @now, NULL)", { now: now });
+            await db.execute("INSERT INTO mail_sent (id, to_address, user_id, kind, subject, written_by, sent, created_at) VALUES (1, 'bob@example.com', 2, 'written', 'Hi', 1, 1, @now), (2, 'ext@example.com', NULL, 'written', 'Ext', 1, 1, @now)", { now: now });
+
+            await db.execute("PRAGMA foreign_keys = OFF");
+            await db.transaction(async () => {
+                await schema.upgradeToV10(db);
+                await db.execute("UPDATE schema_version SET version = 10");
+            });
+            await db.execute("PRAGMA foreign_keys = ON");
+            assertDeepEqual(await db.query("PRAGMA foreign_key_check"), []);
+            assertEqual(await schema.versionOf(db), 10);
+
+            var anna = (await users.byName(db, "anna"))["id"];
+            var bob = (await users.byName(db, "bob"))["id"];
+            assertEqual(users.isId(anna), true);
+            assertEqual(users.isId(bob), true);
+            assertEqual(anna == bob, false);
+
+            assertDeepEqual((await db.query("SELECT user_id FROM group_members ORDER BY group_id, user_id")).map(r => r["user_id"]).sort(),
+                            [anna, anna, bob].sort());
+            assertEqual((await db.query("SELECT user_id FROM topics WHERE id = 1"))[0]["user_id"], anna);
+            var posts = await db.query("SELECT id, user_id, edited_by FROM posts ORDER BY id");
+            assertDeepEqual([posts[0]["user_id"], posts[0]["edited_by"], posts[1]["user_id"], posts[1]["edited_by"]],
+                            [anna, null, bob, anna]);
+            assertEqual((await db.query("SELECT user_id FROM tokens WHERE id = 1"))[0]["user_id"], bob);
+            assertEqual((await db.query("SELECT user_id FROM sign_in_failures WHERE id = 1"))[0]["user_id"], bob);
+            assertEqual((await db.query("SELECT user_id FROM topic_reads WHERE topic_id = 1"))[0]["user_id"], anna);
+            assertEqual((await db.query("SELECT user_id FROM topic_watches WHERE topic_id = 1"))[0]["user_id"], anna);
+            var ban = (await db.query("SELECT user_id, created_by FROM bans WHERE id = 1"))[0];
+            assertDeepEqual([ban["user_id"], ban["created_by"]], [bob, anna]);
+            var rep = (await db.query("SELECT user_id, resolved_by FROM reports WHERE id = 1"))[0];
+            assertDeepEqual([rep["user_id"], rep["resolved_by"]], [anna, anna]);
+            var logRow = (await db.query("SELECT user_id, member_id FROM moderation_log WHERE id = 1"))[0];
+            assertDeepEqual([logRow["user_id"], logRow["member_id"]], [anna, bob]);
+            assertEqual((await db.query("SELECT created_by FROM conversations WHERE id = 1"))[0]["created_by"], anna);
+            assertEqual((await db.query("SELECT user_id FROM messages WHERE id = 1"))[0]["user_id"], anna);
+            assertEqual((await db.query("SELECT user_id, stored_name FROM uploads WHERE id = 1"))[0]["user_id"], bob);
+            var mails = await db.query("SELECT id, user_id, written_by FROM mail_sent ORDER BY id");
+            assertDeepEqual([mails[0]["user_id"], mails[0]["written_by"], mails[1]["user_id"], mails[1]["written_by"]],
+                            [bob, anna, null, anna]);
+
+            // New member created after upgrade gets a valid Base-62 id too.
+            var carol = await users.make(db, "Carol", "carol@example.com", "h3", now, now);
+            assertEqual(users.isId(carol), true);
+            assertEqual((await users.byId(db, carol))["name"], "Carol");
         }
     }
 }

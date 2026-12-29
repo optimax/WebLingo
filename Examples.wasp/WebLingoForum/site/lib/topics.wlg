@@ -11,7 +11,7 @@ export async function countOnBoard(db, board) {
 }
 
 // A page of a board's topics, the pinned first, then those whose latest post is the latest, each with its author's name,
-// its latest post's author's, and the last of its posts a member saw, last_read, null where they saw none, or for user 0.
+// its latest post's author's, and the last of its posts a member saw, last_read, null where they saw none, or for guest "".
 export async function onBoard(db, board, user, skip, count) {
     return withUnwritten(await db.query($"""
         SELECT t.id, t.title, t.post_count, t.view_count, t.pinned, t.locked, t.created_at, t.last_post_id, t.last_post_at,
@@ -24,7 +24,7 @@ export async function onBoard(db, board, user, skip, count) {
         WHERE t.board_id = @board AND t.deleted = @deleted
         ORDER BY t.pinned DESC, t.last_post_at DESC, t.id DESC
         {page(db.provider)}
-        """, { board: board, user: user, deleted: false, skip: skip, count: count }));
+        """, { board: board, user: user ?? "", deleted: false, skip: skip, count: count }));
 }
 
 // A topic, with its board's and its category's ids and names, or null where there is none of that id, or it is deleted,

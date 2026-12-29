@@ -128,7 +128,7 @@ public sealed class ForumTests
         {
             var acme = Path.Combine(copy, "clients", "acme");
             Assert.Equal((WebLingoCommandLine.Success, "Made the forum's database 'sqlite:" + Path.Combine(acme, "data", "forum.db")
-                + "' on sqlite, version 9, with its administrator Anna.\n", ""),
+                + "' on sqlite, version 10, with its administrator Anna.\n", ""),
                 Run("run", Path.Combine(copy, "setup", "setup.wlg"), "name=Anna", "email=anna@example.com", "password=correct-horse",
                     "database=sqlite:" + Path.Combine(acme, "data", "forum.db"), "uploads=" + Path.Combine(acme, "data", "uploads")));
             var server = WebLingoWaspServer.Create(Path.Combine(acme, "site"), 0, new Dictionary<string, string>(), out var error, out _);
@@ -222,9 +222,9 @@ public sealed class ForumTests
             var setup = Path.Combine(copy, "setup", "setup.wlg");
             // Its members' files' folder made by setup.wlg, given as a path of its own, the tests' folder being no forum's.
             var uploads = "uploads=" + Path.Combine(copy, "data", "uploads");
-            Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 9, with its administrator Anna.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, $"Made the forum's database 'forum' on {provider}, version 10, with its administrator Anna.\n", ""),
                 Run("run", setup, "name=Anna", "email=anna@example.com", "password=correct-horse", uploads));
-            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 9 already: nothing to do.\n", ""),
+            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 10 already: nothing to do.\n", ""),
                 Run("run", setup, uploads));
             Assert.True(Directory.Exists(Path.Combine(copy, "data", "uploads")));
 
@@ -237,22 +237,23 @@ public sealed class ForumTests
                 import { insert } from "../site/lib/sql.wlg";
                 import permissions from "../site/lib/permissions.wlg";
                 using (var db = await Database.open("forum")) {
+                    var anna = (await db.query("SELECT id FROM users WHERE name_key = 'anna'"))[0]["id"];
                     var start = DateTime.utc(2026, 1, 1);
                     var last = 0;
                     for (var i = 1; i <= 30; i++) {
                         var at = start.addHours(i);
-                        var topic = await insert(db, "topics", { board_id: 1, user_id: 1, title: $"Topic {i}", created_at: at,
+                        var topic = await insert(db, "topics", { board_id: 1, user_id: anna, title: $"Topic {i}", created_at: at,
                             post_count: 1, view_count: 0, last_post_id: null, last_post_at: at, pinned: false, locked: i == 30, deleted: false });
                         var count = i == 1 ? 45 : 1;
                         for (var n = 1; n <= count; n++) {
-                            last = await insert(db, "posts", { topic_id: topic, user_id: 1, body: $"Post {n} of topic {i}, <b>not bold</b>",
+                            last = await insert(db, "posts", { topic_id: topic, user_id: anna, body: $"Post {n} of topic {i}, <b>not bold</b>",
                                 created_at: at.addMinutes(n), edited_at: null, edited_by: null, deleted: false });
                         }
                         await db.execute("UPDATE topics SET last_post_id = @post, post_count = @count, last_post_at = @at WHERE id = @id",
                             { post: last, count: count, at: at.addMinutes(count), id: topic });
                     }
                     await db.execute("UPDATE boards SET topic_count = 31, post_count = 75, last_post_id = @post WHERE id = 1", { post: last });
-                    await db.execute("UPDATE users SET post_count = 75 WHERE id = 1");
+                    await db.execute("UPDATE users SET post_count = 75 WHERE id = @anna", { anna: anna });
                     var staff = await insert(db, "boards", { category_id: 1, name: "Staff", description: "For the forum's staff.",
                         sort_order: 2, topic_count: 0, post_count: 0, last_post_id: null });
                     await permissions.giveDefaults(db, staff);
@@ -339,18 +340,21 @@ public sealed class ForumTests
                 Assert.Contains("<h1>No such board</h1>", await Page("/board?id=x", HttpStatusCode.NotFound));
                 await Page("/lib/sql.wlg", HttpStatusCode.NotFound);
 
-                using var bob = await MembersAsync(address, smtp);
-                using var anna = await WritingAsync(address, smtp, bob);
-                await ModerationAsync(address, anna, bob);
-                await AdministrationAsync(address, anna, bob);
-                await MessagesAsync(address, anna, bob);
-                await SearchAsync(address, bob);
-                await FilesAsync(address, copy, anna, bob);
-                await AnnouncementAsync(anna, bob);
-                await MembersOnlyBoardAsync(address, anna, bob);
-                await BoardOffLineAsync(address, anna, bob);
-                await AdministratorsMailAsync(address, smtp, anna, bob);
-                await SignUpAgainAsync(address, smtp, anna);
+                var (bob, annaId, bobId) = await MembersAsync(address, smtp);
+                using (bob)
+                {
+                    using var anna = await WritingAsync(address, smtp, bob, bobId);
+                    await ModerationAsync(address, anna, bob, annaId, bobId);
+                    await AdministrationAsync(address, anna, bob, annaId, bobId);
+                    await MessagesAsync(address, anna, bob, annaId);
+                    await SearchAsync(address, bob);
+                    await FilesAsync(address, copy, anna, bob, annaId, bobId);
+                    await AnnouncementAsync(anna, bob);
+                    await MembersOnlyBoardAsync(address, anna, bob);
+                    await BoardOffLineAsync(address, anna, bob);
+                    await AdministratorsMailAsync(address, smtp, anna, bob, bobId);
+                    await SignUpAgainAsync(address, smtp, anna);
+                }
             }
             finally
             {
@@ -424,7 +428,15 @@ public sealed class ForumTests
     /// list. Each form's token against cross-site request forgery read from the form, as a browser sends it. Gives Bob's
     /// browser, Bob signed in.
     /// </summary>
-    private static async Task<Browser> MembersAsync(string address, SmtpTestServer smtp)
+    /// <summary>Extracts a member's 22-character Base-62 GUID id from a member or admin list link.</summary>
+    private static string MemberId(string page, string name)
+    {
+        var match = Regex.Match(page, $"href=\"/(?:members|admin)/member\\?id=([0-9A-Za-z]{{22}})\">{Regex.Escape(name)}</a>");
+        Assert.True(match.Success, $"No 22-char Base-62 member link for {name} in:\n{page}");
+        return match.Groups[1].Value;
+    }
+
+    private static async Task<(Browser, string, string)> MembersAsync(string address, SmtpTestServer smtp)
     {
         var bob = new Browser(address);
         Task<(HttpStatusCode, string)> Get(string path) => bob.Get(path);
@@ -543,15 +555,21 @@ public sealed class ForumTests
         (status, body, at) = await Post("/account/sign-in", ("name", "Bob"), ("password", "new-password"));
         Assert.Equal((HttpStatusCode.OK, "/"), (status, at));
 
-        // The members, by name, and one member's page.
+        // The members, by name, and one member's page; legacy integer and invalid user ids are rejected.
         (_, body) = await Get("/members");
         var table = body[body.IndexOf("<table class=\"list members\">", StringComparison.Ordinal)..];
         Assert.True(table.IndexOf(">Anna</a>", StringComparison.Ordinal) is > 0 and var anna && anna < table.IndexOf(">Bob</a>", StringComparison.Ordinal), body);
-        (_, body) = await Get("/members/member?id=2");
+        var annaId = MemberId(table, "Anna");
+        var bobId = MemberId(table, "Bob");
+        Assert.NotEqual(annaId, bobId);
+        (_, body) = await Get($"/members/member?id={bobId}");
         Assert.Contains("<h1>Bob</h1>", body);
         Assert.Contains("Bob, of Lodz.", body);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get("/members/member?id=2")).Item1);
         Assert.Equal(HttpStatusCode.NotFound, (await Get("/members/member?id=99")).Item1);
-        return bob;
+        Assert.Equal(HttpStatusCode.NotFound, (await Get("/members/member?id=0000000000000000000000")).Item1);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get("/members/member?id=zzzzzzzzzzzzzzzzzzzzzz")).Item1);
+        return (bob, annaId, bobId);
     }
 
     /// <summary>
@@ -561,7 +579,7 @@ public sealed class ForumTests
     /// another's post and a form from elsewhere are refused. Bob signed in, as the members' walk leaves him; gives Anna's
     /// browser, Anna signed in.
     /// </summary>
-    private static async Task<Browser> WritingAsync(string address, SmtpTestServer smtp, Browser bob)
+    private static async Task<Browser> WritingAsync(string address, SmtpTestServer smtp, Browser bob, string bobId)
     {
         string Mail(int message) => smtp.Messages[message].Replace("=\r\n", "").Replace("=3D", "=");
 
@@ -573,7 +591,7 @@ public sealed class ForumTests
             // The members' list and a member's page are for members alone: a guest is sent to sign in, and the header
             // does not offer them.
             Assert.Equal("/account/sign-in?back=/members?page=2", (await guest.Visit("/members?page=2")).Item3);
-            Assert.Equal("/account/sign-in?back=/members/member?id=2", (await guest.Visit("/members/member?id=2")).Item3);
+            Assert.Equal($"/account/sign-in?back=/members/member?id={bobId}", (await guest.Visit($"/members/member?id={bobId}")).Item3);
             Assert.DoesNotContain("href=\"/members", (await guest.Get("/board?id=1")).Item2);
             Assert.Contains("<a href=\"/members\">Members</a>", (await bob.Get("/board?id=1")).Item2);
             Assert.Contains("Sign in to start a topic", (await guest.Get("/board?id=1")).Item2);
@@ -682,7 +700,7 @@ public sealed class ForumTests
         home = (await bob.Get("/")).Item2;
         Assert.Contains("<td class=\"count\">32 topics<br>79 posts</td>", home);
         Assert.Contains("<a href=\"/topic?id=32\">Tea, or coffee?</a>", home);
-        Assert.Contains("<li>1 post</li>", (await bob.Get("/members/member?id=2")).Item2);
+        Assert.Contains("<li>1 post</li>", (await bob.Get($"/members/member?id={bobId}")).Item2);
 
         // A locked topic takes no replies; a form whose token is not the browser's is refused, and nothing is kept.
         (_, body) = await bob.Get("/topic?id=31");
@@ -705,7 +723,7 @@ public sealed class ForumTests
     /// restored; his post edited, and a reply of his deleted and restored from the log; and Bob banned, which keeps him from
     /// signing in, and the ban lifted. Each of Anna's actions in the moderation log.
     /// </summary>
-    private static async Task ModerationAsync(string address, Browser anna, Browser bob)
+    private static async Task ModerationAsync(string address, Browser anna, Browser bob, string annaId, string bobId)
     {
         // What each may see and do: the staff's board hidden from a guest; Bob reads it, but may not start a topic there;
         // Anna, an administrator, may, and moderates.
@@ -797,9 +815,10 @@ public sealed class ForumTests
 
         // Anna bans Bob for a day: he is signed out, and may not sign in, told until when and why, until she lifts it. No
         // one but a moderator bans, and no one an administrator.
-        Assert.Equal(HttpStatusCode.Forbidden, (await bob.Get("/mod/ban?member=1")).Item1);
-        Assert.Contains("Bob is not banned.", (await anna.Get("/mod/ban?member=2")).Item2);
-        (status, body, at) = await anna.Post("/mod/ban?member=2", ("length", "day"), ("reason", "Too much tea."), ("action", "ban"));
+        Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/mod/ban?member=2")).Item1);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bob.Get($"/mod/ban?member={annaId}")).Item1);
+        Assert.Contains("Bob is not banned.", (await anna.Get($"/mod/ban?member={bobId}")).Item2);
+        (status, body, at) = await anna.Post($"/mod/ban?member={bobId}", ("length", "day"), ("reason", "Too much tea."), ("action", "ban"));
         Assert.True(status == HttpStatusCode.OK, body);
         Assert.Contains("Bob is banned until ", body);
         Assert.Contains(">Sign in</a>", (await bob.Get("/")).Item2);
@@ -807,7 +826,7 @@ public sealed class ForumTests
         Assert.Equal(HttpStatusCode.Forbidden, status);
         Assert.Contains("This account is banned until ", body);
         Assert.Contains("The reason given: Too much tea.", body);
-        (_, body, _) = await anna.Post("/mod/ban?member=2", ("action", "lift"));
+        (_, body, _) = await anna.Post($"/mod/ban?member={bobId}", ("action", "lift"));
         Assert.Contains("Bob is not banned.", body);
         (status, body, at) = await bob.Post("/account/sign-in", ("name", "Bob"), ("password", "new-password"));
         Assert.Equal((HttpStatusCode.OK, "/"), (status, at));
@@ -948,7 +967,7 @@ public sealed class ForumTests
     /// a name no member has refused, and nothing sent; a mail without a recipient, a subject or a text refused. A guest
     /// sent to sign in, and Bob refused. Then every mail the forum has sent, listed in "Mail sent".
     /// </summary>
-    private static async Task AdministratorsMailAsync(string address, SmtpTestServer smtp, Browser anna, Browser bob)
+    private static async Task AdministratorsMailAsync(string address, SmtpTestServer smtp, Browser anna, Browser bob, string bobId)
     {
         using (var guest = new Browser(address))
         {
@@ -956,7 +975,7 @@ public sealed class ForumTests
         }
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.Get("/admin/mail")).Item1);
         Assert.Contains("<a href=\"/admin/mail\">Send mail</a>", (await anna.Get("/admin")).Item2);
-        Assert.Contains("<a href=\"/admin/mail?to=Bob\">Mail them</a>", (await anna.Get("/admin/member?id=2")).Item2);
+        Assert.Contains("<a href=\"/admin/mail?to=Bob\">Mail them</a>", (await anna.Get($"/admin/member?id={bobId}")).Item2);
         var (status, body) = await anna.Get("/admin/mail?to=Bob");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("<input name=\"to\" value=\"Bob\"", body);
@@ -1014,7 +1033,7 @@ public sealed class ForumTests
         Assert.Equal(HttpStatusCode.OK, status);
         var again = body.IndexOf("<td>Again</td>", StringComparison.Ordinal);
         Assert.True(again >= 0 && body.IndexOf("<td>Tea on Friday</td>", StringComparison.Ordinal) > again, body);
-        Assert.Contains("<a href=\"/admin/member?id=2\">Bob</a>", body);
+        Assert.Contains($"<a href=\"/admin/member?id={bobId}\">Bob</a>", body);
         Assert.Contains("friend@example.org", body);
         Assert.Contains("<td>Written by Anna</td>", body);
         Assert.Contains("<td>Confirming an address</td>", body);
@@ -1055,7 +1074,7 @@ public sealed class ForumTests
     /// made and removed, the forum's own not; Bob made a moderator and back, Anna never taking herself out of the
     /// administrators; and a newcomer's address confirmed. A guest sent to sign in, and Bob refused.
     /// </summary>
-    private static async Task AdministrationAsync(string address, Browser anna, Browser bob)
+    private static async Task AdministrationAsync(string address, Browser anna, Browser bob, string annaId, string bobId)
     {
         using (var guest = new Browser(address))
         {
@@ -1123,13 +1142,14 @@ public sealed class ForumTests
 
         // Bob made a moderator, which gives him the moderators' pages, and back; Anna never takes herself out of the
         // administrators.
-        (status, _, at) = await anna.Post("/admin/member?id=2", ("g.2", "1"), ("g.3", "1"), ("action", "groups"));
-        Assert.Equal((HttpStatusCode.OK, "/admin/member?id=2&saved=1"), (status, at));
+        Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/admin/member?id=2")).Item1);
+        (status, _, at) = await anna.Post($"/admin/member?id={bobId}", ("g.2", "1"), ("g.3", "1"), ("action", "groups"));
+        Assert.Equal((HttpStatusCode.OK, $"/admin/member?id={bobId}&saved=1"), (status, at));
         Assert.Contains("<a href=\"/mod/reports\">Moderation</a>", (await bob.Get("/")).Item2);
         Assert.Equal(HttpStatusCode.OK, (await bob.Get("/mod/reports")).Item1);
-        await anna.Post("/admin/member?id=2", ("g.2", "1"), ("action", "groups"));
+        await anna.Post($"/admin/member?id={bobId}", ("g.2", "1"), ("action", "groups"));
         Assert.Equal(HttpStatusCode.Forbidden, (await bob.Get("/mod/reports")).Item1);
-        (status, body, _) = await anna.Post("/admin/member?id=1", ("g.2", "1"), ("action", "groups"));
+        (status, body, _) = await anna.Post($"/admin/member?id={annaId}", ("g.2", "1"), ("action", "groups"));
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Contains("You cannot take yourself out of the administrators&#39; group.", body);
 
@@ -1138,9 +1158,11 @@ public sealed class ForumTests
         (_, body, _) = await carol.Post("/account/sign-up", ("name", "Carol"), ("email", "carol@example.com"), ("password", "carols-password"),
             ("passwordAgain", "carols-password"));
         Assert.Contains("We sent a link to carol@example.com.", body);
-        Assert.Contains(">Carol</a> <span class=\"tag\">Unconfirmed</span>", (await anna.Get("/admin/members")).Item2);
-        (status, _, at) = await anna.Post("/admin/member?id=3", ("action", "confirm"));
-        Assert.Equal((HttpStatusCode.OK, "/admin/member?id=3&saved=1"), (status, at));
+        var adminMembers = (await anna.Get("/admin/members")).Item2;
+        Assert.Contains(">Carol</a> <span class=\"tag\">Unconfirmed</span>", adminMembers);
+        var carolId = MemberId(adminMembers, "Carol");
+        (status, _, at) = await anna.Post($"/admin/member?id={carolId}", ("action", "confirm"));
+        Assert.Equal((HttpStatusCode.OK, $"/admin/member?id={carolId}&saved=1"), (status, at));
         (status, body, at) = await carol.Post("/account/sign-in", ("name", "Carol"), ("password", "carols-password"));
         Assert.Equal((HttpStatusCode.OK, "/"), (status, at));
         Assert.Contains(">Carol</a>", body);
@@ -1151,13 +1173,13 @@ public sealed class ForumTests
     /// conversation new until they read it; Anna replies; Carol leaves it, and reads it no more. A guest is sent to sign in,
     /// and no one reads a conversation they are not in.
     /// </summary>
-    private static async Task MessagesAsync(string address, Browser anna, Browser bob)
+    private static async Task MessagesAsync(string address, Browser anna, Browser bob, string annaId)
     {
         using (var guest = new Browser(address))
         {
             Assert.Equal("/account/sign-in?back=/messages", (await guest.Visit("/messages")).Item3);
         }
-        Assert.Contains("<a href=\"/messages/new?to=Anna\">Send a private message</a>", (await bob.Get("/members/member?id=1")).Item2);
+        Assert.Contains("<a href=\"/messages/new?to=Anna\">Send a private message</a>", (await bob.Get($"/members/member?id={annaId}")).Item2);
         var (status, body, at) = await bob.Post("/messages/new", ("to", "Anna, Nobody"), ("subject", "Tea party"), ("body", "Come at **five**."), ("action", "post"));
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Contains("No member has these names: Nobody.", body);
@@ -1229,7 +1251,7 @@ public sealed class ForumTests
     /// a staff topic's attachment, which a guest cannot tell from none, read by a member; the forum's logo, uploaded by its
     /// administrator, in every page's header, and removed; and Bob's avatar removed.
     /// </summary>
-    private static async Task FilesAsync(string address, string copy, Browser anna, Browser bob)
+    private static async Task FilesAsync(string address, string copy, Browser anna, Browser bob, string annaId, string bobId)
     {
         var uploads = Path.Combine(copy, "data", "uploads");
         byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52];
@@ -1244,18 +1266,20 @@ public sealed class ForumTests
         Assert.Equal((HttpStatusCode.OK, "/account/profile?saved=avatar"), (status, at));
         Assert.Contains("Your avatar is saved.", body);
         Assert.Single(Directory.GetFiles(uploads));
-        var avatar = await guest.Client.GetAsync("/avatar?id=2");
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/avatar?id=2")).Item1);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/avatar?id=not-a-guid")).Item1);
+        var avatar = await guest.Client.GetAsync($"/avatar?id={bobId}");
         Assert.Equal((HttpStatusCode.OK, "image/png"), (avatar.StatusCode, avatar.Content.Headers.ContentType?.MediaType));
         Assert.Equal(png, await avatar.Content.ReadAsByteArrayAsync());
         Assert.False(avatar.Content.Headers.Contains("Content-Disposition"));
-        using (var again = new HttpRequestMessage(HttpMethod.Get, "/avatar?id=2"))
+        using (var again = new HttpRequestMessage(HttpMethod.Get, $"/avatar?id={bobId}"))
         {
             again.Headers.TryAddWithoutValidation("If-None-Match", avatar.Headers.ETag!.Tag);
             Assert.Equal(HttpStatusCode.NotModified, (await guest.Client.SendAsync(again)).StatusCode);
         }
-        Assert.Contains("<img class=\"avatar large\" src=\"/avatar?id=2&amp;v=", (await bob.Get("/members/member?id=2")).Item2);
-        Assert.Contains("<img class=\"avatar\" src=\"/avatar?id=2&amp;v=", (await guest.Get("/topic?id=32")).Item2);
-        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/avatar?id=1")).Item1);
+        Assert.Contains($"<img class=\"avatar large\" src=\"/avatar?id={bobId}&amp;v=", (await bob.Get($"/members/member?id={bobId}")).Item2);
+        Assert.Contains($"<img class=\"avatar\" src=\"/avatar?id={bobId}&amp;v=", (await guest.Get("/topic?id=32")).Item2);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get($"/avatar?id={annaId}")).Item1);
         await bob.PostFiles("/account/profile", [("action", "avatar")], ("avatar", "me2.png", png));
         Assert.Single(Directory.GetFiles(uploads));
 
@@ -1320,9 +1344,139 @@ public sealed class ForumTests
         Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/logo")).Item1);
 
         await bob.Post("/account/profile", ("action", "removeAvatar"));
-        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get("/avatar?id=2")).Item1);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Get($"/avatar?id={bobId}")).Item1);
         Assert.DoesNotContain("class=\"avatar\"", (await guest.Get("/topic?id=32")).Item2);
         Assert.Equal(3, Directory.GetFiles(uploads).Length);
+    }
+
+    /// <summary>
+    /// Upgrading an existing v9 SQLite forum database to v10 through <c>setup.wlg</c>: existing users, groups, topics,
+    /// posts and uploaded avatars are preserved under new 22-character Base-62 GUID user ids, legacy integer sessions are
+    /// safely treated as signed out, and legacy integer member/avatar URLs return 404.
+    /// </summary>
+    [Fact]
+    public async Task AV9DatabaseIsUpgradedToV10WithExistingData()
+    {
+        var copy = CopyForum();
+        try
+        {
+            var uploadsDir = Path.Combine(copy, "data", "uploads");
+            Directory.CreateDirectory(uploadsDir);
+            byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52];
+            File.WriteAllBytes(Path.Combine(uploadsDir, "b0b00000000000000000000000000001"), png);
+
+            // Seed a genuine v9 database with Anna (1, admin) and Bob (2, member), topic, posts, avatar, and a legacy
+            // database session holding integer user id 1.
+            var databases = new Dictionary<string, string> { ["forum"] = "sqlite:../data/forum.db" };
+            File.WriteAllText(Path.Combine(copy, "site", "wasp.config"), JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["databases"] = databases,
+                ["files"] = new Dictionary<string, object> { ["write"] = new[] { "../data/uploads" } },
+                ["sessions"] = new Dictionary<string, object> { ["store"] = "database", ["database"] = "forum", ["create"] = true }
+            }));
+            var legacySessionId = "0123456789abcdef0123456789abcdef";
+            var seed = Path.Combine(copy, "setup", "seed-v9.wlg");
+            File.WriteAllText(seed, $$"""
+                import { Database } from "std:db";
+                import { DateTime } from "std:datetime";
+                import schema from "../site/lib/schema.wlg";
+                import users from "../site/lib/users.wlg";
+                import permissions from "../site/lib/permissions.wlg";
+                import search from "../site/lib/search.wlg";
+                using (var db = await Database.open("forum")) {
+                    foreach (var stmt in schema.create(db.provider, 9)) {
+                        await db.execute(stmt);
+                    }
+                    await db.execute("INSERT INTO schema_version (version) VALUES (9)");
+                    var now = DateTime.utc(2026, 12, 28, 12, 0);
+                    var annaHash = await users.hash("correct-horse");
+                    var bobHash = await users.hash("bobs-password");
+                    await db.execute("INSERT INTO member_groups (id, name, kind) VALUES (1, 'Guests', 'guests'), (2, 'Members', 'members'), (3, 'Moderators', 'moderators'), (4, 'Administrators', 'administrators')");
+                    await db.execute("INSERT INTO users (id, name, name_key, email, email_key, password_hash, created_at, confirmed_at, post_count) VALUES (1, 'Anna', 'anna', 'anna@example.com', 'anna@example.com', @ah, @now, @now, 1), (2, 'Bob', 'bob', 'bob@example.com', 'bob@example.com', @bh, @now, @now, 1)", { ah: annaHash, bh: bobHash, now: now });
+                    await db.execute("INSERT INTO group_members (group_id, user_id) VALUES (2, 1), (4, 1), (2, 2)");
+                    await db.execute("INSERT INTO categories (id, name, sort_order) VALUES (1, 'General', 1)");
+                    await db.execute("INSERT INTO boards (id, category_id, name, description, sort_order, topic_count, post_count, last_post_id) VALUES (1, 1, 'Welcome', 'Legacy v9 board.', 1, 1, 2, 2)");
+                    await permissions.giveDefaults(db, 1);
+                    await db.execute("INSERT INTO topics (id, board_id, user_id, title, created_at, post_count, view_count, last_post_id, last_post_at, pinned, locked, deleted) VALUES (1, 1, 1, 'Legacy v9 topic', @now, 2, 3, 2, @now, 0, 0, 0)", { now: now });
+                    await db.execute("INSERT INTO posts (id, topic_id, user_id, body, created_at, edited_at, edited_by, deleted) VALUES (1, 1, 1, 'From Anna in v9.', @now, NULL, NULL, 0), (2, 1, 2, 'Reply from Bob in v9.', @now, @now, 1, 0)", { now: now });
+                    await db.execute("INSERT INTO uploads (id, user_id, kind, stored_name, type, name, size, created_at, post_id) VALUES (1, 2, 'avatar', 'b0b00000000000000000000000000001', 'image/png', 'bob.png', 16, @now, NULL)", { now: now });
+                    await search.indexAll(db);
+                    await db.execute("CREATE TABLE wasp_sessions (id TEXT NOT NULL PRIMARY KEY, data TEXT NOT NULL, used INTEGER NOT NULL, locked_until INTEGER NULL)");
+                    await db.execute("CREATE INDEX wasp_sessions_used ON wasp_sessions (used)");
+                    await db.execute("INSERT INTO wasp_sessions (id, data, used, locked_until) VALUES ('schema', '{\"schema\": 1}', 9223372036854775807, NULL)");
+                    await db.execute("INSERT INTO wasp_sessions (id, data, used, locked_until) VALUES ('{{legacySessionId}}', '{\"user\":\"1\"}', 4102444800000, NULL)");
+                }
+                """);
+            Assert.Equal((WebLingoCommandLine.Success, "", ""), Run("run", seed));
+
+            var setup = Path.Combine(copy, "setup", "setup.wlg");
+            var uploads = "uploads=" + uploadsDir;
+            Assert.Equal((WebLingoCommandLine.Success, "Upgraded the forum's database 'forum' on sqlite from version 9 to 10.\n", ""),
+                Run("run", setup, uploads));
+            Assert.Equal((WebLingoCommandLine.Success, "The forum's database 'forum' is at version 10 already: nothing to do.\n", ""),
+                Run("run", setup, uploads));
+
+            var server = WebLingoWaspServer.Create(Path.Combine(copy, "site"), 0, new Dictionary<string, string>(), out var error, out _);
+            Assert.True(server is not null, error);
+            await server.StartAsync();
+            try
+            {
+                var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+
+                // A browser carrying the pre-upgrade integer session cookie is safely treated as signed out.
+                using (var legacy = new HttpClient { BaseAddress = new Uri(address) })
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, "/");
+                    req.Headers.Add("Cookie", $"WASPSESSIONID={legacySessionId}");
+                    using var resp = await legacy.SendAsync(req);
+                    var legacyBody = await resp.Content.ReadAsStringAsync();
+                    Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.Contains(">Sign in</a>", legacyBody);
+                    Assert.DoesNotContain(">Profile</a>", legacyBody);
+                }
+
+                using var anna = new Browser(address);
+                var (status, body, at) = await anna.Post("/account/sign-in", ("name", "Anna"), ("password", "correct-horse"));
+                Assert.Equal((HttpStatusCode.OK, "/"), (status, at));
+                Assert.Contains("<a href=\"/admin\">Administration</a>", body);
+
+                (_, var membersPage) = await anna.Get("/members");
+                var annaId = MemberId(membersPage, "Anna");
+                var bobId = MemberId(membersPage, "Bob");
+                Assert.NotEqual(annaId, bobId);
+
+                (_, var bobProfile) = await anna.Get($"/members/member?id={bobId}");
+                Assert.Contains("<h1>Bob</h1>", bobProfile);
+                Assert.Contains($"src=\"/avatar?id={bobId}&amp;v=1\"", bobProfile);
+
+                (_, var bobAdmin) = await anna.Get($"/admin/member?id={bobId}");
+                Assert.Contains("bob@example.com", bobAdmin);
+
+                var avatarResp = await anna.Client.GetAsync($"/avatar?id={bobId}");
+                Assert.Equal(HttpStatusCode.OK, avatarResp.StatusCode);
+                Assert.Equal(png, await avatarResp.Content.ReadAsByteArrayAsync());
+
+                (_, var topicPage) = await anna.Get("/topic?id=1");
+                Assert.Contains("From Anna in v9.", topicPage);
+                Assert.Contains("Reply from Bob in v9.", topicPage);
+                Assert.Contains($"href=\"/members/member?id={annaId}\"", topicPage);
+                Assert.Contains($"href=\"/members/member?id={bobId}\"", topicPage);
+
+                // Legacy integer user ids return 404 after upgrade.
+                Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/members/member?id=1")).Item1);
+                Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/admin/member?id=2")).Item1);
+                Assert.Equal(HttpStatusCode.NotFound, (await anna.Get("/avatar?id=2")).Item1);
+            }
+            finally
+            {
+                await server.StopAsync();
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(copy, recursive: true);
+        }
     }
 
     private static (int, string, string) Run(params string[] arguments)
