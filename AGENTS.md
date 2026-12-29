@@ -28,6 +28,10 @@ Trust the source tree over earlier chats, stale notes and another agent's descri
 
 Report to the user at least every five minutes, or they will think you hung. Run long tasks in the background.
 
+## Sharing the Machine
+
+Never use more than 40% of the machine's logical processors, whatever you run: other agents and the user work on it too. With 32 of them (`NUMBER_OF_PROCESSORS` on Windows), that is 12. Count everything of yours that runs at once, subagents and background tasks included, and limit the parallelism of builds, tests and scripts to fit (`-m:N` for `dotnet build`, a test runner's limit of threads or workers), above all for long test suites.
+
 ## Claiming the Project
 
 Where SheepDog's MCP tools (`sheepdog_…`) are available, call `sheepdog_project` before you start (who owns the project, who else works on it), `sheepdog_claim` with a note when you take on a task, and `sheepdog_release` when you hand the project over.
@@ -101,7 +105,7 @@ Take care converting between positions in text: string indices, byte offsets, Un
 
 Run tests as `implementation.md` describes. Check the current configuration, not a runner's older conventions.
 
-- Run only tests the change could affect, also indirectly (callers, shared dependencies, build settings, fixtures, test inputs), and the full suite only when the effect spans it.
+- Run only the tests the change could affect, also indirectly (callers, shared dependencies, build settings, fixtures, test inputs). A test the change cannot possibly have affected is not run, at any stage: after a task, before a commit, a landing or a push. Run the full suite only when the effect spans it.
 - If no result could change, run none. Verify a new batch file that calls an existing build by running it and checking its output and exit code.
 - A change to documents alone (manual, handoff, note, task list) needs no build and no tests, not even tests that read the repository's documents as input. Of "After Each Task" in `implementation.md`, only a check of the documents themselves and the step that puts a document where it is used (a publish copy) remain. A document built into a program, or compared with a test's output, counts as code.
 - Report failures accurately. Never change a test to make a regression pass. Where behavior changed on purpose, update the test after confirming that the new behavior is correct.
@@ -350,7 +354,7 @@ Mark the task [DONE] only when it is completely done: landed in `main`, and pass
 
 ## After Each Task
 
-Do what the project's `implementation.md` says under "After Each Task": its checks, build and publish step. Without such a section, build the solution in Release mode and select tests by section 7, which also says how little is left after a change to documents alone. Say in the task's notes which checks could not be run and on which platforms the work was not tried (section 11). Then push `main` (section 16).
+Do what the project's `implementation.md` says under "After Each Task": its build, its publish step, and of its checks and tests those the change could affect (section 7). Without such a section, build the solution in Release mode and select tests by section 7, which also says how little is left after a change to documents alone. Say in the task's notes which checks could not be run and on which platforms the work was not tried (section 11). Then push `main` (section 16).
 
 ## Done Tasks
 
