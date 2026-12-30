@@ -1,5 +1,15 @@
 # TO-DO WebLingo
 
+## Publish to the Publishing Drive
+
+The user, 2026-12-29, for every project: a project publishes its final artefacts (installers, executables, websites) to one place, its folder on the publishing drive (`AGENTS.md`, section 11, "Publishing"). The folder is `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo`, and a script takes the drive from that environment variable only and stops with a message where it is not set.
+
+Here: the package scripts under `Installers\` write into the repository's own `Installers\` folder, or where `-Destination` says, and the installers are then copied by hand to a folder on a private drive, which `HANDOFF.md` and `DONE.md` name. A tag `v*` makes a draft GitHub pre-release. `build.bat` installs into `C:\Program Files\WebLingo` on the machine: that is the installation that the sites' `web.config` name (the user's decision of 2026-11-16), not a publish destination, and it stays.
+
+To do: a script copies the packages to the folder on the publishing drive, in place of the copy by hand. Section 10 of `implementation.md` holds: no tracked file names the drive's letter, the server or another private path, so the script has only the variable, and `HANDOFF.md` loses the private path it names. Ask the user whether the GitHub release is then made from the published folder.
+
+Record the folder and what goes into it in `implementation.md`. Leave what is in the old place as it is, and say in the task's notes that it is no longer refreshed. Where `OPTIMAX_PUBLISH_DRIVE` is not set on the machine, say so and publish nowhere else. Added by the session that coordinates the projects, from its survey of 2026-12-29: read the sources again before changing them.
+
 ## [DONE] Optional Native GUI Module (`ui:native`)
 
 The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. All six parts below are complete on `main`.
