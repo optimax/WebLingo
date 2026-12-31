@@ -2,7 +2,7 @@
 
 > **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
 
-# TO-DO WASP Forum
+# END-OF-TO-DO
 
 ## [IDLE] BETA Release for Testers
 
@@ -78,8 +78,6 @@ publish it.
 I recommend (a): nothing in the draft waits on me, and the testers wait for it.
 
 A4: (a)
-
-# END-OF-TO-DO
 
 ## [DEFER] Unify Managed and Native, Part 8: Native Linux and macOS Targets
 
