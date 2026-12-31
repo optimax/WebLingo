@@ -10,36 +10,6 @@ To do: a script copies the packages to the folder on the publishing drive, in pl
 
 Record the folder and what goes into it in `implementation.md`. Leave what is in the old place as it is, and say in the task's notes that it is no longer refreshed. Where `OPTIMAX_PUBLISH_DRIVE` is not set on the machine, say so and publish nowhere else. Added by the session that coordinates the projects, from its survey of 2026-12-29: read the sources again before changing them.
 
-## [DONE] Optional Native GUI Module (`ui:native`)
-
-The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. All six parts below are complete on `main`.
-
-2026-12-28 (Gemini 4 Neon Medium): Parts 1–6 complete and verified on Windows x64 (`NativeUiTests` 10/10, `Architecture.Tests` 96/96, `Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification).
-
-## [DONE] Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
-
-`Documents/weblingo-gui-proposal.md`, section 8, Part 1: registered default `"ui"` scheme in `WebLingoSchemes`, refused `"ui:native"` under `wasp` (`WebLingoNativeModuleLoader.RefusedBySites`), added `WL2015` diagnostic on managed `.NET 10` builds, created `WebLingo/src/WebLingo.Ui.Native`, and wired `WebLingo/build-native.ps1` (with `-Incremental`) and `WebLingo/build-native.sh` to compile `ui/native.{dll,so,dylib}` against `--shared-core`, `WebLingo.Engine.nlib`, and read-only sibling `../Native.UI` sources (skipping cleanly when `../Native.UI` is absent).
-
-## [DONE] Optional Native GUI Module (`ui:native`), Part 2: Core Event Loop, Tier 1 Essentials, and Tier 2 `.nuiform` Hydration
-
-`Documents/weblingo-gui-proposal.md`, section 8, Part 2: implemented `UiRuntime` (`UiHostHandle` with attached-child ownership tracking, `UiSubscription` MPSC channel backed by `WebLingoScheduler.TryWaitForHost<T>`, `UiSession` dedicated UI thread + `NativeUiMarshal`), `Control.wlg` / `Timer.wlg` async event dispatchers via `DeclareWebLingoMethods`, optional constructor parameters on `WebLingoNativeClass`, `UiPropertyBridge` (typed Tier 1–2 properties + `ControlPropertyInspector` fallback), `WebLingoUiModule` (`Form`, `Control`, `Timer`, 20 Tier 1 convenience controls, `ui.create`, `ui.loadForm` / `ui.parseForm` via `NuiformHydrator`, `form.find`, `form.renderToBitmap`, common dialogs, `Clipboard`, `Screen`, `themeMode`/`platform`), and `NativeUiTests` (5/5 passing) plus live `weblingow.exe` `OnDesk` verification on Windows x64. Not yet exercised on Linux, macOS, or `win-x86`/`win-arm64`.
-
-## [DONE] Optional Native GUI Module (`ui:native`), Part 3: Menus, Toolbars, StatusBar, and TrayIcon
-
-`Documents/weblingo-gui-proposal.md`, section 8, Part 3: implemented `ClickItem.wlg` and `WebLingoUiModule.Menus.cs` exposing `MenuItem`, `MainMenu`, `ContextMenu`, `ToolButton`, `ToolBar`, `StatusBar`, `TrayIcon`, `Form.setMenu`/`clearMenu`, `Control.setContextMenu`, and `KeyGesture` shortcut parsing/formatting; verified headlessly in `NativeUiTests.NativeUiPart3MenusToolBarStatusBarAndTrayIcon` on Windows x64. Not yet exercised on Linux, macOS, or interactive system tray.
-
-## [DONE] Optional Native GUI Module (`ui:native`), Part 4: Rich Data, Editing, and Graphics Controls
-
-`Documents/weblingo-gui-proposal.md`, section 8, Part 4: implemented `WebLingoUiModule.RichControls.cs` exposing `DataGrid` (`DataTableSource`, sorting, cell get/set), `CodeEditor` (language highlighting, line numbers, folding, caret navigation), `TreeView`, `ListView`, `PaintBox` (retained Direct2D/Cairo/CoreGraphics command list), `SvgImage`, `NumericUpDown`, `TrackBar`, `DateTimePicker`, `RichTextBox`, plus first-class `TabControl`, `SplitContainer`, and `GridPanel` methods and rich-control events; verified headlessly in `NativeUiTests.NativeUiPart4RichControls` on Windows x64. Not yet exercised on Linux or macOS.
-
-## [DONE] Optional Native GUI Module (`ui:native`), Part 5: Themes, MVVM Data Binding, and `NuiformGen --lang wlg`
-
-`Documents/weblingo-gui-proposal.md`, section 8, Part 5: implemented `Observable.wlg`, `Form.wlg`, and `WebLingoUiModule.ThemesAndMvvm.cs` exposing built-in and custom `ThemePalette` overrides (`ui.themes`, `ui.setTheme`, `ui.resetTheme`, `form.setTheme`), `ui.Observable` (`ObservableString`/`Int`/`Bool`/`Float` with async `onChange`), `ui.bind` (OneWay/TwoWay/OneTime/OneWayToSource), `form.bindModel` for `.nuiform` `{Bind ...}` expressions, and `form.bindHandlers` for `.nuiform` `On*` attributes; verified headlessly in `NativeUiTests.NativeUiPart5ThemesMvvmAndNuiformBindings` on Windows x64. Optional `NuiformGen --lang wlg` code generation belongs to sibling repository `../Native.UI` (never modified from here per `AGENTS.md`, section 2.2) and can be added there if desired.
-
-## [DONE] Optional Native GUI Module (`ui:native`), Part 6: Cross-Platform Polish, macOS Thread-0 Hook, Installers, and Documentation
-
-`Documents/weblingo-gui-proposal.md`, section 8, Part 6: added lock-free `WebLingoMainThreadLoop` in `WebLingo.Runtime` paired with thread-0 pumping in `WebLingoCommandThread` (`WebLingo.Cli`) and macOS thread-0 dispatch in `UiRuntime.TryStartRun`; fixed post-`Application.Run` teardown order in `UiRuntime` and engine-rebuild invalidation in `build-native.ps1 -Incremental`; wired optional `ui/native.{dll,so,dylib}` bundling into `Installers/Windows/{package-native,package-msi}.ps1`, `Installers/Linux/package-native.ps1`, and `Installers/macOS/package-native.ps1`; added GUI samples under `Examples.wlg/gui/` (`hello-ui.wlg`, `settings.nuiform`, `settings-app.wlg`, `README.md`); and documented `ui:native` in section 35 of `Documents/weblingo-standard-library-reference.md`. Verified on Windows x64 (`NativeUiTests` 10/10, `WebLingo.Architecture.Tests` 96/96, `WebLingo.Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification); not yet exercised on Linux, macOS, `win-x86`, or `win-arm64`.
-
 # END-OF-TO-DO
 
 ## Rewrite the Links App
