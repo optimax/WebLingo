@@ -7089,3 +7089,15 @@ Done (Gemini 4 Neon High, 2026-12-25) — **Version `0.26.2` (`MAXLINGO_ABI_VERS
 The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. All six parts above are complete on `main`.
 
 2026-12-28 (Gemini 4 Neon Medium): Parts 1–6 complete and verified on Windows x64 (`NativeUiTests` 10/10, `Architecture.Tests` 96/96, `Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification).
+
+
+## [DONE] Publish to the Publishing Drive
+
+The user, 2026-12-29, for every project: publish final distribution artefacts to `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` using `OPTIMAX_PUBLISH_DRIVE` only, stop with a message when the variable is unset, remove private drive paths from `HANDOFF.md`, document the folder and contents in `implementation.md`, and ask whether GitHub releases are made from the published folder.
+
+Done (Gemini 4 Neon Medium, 2026-12-31):
+
+- Added `Installers/publish.ps1` and `Installers/publish.bat`, which resolve the destination exclusively from `OPTIMAX_PUBLISH_DRIVE` (`%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo`), exit with code 1 when the variable is unset or the drive is unavailable, copy current-version WebLingo, WASP, and MaxLingo packages from `Installers/` (plus `WebLingo/packages/WebLingo.Embed.<PackageVersion>.nupkg` when present), verify every copied file's SHA-256 against its source, and refresh `SHA256SUMS` in the destination folder (supports `-AllVersions`, `-SkipNuGet`, `-Clean`, and `-WhatIf`).
+- Owner decision (2026-12-31) on GitHub releases: keep `.github/workflows/release.yml` for CI-built managed packages on `v*` tags, and upload locally built native packages to the draft release from `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo`. Recorded in `implementation.md` (sections 10 and 14) and reflected in `TO-DO.md` (`Publish Beta Release`).
+- Removed private drive and local machine paths from `HANDOFF.md` (`implementation.md`, section 10). Left what was previously copied to the old private drive location untouched; it is no longer refreshed.
+- Verified on Windows x64: `Installers\publish.bat` exits with code 1 and prints a clear error when `OPTIMAX_PUBLISH_DRIVE` is unset or points to an unavailable drive; `-WhatIf` dry run succeeds cleanly; full `Installers\publish.bat` run copied and SHA-256 verified 21 `0.27` / `0.27.0` packages (20 Windows installers + `WebLingo.Embed.0.27.0.nupkg`) to `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` and wrote `SHA256SUMS` (21 entries). Not tried locally: Linux and macOS.

@@ -1,15 +1,5 @@
 # TO-DO WebLingo
 
-## Publish to the Publishing Drive
-
-The user, 2026-12-29, for every project: a project publishes its final artefacts (installers, executables, websites) to one place, its folder on the publishing drive (`AGENTS.md`, section 11, "Publishing"). The folder is `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo`, and a script takes the drive from that environment variable only and stops with a message where it is not set.
-
-Here: the package scripts under `Installers\` write into the repository's own `Installers\` folder, or where `-Destination` says, and the installers are then copied by hand to a folder on a private drive, which `HANDOFF.md` and `DONE.md` name. A tag `v*` makes a draft GitHub pre-release. `build.bat` installs into `C:\Program Files\WebLingo` on the machine: that is the installation that the sites' `web.config` name (the user's decision of 2026-11-16), not a publish destination, and it stays.
-
-To do: a script copies the packages to the folder on the publishing drive, in place of the copy by hand. Section 10 of `implementation.md` holds: no tracked file names the drive's letter, the server or another private path, so the script has only the variable, and `HANDOFF.md` loses the private path it names. Ask the user whether the GitHub release is then made from the published folder.
-
-Record the folder and what goes into it in `implementation.md`. Leave what is in the old place as it is, and say in the task's notes that it is no longer refreshed. Where `OPTIMAX_PUBLISH_DRIVE` is not set on the machine, say so and publish nowhere else. Added by the session that coordinates the projects, from its survey of 2026-12-29: read the sources again before changing them.
-
 # END-OF-TO-DO
 
 ## Rewrite the Links App
@@ -53,7 +43,7 @@ What actually remains to get a beta release published:
 1. Decide the release version/commit (Q1) and whether to attach the 3 locally built native `ncs` packages alongside the 18 CI-built managed packages (Q2).
 2. Update `WebLingo/Directory.Build.props` (`<Version>`, if bumping to `0.27`), refresh `Installers/release-notes.md` (current speed/native status, platform table, and changes since `a4fe7de`), and update `Documents/beta-release.md`.
 3. Push `main` and push the release tag so `.github/workflows/release.yml` builds and tests all 18 managed packages across GitHub's Windows, Linux, and macOS runners and creates the draft pre-release with `SHA256SUMS`.
-4. If Q2 includes native packages: build them locally with `Installers\Windows\package-native.bat`, attach the 3 native archives to the GitHub draft release, and update `SHA256SUMS` to cover all 21 assets.
+4. If Q2 includes native packages: build them locally with `Installers\Windows\package-native.bat` (and `package-msi.bat`), publish them to `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` via `Installers\publish.bat`, upload the native archives from `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` to the GitHub draft release, and update `SHA256SUMS` to cover all assets.
 5. Owner reviews the draft on https://github.com/optimax/WebLingo/releases, clicks **Publish release** (keeping **Set as a pre-release** checked), and deletes the superseded unpublished `v0.26` draft if replaced by `v0.27`.
 6. Agent verifies the published release is public, downloads every asset and checks it against `SHA256SUMS`, records the release in `HANDOFF.md`, and closes both this task and `BETA Release for Testers`.
 

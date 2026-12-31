@@ -436,6 +436,14 @@ WebLingo is free and open source under the MIT License (the owner's answer, 24 N
 
 `THIRD_PARTY_NOTICES.md`, at the root, is the inventory of what WebLingo ships (the owner's answer, 25 November 2026, A4 (a) of "A License and a Security Policy"; specification, section 12.3): each package `weblingo`, `weblingow` and `wasp` are built with, its own dependencies included, with its version, its license, its copyright and which program uses it; the runtimes the self-contained packages carry; each license's text; and the notices Microsoft gives for .NET's libraries and runtimes, each package's `THIRD-PARTY-NOTICES.TXT`, as it is. Every package an installer makes carries it beside `LICENSE`. A package added, upgraded or removed, its own dependencies included, updates it in the same change: its row, a license's text it brings, and the notices of a .NET version it brings, copied from the package's own `THIRD-PARTY-NOTICES.TXT` in the NuGet cache, as well as naming it, its version and its license in the task's notes and the commit message; `ThirdPartyNoticesTests` (`WebLingo.Architecture.Tests`) fails while the table "Packages" differs from the packages the programs' `.deps.json` files name. A test's or a tool's package, which no installer ships, is not listed.
 
+## Publishing Final Artefacts
+
+Final distribution packages are published to `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` (`AGENTS.md`, section 11, "Publishing") by `Installers/publish.ps1` (invoked by `Installers/publish.bat`), run on demand after building packages rather than automatically after every task. The script reads the drive letter exclusively from `OPTIMAX_PUBLISH_DRIVE` and exits with an error if the variable is unset or the drive is unavailable, publishing nowhere else; no tracked file names a drive letter, server, or private path.
+
+By default, `Installers/publish.ps1` copies all packages in `Installers/` matching the current `<Version>` (`WebLingo/Directory.Build.props`) and `<PackageVersion>` (`WebLingo/src/WebLingo.Embed/WebLingo.Embed.csproj`) — managed Windows WebLingo and WASP ZIPs, native Windows WebLingo+WASP MSIs and ZIPs, Linux and macOS WebLingo tarballs and `.deb` packages, and native MaxLingo ZIPs and tarballs — plus `WebLingo/packages/WebLingo.Embed.<PackageVersion>.nupkg` when present, verifies every copied file's SHA-256 against its source, and refreshes `SHA256SUMS` in `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` (switches: `-AllVersions`, `-SkipNuGet`, `-Clean`, `-WhatIf`). `build.bat` installs into `C:\Program Files\WebLingo` for local IIS sites' `web.config` (the owner's decision, 16 November 2026) and is not a publish destination.
+
+**GitHub releases (owner decision, 31 December 2026):** `.github/workflows/release.yml` stays responsible for building and testing the 18 managed packages across Windows, Linux, and macOS on `v*` tags and creating the draft GitHub pre-release. Any locally built native (`ncs`) packages included in a GitHub release are uploaded to that draft release from `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo`, refreshing the draft's `SHA256SUMS`.
+
 ------
 
 # 11. Known Traps
@@ -715,5 +723,5 @@ The open questions (section 10), and anything the specification marks Proposed o
 
 `AGENTS.md`, section 19, sends the agent here after each task ("After Each Task"), and counts a task as done once its work has landed in `main` and passed what this section asks.
 
-- Run the checks of section 8, "A Finished Task's Checks", those that apply to the task. They are all there is to build and check: this repository has no publish step after a task.
+- Run the checks of section 8, "A Finished Task's Checks", those that apply to the task. Publishing final packages to `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo` (`Installers/publish.bat`, section 10) is run on demand when installers are built, not automatically after every task.
 - Only Windows is tried locally, so the task's notes say which platforms the work was not tried on (section 8, the same place, and section 11, "CI Runs Only on a Push").
