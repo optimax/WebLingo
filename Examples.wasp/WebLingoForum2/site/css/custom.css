@@ -1,0 +1,888 @@
+/* Web Lingo Forum 2's visual identity over WebLingoForum.Base:
+   - Deep obsidian canvas + elevated slate cards + warm copper-amber accent (customizable via /admin/settings)
+   - Serif editorial display headings paired with clean sans-serif UI text
+   - Two-column sidebar rail + scrolling content stage with top breadcrumb & quick-search bar
+   - Card-grid board directory, stacked discussion feed, and horizontal top-header post cards */
+
+html.forum2 {
+  font-size: 100%;
+  color-scheme: dark;
+}
+
+body.f2-body {
+  margin: 0;
+  font: 1rem/1.6 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  color: var(--text);
+  background: radial-gradient(circle at top right, color-mix(in srgb, var(--accent) 11%, transparent), transparent 42rem), var(--background);
+  min-height: 100vh;
+}
+
+/* Override base typography & containers */
+.f2-body h1 {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin: 0 0 0.75rem;
+  color: var(--text);
+}
+
+.f2-body h2 {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text);
+  background: none;
+  padding: 0;
+  margin: 0 0 0.65rem;
+  border-radius: 0;
+}
+
+.f2-body a {
+  color: color-mix(in srgb, var(--accent) 88%, #ffffff);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.f2-body a:hover {
+  color: #ffffff;
+}
+
+/* Two-column app shell */
+.f2-shell {
+  display: grid;
+  grid-template-columns: 16.5rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+/* Left sidebar rail */
+.f2-rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 1.5rem 1.15rem;
+  background: color-mix(in srgb, var(--surface) 92%, #000000);
+  border-right: 1px solid var(--border);
+}
+
+.f2-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  text-decoration: none;
+  color: var(--text);
+}
+
+.f2-monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 65%, #f59e0b));
+  color: var(--accent-text);
+  font-family: Georgia, serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  flex-shrink: 0;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.f2-brand-logo {
+  height: 2.35rem;
+  width: auto;
+  border-radius: 8px;
+}
+
+.f2-brand-name {
+  font-family: Georgia, "Iowan Old Style", serif;
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.f2-brand-desc {
+  margin: 0.65rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.f2-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.f2-nav-divider {
+  display: block;
+  height: 1px;
+  margin: 0.5rem 0;
+  background: var(--border);
+}
+
+.f2-nav-item {
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  font-size: 0.94rem;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.f2-nav-item:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+}
+
+.f2-rail[data-path="/"] .f2-nav-item[href="/"],
+.f2-rail[data-path="/search"] .f2-nav-item[href="/search"],
+.f2-rail[data-path="/guidelines"] .f2-nav-item[href="/guidelines"],
+.f2-rail[data-path^="/members"] .f2-nav-item[href="/members"],
+.f2-rail[data-path^="/messages"] .f2-nav-item[href="/messages"],
+.f2-rail[data-path^="/drafts"] .f2-nav-item[href="/drafts"],
+.f2-rail[data-path^="/account/profile"] .f2-nav-item[href="/account/profile"],
+.f2-rail[data-path^="/mod/"] .f2-nav-item[href="/mod/reports"],
+.f2-rail[data-path^="/admin"] .f2-nav-item[href="/admin"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.f2-account {
+  margin-top: auto;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.f2-account form {
+  margin: 0;
+}
+
+.f2-user-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 5%, var(--surface));
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.f2-user-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Buttons */
+.f2-btn,
+.f2-body .button,
+.f2-body form.form > button,
+.f2-body form.form > .buttons > button,
+.f2-body button.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: filter 0.15s, background-color 0.15s, border-color 0.15s;
+}
+
+.f2-btn-primary,
+.f2-body .button,
+.f2-body form.form > button,
+.f2-body form.form > .buttons > button,
+.f2-body button.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.f2-btn-primary:hover,
+.f2-body .button:hover,
+.f2-body form.form > button:hover,
+.f2-body button.primary:hover {
+  filter: brightness(1.08);
+  color: var(--accent-text);
+}
+
+.f2-btn-ghost,
+.f2-body button.secondary,
+.f2-body form.form > .buttons > button.secondary {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.f2-btn-ghost:hover,
+.f2-body button.secondary:hover,
+.f2-body form.form > .buttons > button.secondary:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  color: var(--text);
+}
+
+.f2-account .f2-btn {
+  width: 100%;
+}
+
+/* Right stage */
+.f2-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.f2-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding: 0.85rem 2rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background) 88%, var(--surface));
+}
+
+.f2-crumbs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.f2-crumbs li + li::before {
+  content: "/";
+  margin-right: 0.35rem;
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+.f2-crumbs a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.f2-crumbs a:hover {
+  color: var(--accent);
+}
+
+.f2-crumbs [aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.f2-quick-search {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.f2-quick-search input {
+  width: 13.5rem;
+  padding: 0.38rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.f2-quick-search input:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-color: var(--accent);
+}
+
+.f2-quick-search button {
+  padding: 0.38rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.f2-quick-search button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+main.f2-content {
+  max-width: 68rem;
+  width: 100%;
+  margin: 0;
+  padding: 1.75rem 2rem 2.5rem;
+  flex: 1;
+}
+
+/* Editorial Hero Banner */
+.f2-hero {
+  position: relative;
+  padding: 1.75rem 2rem;
+  margin-bottom: 2rem;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--surface)), var(--surface) 60%);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+.f2-eyebrow {
+  margin: 0 0 0.45rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.f2-hero h1 {
+  font-size: 2.25rem;
+  margin: 0 0 0.5rem;
+}
+
+.f2-hero-copy {
+  margin: 0 0 1.2rem;
+  max-width: 44rem;
+  color: var(--muted);
+  font-size: 1.02rem;
+}
+
+.f2-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+/* Categories & Board Card Grid */
+.f2-category {
+  margin-bottom: 2rem;
+}
+
+.f2-category-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.f2-category-head h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.f2-category-rule {
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+
+.f2-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: 1rem;
+}
+
+.f2-board-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s, border-color 0.15s;
+}
+
+.f2-board-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.f2-board-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.f2-board-link {
+  font-family: Georgia, "Iowan Old Style", serif;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.f2-board-link:hover {
+  color: var(--accent);
+}
+
+.f2-board-desc {
+  margin: 0.35rem 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.f2-board-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.f2-pill {
+  display: inline-block;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 6%, var(--background));
+  border: 1px solid var(--border);
+}
+
+.f2-board-last {
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.85rem;
+}
+
+.f2-last-link {
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Board Banner & Topic Feed */
+.f2-board-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.15rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.f2-board-banner h1 {
+  margin: 0;
+}
+
+.f2-board-banner-desc {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+}
+
+.f2-topic-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.f2-topic-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 14rem;
+  gap: 0.65rem 1.25rem;
+  align-items: center;
+  padding: 0.95rem 1.15rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+
+.f2-topic-card.is-pinned {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.f2-topic-card.is-new {
+  border-left-color: color-mix(in srgb, var(--accent) 85%, #ffffff);
+}
+
+.f2-topic-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.f2-topic-link {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.f2-topic-link:hover {
+  color: var(--accent);
+}
+
+.f2-topic-meta {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.f2-topic-last {
+  text-align: right;
+}
+
+.f2-body .tag {
+  background: color-mix(in srgb, var(--text) 14%, var(--background));
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.f2-body .tag.f2-tag-accent,
+.f2-body a.tag.new {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+/* Horizontal Top-Header Post Cards */
+article.post.f2-post {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  margin-bottom: 1rem;
+  overflow: hidden;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+.f2-post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.85rem 1.25rem;
+  background: color-mix(in srgb, var(--background) 55%, var(--surface));
+  border-bottom: 1px solid var(--border);
+}
+
+.f2-post-author {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.f2-avatar,
+.f2-avatar-fallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.f2-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 22%, var(--background));
+  color: var(--accent);
+  font-family: Georgia, serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.f2-author-name {
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.f2-author-name:hover {
+  color: var(--accent);
+}
+
+.f2-author-meta {
+  display: flex;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.f2-post-stamp {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.85rem;
+}
+
+.f2-post-num {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.f2-post-body {
+  padding: 1.15rem 1.35rem;
+}
+
+.f2-post-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.15rem;
+  padding: 0.65rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background) 35%, var(--surface));
+  font-size: 0.86rem;
+}
+
+.f2-post-actions a {
+  text-decoration: none;
+  font-weight: 600;
+}
+
+/* Guidelines page */
+.f2-guidelines .f2-lead {
+  max-width: 48rem;
+  font-size: 1.05rem;
+  color: var(--muted);
+  margin: 0 0 1.5rem;
+}
+
+.f2-guideline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 1rem;
+}
+
+.f2-guideline-card {
+  padding: 1.2rem 1.3rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.f2-guideline-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Dark theme styling for inherited base pages (forms, tables, notices, search, messages, admin, moderation) */
+.f2-body form.form {
+  max-width: 34rem;
+  padding: 1.25rem 1.35rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.f2-body form.form.wide {
+  max-width: none;
+}
+
+.f2-body form.form label > input,
+.f2-body form.form label > select,
+.f2-body form.form label > textarea,
+.f2-body .inline-form input,
+.f2-body select {
+  background: var(--background);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.f2-body table.list {
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.f2-body table.list th {
+  background: color-mix(in srgb, var(--background) 55%, var(--surface));
+}
+
+.f2-body .problems {
+  color: #fecaca;
+  background: #3b1519;
+  border-color: #7f1d1d;
+  border-radius: 10px;
+}
+
+.f2-body .notice,
+.f2-body .preview,
+.f2-body .quoted,
+.f2-body details.moderation,
+.f2-body article.report,
+.f2-body article.message,
+.f2-body article.result {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 10px;
+}
+
+.f2-body .pages a,
+.f2-body .pages strong {
+  border-radius: 8px;
+}
+
+.f2-body button.link {
+  color: color-mix(in srgb, var(--accent) 88%, #ffffff);
+}
+
+.f2-body .body pre {
+  background: var(--background);
+  border-color: var(--border);
+  border-radius: 8px;
+}
+
+.f2-body .body code {
+  background: color-mix(in srgb, var(--text) 8%, var(--background));
+  padding: 0.1rem 0.32rem;
+  border-radius: 4px;
+}
+
+.f2-body .body pre code {
+  background: none;
+  padding: 0;
+}
+
+.f2-body markdown-editor.markdown {
+  border-color: var(--border);
+  border-radius: 8px;
+}
+
+/* Footer */
+.f2-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.25rem;
+  padding: 1.15rem 2rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.f2-footer p {
+  margin: 0;
+}
+
+.f2-footer-links {
+  display: flex;
+  gap: 1rem;
+}
+
+.f2-footer-links a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.f2-footer-links a:hover {
+  color: var(--accent);
+}
+
+/* Responsive collapse */
+@media (max-width: 56rem) {
+  .f2-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .f2-rail {
+    position: static;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 1rem 1.15rem;
+  }
+
+  .f2-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .f2-nav-divider {
+    display: none;
+  }
+
+  .f2-account {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 0;
+  }
+
+  .f2-account .f2-btn {
+    width: auto;
+  }
+
+  .f2-topbar,
+  main.f2-content,
+  .f2-footer {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .f2-topic-card {
+    grid-template-columns: 1fr;
+  }
+
+  .f2-topic-last {
+    text-align: left;
+  }
+}

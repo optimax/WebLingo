@@ -1,0 +1,66 @@
+// The forum's mail, each recorded, sent or not, and listed (site/lib/mail.wlg). Here no wasp.config names a mail server,
+// so every mail fails, as a forum's does before its administrator names one. weblingo test mail-tests.wlg
+
+import { assertEqual, assertDeepEqual, assertContains } from "std:test";
+import { Database } from "std:db";
+import { DateTime } from "std:datetime";
+import schema from "../site/lib/schema.wlg";
+import users from "../site/lib/users.wlg";
+import mail from "../site/lib/mail.wlg";
+
+const now = DateTime.utc(2026, 12, 1, 12, 0);
+
+// The site a page has, as far as the forum's mail reads it: its settings, and its texts, each here its own name.
+class Site {
+    constructor() {
+        this.settings = { name: "Tea Talk", mailFrom: "Tea Talk <tea@example.com>", address: "https://tea.example.com" };
+    }
+    f(name, values) {
+        return name;
+    }
+}
+
+// A database of the forum's in memory, with a member, Bob; returns Bob's Base-62 GUID id.
+async function forum(db) {
+    foreach (var statement in schema.create(db.provider)) {
+        await db.execute(statement);
+    }
+    return await users.make(db, "Bob", "bob@example.com", "no hash", now, null);
+}
+
+export class MailTests {
+    async testEachMailIsRecordedWithWhetherItWentAndWhyNot() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var bob = await forum(db);
+            assertEqual(await mail.sentCount(db), 0);
+            var site = new Site();
+            assertEqual(await mail.send(db, site, "bob@example.com", bob, "mail.reset.subject", "mail.reset.text", { name: "Bob" }), false);
+            assertEqual(await mail.sendWritten(db, site, "ann@example.com", null, "Hello", "A word.", null, bob), false);
+            assertEqual(await mail.sentCount(db), 2);
+            var sent = await mail.sentMail(db, 0, 10);
+            assertDeepEqual(sent.map(row => [row["to_address"], row["user_id"], row["member_name"], row["kind"], row["subject"],
+                                             row["written_by"], row["writer_name"], row["sent"]]),
+                            [["ann@example.com", null, null, "written", "Hello", bob, "Bob", false],
+                             ["bob@example.com", bob, "Bob", "reset", "mail.reset.subject", null, null, false]]);
+            assertContains(sent[0]["failure"], "the configuration names no mail server");
+            assertEqual(sent[0]["created_at"] is DateTime, true);
+            assertDeepEqual((await mail.sentMail(db, 1, 10)).map(row => row["to_address"]), ["bob@example.com"]);
+        }
+    }
+
+    async testASubjectTooLongIsCutShort() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var bob = await forum(db);
+            await mail.sendWritten(db, new Site(), "bob@example.com", bob, "x".repeat(400), "A word.", null, bob);
+            assertEqual((await mail.sentMail(db, 0, 1))[0]["subject"].length, mail.longestSubject);
+        }
+    }
+
+    async testAMailIsTriedWhereItCannotBeRecorded() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var bob = await forum(db);
+            await db.execute("DROP TABLE mail_sent");
+            assertEqual(await mail.send(db, new Site(), "bob@example.com", bob, "mail.confirm.subject", "mail.confirm.text", {}), false);
+        }
+    }
+}

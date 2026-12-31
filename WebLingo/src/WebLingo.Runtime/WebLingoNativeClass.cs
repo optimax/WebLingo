@@ -157,9 +157,13 @@ public sealed class WebLingoNativeClass(string name)
     /// Its constructor, which <c>new</c> runs with the instance first, then the arguments; a class without one takes none,
     /// its instances marked as its own all the same. A constructor is declared once.
     /// </summary>
-    public WebLingoNativeClass DeclareConstructor(int arity, WebLingoNativeFunction constructor)
+    public WebLingoNativeClass DeclareConstructor(int arity, WebLingoNativeFunction constructor) => DeclareConstructor(arity, 0, constructor);
+
+    /// <summary>A constructor whose last <paramref name="optional"/> parameters a call may leave out, each then <c>null</c>.</summary>
+    public WebLingoNativeClass DeclareConstructor(int arity, int optional, WebLingoNativeFunction constructor)
     {
-        if (Check("constructor", arity, Constructor is not null ? "constructor" : null)) Constructor = new("constructor", arity, constructor);
+        if (Check("constructor", arity, Constructor is not null ? "constructor" : null) && CheckOptional("constructor", arity, optional))
+            Constructor = new("constructor", arity, constructor) { Optional = optional };
         return this;
     }
 

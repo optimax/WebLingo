@@ -1,0 +1,65 @@
+<% param site; param post; param number; param topic; param first; param attachments = []; %>
+<% import posts from "/lib/posts.wlg"; import uploads from "/lib/uploads.wlg"; %>
+<article class="post f2-post" id="post-<%= post["id"] %>">
+  <header class="f2-post-head">
+    <div class="f2-post-author">
+<% if (post["user_name"] == null) { %>
+      <span class="f2-avatar-fallback" aria-hidden="true">?</span>
+      <div>
+        <span class="f2-author-name"><%= site.t("user.deleted") %></span>
+      </div>
+<% } else { %>
+<% if (post["user_avatar"] != null) { %>
+      <img class="avatar f2-avatar" src="/avatar?id=<%= post["user_id"] %>&amp;v=<%= post["user_avatar"] %>" alt="" width="44" height="44" loading="lazy">
+<% } else { %>
+      <span class="f2-avatar-fallback" aria-hidden="true"><%= post["user_name"].slice(0, 1).toUpper() %></span>
+<% } %>
+      <div>
+        <a class="f2-author-name" href="/members/member?id=<%= post["user_id"] %>"><%= post["user_name"] %></a>
+        <div class="f2-author-meta">
+          <span><%= site.f("user.posts", { count: post["user_posts"] }) %></span>
+          <span>·</span>
+          <span><%= site.f("user.joined", { time: site.time(post["user_joined"]) }) %></span>
+        </div>
+      </div>
+<% } %>
+    </div>
+    <div class="f2-post-stamp">
+      <a class="f2-post-num" href="#post-<%= post["id"] %>">#<%= number %></a>
+      <span class="note"><%= site.f("topic.postedAt", { time: site.time(post["created_at"]) }) %><% if (post["edited_at"] != null) { %> · <%= site.f("topic.editedAt", { time: site.time(post["edited_at"]) }) %><% } %></span>
+    </div>
+  </header>
+  <div class="f2-post-body">
+    <div class="body"><%- await site.html(post["body"]) %></div>
+<% if (attachments.length > 0) { %>
+    <ul class="attachments">
+<% foreach (var file in attachments) { %>
+<% if (uploads.isPicture(file["type"])) { %>
+      <li class="picture"><a href="/attachment?id=<%= file["id"] %>"><img src="/attachment?id=<%= file["id"] %>" alt="<%= file["name"] %>" loading="lazy"></a></li>
+<% } else { %>
+      <li><a href="/attachment?id=<%= file["id"] %>"><%= file["name"] %></a> <span class="note"><%= uploads.sizeOf(file["size"]) %></span></li>
+<% } %>
+<% } %>
+    </ul>
+<% } %>
+<% if (post["user_signature"] != null) { %>
+    <div class="signature"><%- await site.html(post["user_signature"], "signature") %></div>
+<% } %>
+  </div>
+<% if (site.user != null) { %>
+  <footer class="f2-post-actions">
+<% if (posts.mayReply(site, topic)) { %>
+    <a href="<%= $"/post/reply?topic={topic['id']}&quote={post['id']}" %>"><%= site.t("topic.quote") %></a>
+<% } %>
+<% if (posts.mayEdit(site, topic, post)) { %>
+    <a href="/post/edit?id=<%= post["id"] %>"><%= site.t("topic.edit") %></a>
+<% } %>
+<% if (posts.mayDelete(site, topic, post, first)) { %>
+    <a href="/post/delete?id=<%= post["id"] %>"><%= site.t("topic.delete") %></a>
+<% } %>
+<% if (posts.mayReport(site, topic, post)) { %>
+    <a href="/post/report?id=<%= post["id"] %>"><%= site.t("topic.report") %></a>
+<% } %>
+  </footer>
+<% } %>
+</article>

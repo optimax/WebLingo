@@ -145,7 +145,8 @@ public static class WebLingoSchemes
         files = new WebLingoFileFolders(read, write);
         schemes = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["std"] = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "std"))
+            ["std"] = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "std")),
+            ["ui"] = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "ui"))
         };
         // Windows's own native modules, windows:com among them, beside the program on Windows only (section 3.10).
         if (OperatingSystem.IsWindows()) schemes["windows"] = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "windows"));

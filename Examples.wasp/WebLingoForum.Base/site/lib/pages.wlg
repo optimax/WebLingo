@@ -1,0 +1,241 @@
+// What each of the forum's pages shows, read from the database once for each request, so that a page and its layout
+// share it: its title, the trail of links above it, and its own data, as an object's fields.
+
+import { begin, open, viewOf, redirect, idOf, userIdOf, pageOf, pagesOf, signInFirst, hereOf } from "./forum.wlg";
+import boards from "./boards.wlg";
+import topics from "./topics.wlg";
+import posts from "./posts.wlg";
+import reading from "./reading.wlg";
+import users from "./users.wlg";
+import search from "./search.wlg";
+import uploads from "./uploads.wlg";
+import url from "std:url";
+import permissions from "./permissions.wlg";
+
+function view(site, title, crumbs) {
+    return viewOf(site, title, crumbs);
+}
+
+// The page a query asks for, within the pages there are.
+function pageWithin(request, pages) {
+    var page = pageOf(request.query?["page"]);
+    return page > pages ? pages : page;
+}
+
+// The front page: the categories and the boards the reader may see, a category without one left out.
+export async function indexPage(request) {
+    var site = await begin(request);
+    return await site.once("index", async () => {
+        var page = view(site, site.t("index.title"), []);
+        page.categories = [];
+        using (var db = await open()) {
+            foreach (var category in await boards.index(db)) {
+                category["boards"] = category["boards"].filter(board => site.can(board["id"], "see"));
+                if (category["boards"].length > 0) {
+                    page.categories.push(category);
+                }
+            }
+        }
+        return page;
+    });
+}
+
+// A board's page, /board?id=3&page=2: the board, a page of its topics, each marked where it has posts new to the
+// member, and the page numbers; its board null where the query names none the reader may see, and its topics none where
+// they may not read it; and, for a member, whether it is for members alone, and whether they moderate it.
+export async function boardPage(request) {
+    var site = await begin(request);
+    return await site.once("board", async () => {
+        using (var db = await open()) {
+            var board = await boards.one(db, idOf(request.query?["id"]));
+            if (board == null || !site.can(board["id"], "see")) {
+                var missing = view(site, site.t("board.notFound"), []);
+                missing.board = null;
+                return missing;
+            }
+            var page = view(site, board["name"], [[board["category_name"], $"/#category-{board['category_id']}"]]);
+            var perPage = site.settings["topicsPerPage"];
+            page.board = board;
+            page.readable = site.can(board["id"], "read");
+            page.moderates = site.can(board["id"], "moderate");
+            page.membersOnly = site.user != null && await permissions.isMembersOnly(db, board["id"]);
+            page.offline = site.settings["offlineBoards"].contains(board["id"]);
+            page.admin = site.permissions.admin;
+            if (!page.readable) {
+                page.pages = 1;
+                page.page = 1;
+                page.topics = [];
+                return page;
+            }
+            page.pages = pagesOf(await topics.countOnBoard(db, board["id"]), perPage);
+            page.page = pageWithin(request, page.pages);
+            page.topics = await topics.onBoard(db, board["id"], site.user?["id"] ?? "", (page.page - 1) * perPage, perPage);
+            foreach (var topic in page.topics) {
+                topic["new"] = reading.isNew(site.user, topic);
+            }
+            return page;
+        }
+    });
+}
+
+// A topic's page, /topic?id=42&page=2: the topic, its first post's id, whether the member watches it, a page of its posts,
+// and the page numbers, its view counted, and its posts kept as seen by the member; its topic null where the query names
+// none the reader may read, a deleted one read by its board's moderators alone. For them, the boards they may move it
+// to. With &unread=1, the member is sent on to the first post new to them, or to its last.
+export async function topicPage(request, response) {
+    var site = await begin(request);
+    return await site.once("topic", async () => {
+        using (var db = await open()) {
+            var topic = await topics.one(db, idOf(request.query?["id"]), true);
+            if (topic == null || !site.can(topic["board_id"], "read") || (topic["deleted"] && !site.can(topic["board_id"], "moderate"))) {
+                var missing = view(site, site.t("topic.notFound"), []);
+                missing.topic = null;
+                return missing;
+            }
+            var page = view(site, topic["title"], [[topic["category_name"], $"/#category-{topic['category_id']}"],
+                                                   [topic["board_name"], $"/board?id={topic['board_id']}"]]);
+            var perPage = site.settings["postsPerPage"];
+            page.topic = topic;
+            page.firstPost = await posts.firstOf(db, topic["id"]);
+            page.watching = site.user != null && await reading.isWatching(db, site.user["id"], topic["id"]);
+            page.moderates = site.can(topic["board_id"], "moderate");
+            page.boards = page.moderates ? (await boards.all(db)).filter(board => site.can(board["id"], "moderate")) : [];
+            page.pages = 1;
+            page.page = 1;
+            page.first = 0;
+            page.posts = [];
+            page.attachments = {};
+            page.files = uploads.offered(site.settings, []);
+            if (site.user != null && request.query?["unread"] == "1") {
+                var next = await reading.firstNew(db, site.user, topic["id"]);
+                redirect(response, await posts.linkOf(db, topic["id"], next ?? topic["last_post_id"], perPage));
+                return page;
+            }
+            page.pages = pagesOf(await topics.countOfPosts(db, topic["id"]), perPage);
+            page.page = pageWithin(request, page.pages);
+            page.first = (page.page - 1) * perPage;
+            page.posts = await topics.posts(db, topic["id"], page.first, perPage);
+            page.attachments = await uploads.ofPosts(db, page.posts.map(post => post["id"]));
+            if (topics.counts(site.settings, request, response, topic)) {
+                await topics.viewed(db, topic["id"]);
+            }
+            if (site.user != null && page.posts.length > 0) {
+                await reading.saw(db, site.user["id"], topic["id"], page.posts[page.posts.length - 1]["id"]);
+            }
+            return page;
+        }
+    });
+}
+
+// The longest a search result's excerpt of its post may be, in characters.
+const longestExcerpt = 240;
+
+// A post's beginning, as a search's result shows it: its text on one line, cut where it is too long.
+function excerptOf(body) {
+    var text = " ".join(body.replace("\r", " ").replace("\n", " ").split(" ").filter(word => word != ""));
+    return text.length <= longestExcerpt ? text : text.slice(0, longestExcerpt).trimEnd() + "…";
+}
+
+// The search's page, /search?q=tea+cake&board=3&author=Anna&page=2: the posts that have all the words, on the boards the
+// reader may read, on one of them and by an author where the query names them, the latest first, a page of them, each
+// with its beginning and where it is.
+export async function searchPage(request) {
+    var site = await begin(request);
+    return await site.once("search", async () => {
+        var page = view(site, site.t("search.title"), []);
+        page.values = { q: (request.query?["q"] ?? "").trim(), board: idOf(request.query?["board"]),
+                        author: (request.query?["author"] ?? "").trim() };
+        page.results = [];
+        page.count = 0;
+        page.pages = 1;
+        page.page = 1;
+        page.problem = null;
+        page.searched = false;
+        using (var db = await open()) {
+            page.boards = (await boards.all(db)).filter(board => site.can(board["id"], "read"));
+            var words = search.wordsOf(page.values["q"]);
+            if (words.length == 0) {
+                page.problem = page.values["q"] == "" ? null : "search.noWords";
+                return page;
+            }
+            var author = null;
+            if (page.values["author"] != "") {
+                var member = await users.byName(db, users.keyOf(page.values["author"]));
+                if (member == null) {
+                    page.problem = "search.noAuthor";
+                    return page;
+                }
+                author = member["id"];
+            }
+            var board = page.values["board"] != null && site.can(page.values["board"], "read") ? page.values["board"] : null;
+            var readable = site.permissions.admin ? null : page.boards.map(board => board["id"]);
+            var perPage = site.settings["postsPerPage"];
+            page.searched = true;
+            page.count = await search.count(db, words, readable, board, author);
+            page.pages = pagesOf(page.count, perPage);
+            page.page = pageWithin(request, page.pages);
+            foreach (var post in await search.find(db, words, readable, board, author, (page.page - 1) * perPage, perPage)) {
+                post["excerpt"] = excerptOf(post["body"]);
+                post["link"] = await posts.linkOf(db, post["topic_id"], post["id"], perPage);
+                page.results.push(post);
+            }
+            var pairs = [["q", page.values["q"]]];
+            if (board != null) {
+                pairs.push(["board", $"{board}"]);
+            }
+            if (author != null) {
+                pairs.push(["author", page.values["author"]]);
+            }
+            page.base = "/search?" + url.formatQuery(pairs);
+        }
+        return page;
+    });
+}
+
+// The members' page, /members?page=2: a page of the members, by name, and the page numbers; for members alone, a guest
+// sent to sign in first (the owner's request, 30 November 2026).
+export async function membersPage(request, response) {
+    var site = await begin(request);
+    return await site.once("members", async () => {
+        var page = view(site, site.t("members.title"), []);
+        page.members = [];
+        page.pages = 1;
+        page.page = 1;
+        if (signInFirst(site, response, hereOf(request))) {
+            return page;
+        }
+        var perPage = 50;
+        using (var db = await open()) {
+            page.pages = pagesOf(await users.count(db), perPage);
+            page.page = pageWithin(request, page.pages);
+            page.members = await users.list(db, (page.page - 1) * perPage, perPage);
+        }
+        return page;
+    });
+}
+
+// A member's page, /members/member?id=<base62>: their name, when they joined and were last seen, their posts and signature;
+// its member null where the query names none, or one whose address is not confirmed; for members alone, as the list is,
+// a guest sent to sign in first.
+export async function memberPage(request, response) {
+    var site = await begin(request);
+    return await site.once("member", async () => {
+        if (signInFirst(site, response, hereOf(request))) {
+            var guest = view(site, site.t("members.title"), []);
+            guest.member = null;
+            return guest;
+        }
+        using (var db = await open()) {
+            var member = await users.byId(db, userIdOf(request.query?["id"]));
+            if (member == null || member["confirmed_at"] == null) {
+                var missing = view(site, site.t("member.notFound"), [[site.t("members.title"), "/members"]]);
+                missing.member = null;
+                return missing;
+            }
+            var page = view(site, member["name"], [[site.t("members.title"), "/members"]]);
+            page.member = member;
+            page.avatar = await uploads.avatarOf(db, member["id"]);
+            return page;
+        }
+    });
+}

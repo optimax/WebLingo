@@ -1,0 +1,42 @@
+<% param title; param crumbs = []; param request; import { begin, hereOf } from "/lib/forum.wlg"; %>
+<%
+  // Web Lingo Forum 2's shell over WebLingoForum.Base: a two-column sidebar + content stage layout with a top utility
+  // strip and dark editorial styling. Colors still come from site.settings["colors"] so /admin/settings stays live.
+  var site = await begin(request);
+  var colors = site.settings["colors"];
+%>
+<!doctype html>
+<html lang="<%= site.texts.language %>" class="forum2">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= title %> · <%= site.settings["name"] %></title>
+  <link rel="stylesheet" href="/css/forum.css">
+  <script type="module" src="/js/forum-editor.js"></script>
+  <style>
+    :root {
+      --accent: <%= colors["accent"] %>; --accent-text: <%= colors["accentText"] %>; --background: <%= colors["background"] %>;
+      --surface: <%= colors["surface"] %>; --text: <%= colors["text"] %>; --muted: <%= colors["muted"] %>; --border: <%= colors["border"] %>;
+    }
+  </style>
+  <link rel="stylesheet" href="/css/custom.css">
+</head>
+<body class="f2-body">
+<div class="f2-shell">
+<% include "/includes/header.wasp"; %>
+  <div class="f2-stage">
+    <div class="f2-topbar">
+<% include "/includes/crumbs.wasp"; %>
+      <form class="f2-quick-search" method="get" action="/search" role="search">
+        <input type="search" name="q" placeholder="<%= site.t("nav.search") %>…" aria-label="<%= site.t("nav.search") %>">
+        <button type="submit"><%= site.t("nav.search") %></button>
+      </form>
+    </div>
+    <main class="f2-content">
+<% renderBody(); %>
+    </main>
+<% include "/includes/footer.wasp"; %>
+  </div>
+</div>
+</body>
+</html>

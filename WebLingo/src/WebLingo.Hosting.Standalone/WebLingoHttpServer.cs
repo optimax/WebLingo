@@ -52,7 +52,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             Socket accepted;
             try
             {
-                accepted = await listener.AcceptAsync(stop);
+                accepted = await WebLingoNativeSocketIo.AcceptAsync(listener, stop);
             }
             catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException)
             {
@@ -162,7 +162,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             {
                 MakeRoom();
                 _watching = new CancellationTokenSource();
-                _pending = _stream.ReadAsync(_buffer.AsMemory(_end), _watching.Token).AsTask();
+                _pending = WebLingoNativeSocketIo.ReadAsync(_stream, _buffer.AsMemory(_end), _watching.Token).AsTask();
             }
             var reading = _pending;
             var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -241,7 +241,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 return;
             }
             _watching = new CancellationTokenSource();
-            _pending = _stream.ReadAsync(_buffer.AsMemory(_end), _watching.Token).AsTask();
+            _pending = WebLingoNativeSocketIo.ReadAsync(_stream, _buffer.AsMemory(_end), _watching.Token).AsTask();
             _pending.ContinueWith(read =>
             {
                 if (read.IsCompletedSuccessfully && read.Result > 0) return;
@@ -288,7 +288,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
             timeout.CancelAfter(time);
-            return await _stream.ReadAsync(into, timeout.Token);
+            return await WebLingoNativeSocketIo.ReadAsync(_stream, into, timeout.Token);
         }
 
         /// <summary>
@@ -312,7 +312,7 @@ public sealed class WebLingoHttpServer(WebLingoApplication application, WebLingo
                 }
                 if (span.Length > most + 1) return null; // Its CR may have come, its LF not yet.
                 MakeRoom();
-                var read = await _stream.ReadAsync(_buffer.AsMemory(_end), timeout.Token);
+                var read = await WebLingoNativeSocketIo.ReadAsync(_stream, _buffer.AsMemory(_end), timeout.Token);
                 if (read <= 0) return null;
                 _end += read;
             }

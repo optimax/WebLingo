@@ -1,0 +1,13 @@
+<nav class="f2-crumbs" aria-label="Trail">
+  <ol>
+<% if (request.path == "/") { %>
+    <li><span aria-current="page"><%= site.t("forum.home") %></span></li>
+<% } else { %>
+    <li><a href="/"><%= site.t("forum.home") %></a></li>
+<% foreach (var crumb in crumbs) { %>
+    <li><a href="<%= crumb[1] %>"><%= crumb[0] %></a></li>
+<% } %>
+    <li><span aria-current="page"><%= title %></span></li>
+<% } %>
+  </ol>
+</nav>

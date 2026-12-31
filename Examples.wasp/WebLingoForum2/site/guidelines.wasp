@@ -1,0 +1,22 @@
+<% session readonly; %>
+<% param request; param response; %>
+<% layout "/layouts/main.wasp", { title: "Guidelines" }; %>
+<section class="f2-guidelines">
+  <p class="f2-eyebrow">Web Lingo Forum 2</p>
+  <h1>Community Guidelines</h1>
+  <p class="f2-lead">Web Lingo Forum 2 shares its entire forum engine, database layer, moderation tools, private messages, and administration pages with WebLingo Forum via <code>WebLingoForum.Base</code>, while providing its own dark editorial layout, card views, texts, and plugin.</p>
+  <div class="f2-guideline-grid">
+    <article class="f2-guideline-card">
+      <h2>1. Keep discussions constructive</h2>
+      <p>Be respectful, stay on topic for the board, and explain your reasoning with concrete examples.</p>
+    </article>
+    <article class="f2-guideline-card">
+      <h2>2. Share craft &amp; code clearly</h2>
+      <p>Use Markdown code fences for scripts and templates. Shortcodes like <code>:rocket:</code> and <code>:spark:</code> are enabled by this forum's plugin.</p>
+    </article>
+    <article class="f2-guideline-card">
+      <h2>3. Independent data &amp; branding</h2>
+      <p>Accounts, topics, uploads, and settings here are completely isolated from WebLingo Forum even though both sites run from the same base installation.</p>
+    </article>
+  </div>
+</section>

@@ -31,6 +31,13 @@ public sealed partial class WebLingoVirtualMachine
         private bool _tExactBudget;
         private int _tMinRem;
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe int EnterThreaded(
+            Execution self, WebLingoInstruction* codePtr, WebLingoValue* regPtr, WebLingoValue* constPtr,
+            int pc, int remaining, void** table) =>
+            ((delegate*<Execution, WebLingoInstruction*, WebLingoValue*, WebLingoValue*, int, int, void**, int>)
+                table[(int)codePtr[pc].OpCode])(self, codePtr, regPtr, constPtr, pc, remaining, table);
+
         private static unsafe void InitThreadedTable(void** table)
         {
             delegate*<Execution, WebLingoInstruction*, WebLingoValue*, WebLingoValue*, int, int, void**, int> pFallback = &Op_Fallback;

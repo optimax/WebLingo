@@ -1,0 +1,111 @@
+// Members' passwords and the tokens of the links the forum mails them (site/lib/users.wlg, site/lib/tokens.wlg), and the
+// schema's upgrade from its first version (site/lib/schema.wlg). weblingo test accounts-tests.wlg
+
+import { assertEqual, assertDeepEqual } from "std:test";
+import { Database } from "std:db";
+import { DateTime } from "std:datetime";
+import schema from "../site/lib/schema.wlg";
+import tokens from "../site/lib/tokens.wlg";
+import users from "../site/lib/users.wlg";
+
+// A database of the forum's in memory, with a member, Anna; returns Anna's Base-62 GUID id.
+async function forumWithAnna(db) {
+    foreach (var statement in schema.create(db.provider)) {
+        await db.execute(statement);
+    }
+    var now = DateTime.utc(2026, 11, 25, 12, 0);
+    var id = await users.make(db, "Anna", "Anna@Example.com", "no hash", now, now);
+    assertEqual(users.isId(id), true);
+    return id;
+}
+
+export class AccountsTests {
+    async testAPasswordIsKeptAsItsHash() {
+        var hash = await users.hash("correct-horse");
+        assertEqual(hash.startsWith("pbkdf2-sha256$600000$"), true);
+        assertEqual(await users.verify("correct-horse", hash), true);
+        assertEqual(await users.verify("wrong-horse", hash), false);
+        assertEqual(await users.verify("correct-horse", null), false);
+    }
+
+    async testAMemberIsFoundByNameOrAddressWhateverTheirCase() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var anna = await forumWithAnna(db);
+            assertEqual((await users.byNameOrEmail(db, " ANNA "))["id"], anna);
+            assertEqual((await users.byNameOrEmail(db, "anna@example.COM"))["id"], anna);
+            assertEqual((await users.byNameOrEmail(db, "anna@example.com"))["email"], "Anna@Example.com");
+            assertEqual(await users.byNameOrEmail(db, "Bob"), null);
+            assertEqual(await users.byId(db, "1"), null);
+            assertEqual(await users.byId(db, null), null);
+        }
+    }
+
+    async testATokenIsUsedOnceBeforeItExpires() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var anna = await forumWithAnna(db);
+            var now = DateTime.utc(2026, 11, 25, 12, 0);
+            var token = await tokens.make(db, anna, "confirm", 48, now);
+            assertEqual(token.length, 64);
+            assertEqual((await db.query("SELECT token_hash FROM tokens"))[0]["token_hash"] == token, false);
+            assertEqual(await tokens.peek(db, token, "confirm", now), anna);
+            assertEqual(await tokens.take(db, token, "reset", now), null);
+            assertEqual(await tokens.take(db, token, "confirm", now.addHours(49)), null);
+            assertEqual(await tokens.take(db, token, "confirm", now.addHours(47)), anna);
+            assertEqual(await tokens.take(db, token, "confirm", now), null);
+            assertEqual(await tokens.peek(db, token, "confirm", now), null);
+            assertEqual(await tokens.take(db, "x".repeat(64), "confirm", now), null);
+            assertEqual(await tokens.take(db, null, "confirm", now), null);
+        }
+    }
+
+    async testAMembersTokensOfAKindAreUsedAtOnce() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var anna = await forumWithAnna(db);
+            var now = DateTime.utc(2026, 11, 25, 12, 0);
+            var first = await tokens.make(db, anna, "reset", 1, now);
+            var second = await tokens.make(db, anna, "reset", 1, now);
+            var confirm = await tokens.make(db, anna, "confirm", 48, now);
+            await tokens.useAll(db, anna, "reset", now);
+            assertEqual(await tokens.peek(db, first, "reset", now), null);
+            assertEqual(await tokens.peek(db, second, "reset", now), null);
+            assertEqual(await tokens.peek(db, confirm, "confirm", now), anna);
+        }
+    }
+
+    async testTheFirstVersionIsUpgradedToThisOne() {
+        assertEqual(schema.version, 11);
+        var upgraded = schema.create("postgresql", 1);
+        foreach (var statement in schema.upgrade("postgresql", 1, 9)) {
+            upgraded.push(statement);
+        }
+        assertDeepEqual(upgraded, schema.create("postgresql", 9));
+        assertEqual(schema.upgrade("mysql", 11).length, 0);
+        assertEqual(schema.upgrade("mysql", 10).length, 2);
+        assertEqual(schema.upgrade("mysql", 9, 9).length, 0);
+        assertEqual(schema.upgrade("mysql", 8, 9).length, 2);
+        assertEqual(schema.upgrade("mysql", 7, 9).length, 5);
+        assertEqual(schema.upgrade("mysql", 6, 9).length, 8);
+        assertEqual(schema.upgrade("mysql", 5, 9).length, 10);
+        assertEqual(schema.upgrade("mysql", 4, 9).length, 15);
+        assertEqual(schema.upgrade("mysql", 3, 9).length, 22);
+        assertEqual(schema.upgrade("mysql", 2, 9).length, 25);
+        using (var db = await Database.open("sqlite::memory:")) {
+            foreach (var statement in schema.create(db.provider, 1)) {
+                await db.execute(statement);
+            }
+            foreach (var statement in schema.upgrade(db.provider, 1, 9)) {
+                await db.execute(statement);
+            }
+            await db.execute("PRAGMA foreign_keys = OFF");
+            await db.transaction(async () => {
+                await schema.upgradeToV10(db);
+                foreach (var statement in schema.upgrade(db.provider, 10, schema.version)) {
+                    await db.execute(statement);
+                }
+            });
+            await db.execute("PRAGMA foreign_keys = ON");
+            assertEqual((await db.query("SELECT COUNT(*) AS n FROM tokens"))[0]["n"], 0);
+            assertEqual((await db.query("SELECT COUNT(*) AS n FROM drafts"))[0]["n"], 0);
+        }
+    }
+}

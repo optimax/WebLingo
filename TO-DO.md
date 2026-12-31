@@ -1,97 +1,50 @@
 # TO-DO WebLingo
 
-> **IMPORTANT**: Follow the instructions found in [`TO-DO-INSTRUCTIONS.md`](TO-DO-INSTRUCTIONS.md).
+## Publish to the Publishing Drive
+
+The user, 2026-12-29, for every project: a project publishes its final artefacts (installers, executables, websites) to one place, its folder on the publishing drive (`AGENTS.md`, section 11, "Publishing"). The folder is `%OPTIMAX_PUBLISH_DRIVE%\Software\WebLingo`, and a script takes the drive from that environment variable only and stops with a message where it is not set.
+
+Here: the package scripts under `Installers\` write into the repository's own `Installers\` folder, or where `-Destination` says, and the installers are then copied by hand to a folder on a private drive, which `HANDOFF.md` and `DONE.md` name. A tag `v*` makes a draft GitHub pre-release. `build.bat` installs into `C:\Program Files\WebLingo` on the machine: that is the installation that the sites' `web.config` name (the user's decision of 2026-11-16), not a publish destination, and it stays.
+
+To do: a script copies the packages to the folder on the publishing drive, in place of the copy by hand. Section 10 of `implementation.md` holds: no tracked file names the drive's letter, the server or another private path, so the script has only the variable, and `HANDOFF.md` loses the private path it names. Ask the user whether the GitHub release is then made from the published folder.
+
+Record the folder and what goes into it in `implementation.md`. Leave what is in the old place as it is, and say in the task's notes that it is no longer refreshed. Where `OPTIMAX_PUBLISH_DRIVE` is not set on the machine, say so and publish nowhere else. Added by the session that coordinates the projects, from its survey of 2026-12-29: read the sources again before changing them.
+
+## [DONE] Optional Native GUI Module (`ui:native`)
+
+The owner's approved direction (28 December 2026): build an optional native-only (`ncs`) `ui:native` module (`ui/native.dll` / `.so` / `.dylib`) backed by sibling `Native.UI.Multiplatform` covering Full Tier 1–3 (common dialogs, `Form`, core controls, runtime `.nuiform` loading via `NuiformHydrator` + `PropertyInspection`, `DataGrid`, `CodeEditor`, menus, toolbars, `TrayIcon`, themes, and MVVM bindings), keeping `.wlg` only, keeping bare `weblingow.exe` silent, and sharing the module with MaxLingo. Specification and parts: `Documents/weblingo-gui-proposal.md`, sections 6–9. All six parts below are complete on `main`.
+
+2026-12-28 (Gemini 4 Neon Medium): Parts 1–6 complete and verified on Windows x64 (`NativeUiTests` 10/10, `Architecture.Tests` 96/96, `Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification).
+
+## [DONE] Optional Native GUI Module (`ui:native`), Part 1: Scheme Wiring, Refusals, and Build Pipeline
+
+`Documents/weblingo-gui-proposal.md`, section 8, Part 1: registered default `"ui"` scheme in `WebLingoSchemes`, refused `"ui:native"` under `wasp` (`WebLingoNativeModuleLoader.RefusedBySites`), added `WL2015` diagnostic on managed `.NET 10` builds, created `WebLingo/src/WebLingo.Ui.Native`, and wired `WebLingo/build-native.ps1` (with `-Incremental`) and `WebLingo/build-native.sh` to compile `ui/native.{dll,so,dylib}` against `--shared-core`, `WebLingo.Engine.nlib`, and read-only sibling `../Native.UI` sources (skipping cleanly when `../Native.UI` is absent).
+
+## [DONE] Optional Native GUI Module (`ui:native`), Part 2: Core Event Loop, Tier 1 Essentials, and Tier 2 `.nuiform` Hydration
+
+`Documents/weblingo-gui-proposal.md`, section 8, Part 2: implemented `UiRuntime` (`UiHostHandle` with attached-child ownership tracking, `UiSubscription` MPSC channel backed by `WebLingoScheduler.TryWaitForHost<T>`, `UiSession` dedicated UI thread + `NativeUiMarshal`), `Control.wlg` / `Timer.wlg` async event dispatchers via `DeclareWebLingoMethods`, optional constructor parameters on `WebLingoNativeClass`, `UiPropertyBridge` (typed Tier 1–2 properties + `ControlPropertyInspector` fallback), `WebLingoUiModule` (`Form`, `Control`, `Timer`, 20 Tier 1 convenience controls, `ui.create`, `ui.loadForm` / `ui.parseForm` via `NuiformHydrator`, `form.find`, `form.renderToBitmap`, common dialogs, `Clipboard`, `Screen`, `themeMode`/`platform`), and `NativeUiTests` (5/5 passing) plus live `weblingow.exe` `OnDesk` verification on Windows x64. Not yet exercised on Linux, macOS, or `win-x86`/`win-arm64`.
+
+## [DONE] Optional Native GUI Module (`ui:native`), Part 3: Menus, Toolbars, StatusBar, and TrayIcon
+
+`Documents/weblingo-gui-proposal.md`, section 8, Part 3: implemented `ClickItem.wlg` and `WebLingoUiModule.Menus.cs` exposing `MenuItem`, `MainMenu`, `ContextMenu`, `ToolButton`, `ToolBar`, `StatusBar`, `TrayIcon`, `Form.setMenu`/`clearMenu`, `Control.setContextMenu`, and `KeyGesture` shortcut parsing/formatting; verified headlessly in `NativeUiTests.NativeUiPart3MenusToolBarStatusBarAndTrayIcon` on Windows x64. Not yet exercised on Linux, macOS, or interactive system tray.
+
+## [DONE] Optional Native GUI Module (`ui:native`), Part 4: Rich Data, Editing, and Graphics Controls
+
+`Documents/weblingo-gui-proposal.md`, section 8, Part 4: implemented `WebLingoUiModule.RichControls.cs` exposing `DataGrid` (`DataTableSource`, sorting, cell get/set), `CodeEditor` (language highlighting, line numbers, folding, caret navigation), `TreeView`, `ListView`, `PaintBox` (retained Direct2D/Cairo/CoreGraphics command list), `SvgImage`, `NumericUpDown`, `TrackBar`, `DateTimePicker`, `RichTextBox`, plus first-class `TabControl`, `SplitContainer`, and `GridPanel` methods and rich-control events; verified headlessly in `NativeUiTests.NativeUiPart4RichControls` on Windows x64. Not yet exercised on Linux or macOS.
+
+## [DONE] Optional Native GUI Module (`ui:native`), Part 5: Themes, MVVM Data Binding, and `NuiformGen --lang wlg`
+
+`Documents/weblingo-gui-proposal.md`, section 8, Part 5: implemented `Observable.wlg`, `Form.wlg`, and `WebLingoUiModule.ThemesAndMvvm.cs` exposing built-in and custom `ThemePalette` overrides (`ui.themes`, `ui.setTheme`, `ui.resetTheme`, `form.setTheme`), `ui.Observable` (`ObservableString`/`Int`/`Bool`/`Float` with async `onChange`), `ui.bind` (OneWay/TwoWay/OneTime/OneWayToSource), `form.bindModel` for `.nuiform` `{Bind ...}` expressions, and `form.bindHandlers` for `.nuiform` `On*` attributes; verified headlessly in `NativeUiTests.NativeUiPart5ThemesMvvmAndNuiformBindings` on Windows x64. Optional `NuiformGen --lang wlg` code generation belongs to sibling repository `../Native.UI` (never modified from here per `AGENTS.md`, section 2.2) and can be added there if desired.
+
+## [DONE] Optional Native GUI Module (`ui:native`), Part 6: Cross-Platform Polish, macOS Thread-0 Hook, Installers, and Documentation
+
+`Documents/weblingo-gui-proposal.md`, section 8, Part 6: added lock-free `WebLingoMainThreadLoop` in `WebLingo.Runtime` paired with thread-0 pumping in `WebLingoCommandThread` (`WebLingo.Cli`) and macOS thread-0 dispatch in `UiRuntime.TryStartRun`; fixed post-`Application.Run` teardown order in `UiRuntime` and engine-rebuild invalidation in `build-native.ps1 -Incremental`; wired optional `ui/native.{dll,so,dylib}` bundling into `Installers/Windows/{package-native,package-msi}.ps1`, `Installers/Linux/package-native.ps1`, and `Installers/macOS/package-native.ps1`; added GUI samples under `Examples.wlg/gui/` (`hello-ui.wlg`, `settings.nuiform`, `settings-app.wlg`, `README.md`); and documented `ui:native` in section 35 of `Documents/weblingo-standard-library-reference.md`. Verified on Windows x64 (`NativeUiTests` 10/10, `WebLingo.Architecture.Tests` 96/96, `WebLingo.Runtime.Tests` 97/97, `ExamplesTests` 40/40, and live `weblingow.exe` `OnDesk` verification); not yet exercised on Linux, macOS, `win-x86`, or `win-arm64`.
 
 # END-OF-TO-DO
 
-## [IDLE] BETA Release for Testers
+## Rewrite the Links App
 
-The owner's request, 28 November 2026: "I want you to help me finish up so that WebLingo and WASP could be released to beta testers." What a beta is, where it stands, its parts and what its testers are told: `Documents/beta-release.md`. Its parts are the tasks "Beta Release, Part 1" to "Part 5" below. Added by Claude, 2026-11-28.
-
-2026-11-28 (Claude): waits for its parts.
-
-## [QUESTION] [IDLE] Beta Release, Part 5: The Release
-
-`Documents/beta-release.md`, section 3, part 5: the name checked, the tag made, the release drafted with its packages, checksums and notes, and published by you. It waits for parts 1 to 4. Added by Claude, 2026-11-28.
-
-Q1: Whether the name is checked before the release (the specification, section 12.3, "Trademark and naming"):
-
-- (a) Before it: I search the web, and the trademark registers I can reach, for products and marks named WebLingo, and write here what I find for you to judge, not as legal advice; the searches send only the name.
-- (b) Not for the beta, which goes to testers you choose: before a wider launch.
-
-I recommend (a): the repository is public already, and a renaming costs more the more people use the name.
-
-A1: (a)
-
-2026-11-28 (Claude): A1 (a) taken: the name checked by web searches for "WebLingo", the USPTO's trademark search, WIPO's Global Brand Database, which holds the EU's and many countries' registers, and the domains' public records. What I found, for you to judge, not legal advice:
-
-- No live trademark WEBLINGO in either register. The only one, a US application of 1996 for document and workflow software, by Odesta Systems, Livelink's maker, was abandoned in 1997 (serial 75069202).
-- OpenText's Livelink, now its Content Server, calls its server-side templates "WebLingo" files: HTML with OScript embedded, "similar to ASP, PHP and Perl", as a Livelink developer's site describes them. The same name for the same kind of thing, in another product, unregistered.
-- Others using it, none a language: web-design firms in the UK (Weblingo Ltd) and Australia (weblingo.com.au), Weblingo LLC (weblingo.co), whose terms claim its marks without naming a registration, a South African translation firm (Web-lingo), and a few small GitHub projects, website translators.
-- Marks of LINGO alone are registered in software's classes, 9 and 42, in several countries.
-- Domains: `weblingo.dev` was registered on 12 November 2026, the day WebLingo got its name, which I take to be yours; `weblingo.com` is someone's since 2001, `weblingo.org` since April 2026.
-
-The release waits for part 2's workflow tried, part 4, and your answer here; its tag is then pushed with your go-ahead.
-
-Q2: Whether the beta goes out named WebLingo:
-
-- (a) Yes: no registration stands in the way; a lawyer's clearance, and whether to register the mark yourself, come before a wider launch.
-- (b) Not yet: a lawyer's clearance first, the release waiting for it.
-- (c) Renamed first: a name you choose, everything renamed before any tester has it, as WebScript was.
-
-I recommend (a): nothing registered conflicts, the testers are ones you choose, and Livelink's templates, the closest use, are the one to weigh before a wider launch.
-
-A2: (a)
-
-2026-11-28 (Claude): your A2 (a) taken: the name kept for the beta, recorded in the specification's section 12.3 and its register, and `Documents/beta-release.md` (`f2af94f`). Waits for part 2's run by hand and part 4; then I ask your go-ahead to push the tag `v0.26`, which makes the draft release you read and publish.
-
-2026-11-29 (Claude): part 2 is done, its run's 2 MB found and fixed ("One Build Number for a Run of the Packages", `3508093`, pushed). Waits for part 4.
-
-2026-11-29 (Claude): installing the release candidate found two faults, both fixed on `main`, not pushed: WASP's `iis-install.wlg` waited for the `weblingo` running it (`a953dd3`), and the VM called a joined module's native members' built-ins by the module's own count, which broke `iis-install.wlg`'s COM objects after its `Module.import("./iis.wlg")` (`cafba79`); and, once that was fixed, the classes such a module tells its native modules were freed by the collector (`0f6dfde`). And, at your request, WASP's zips have `Install WASP.bat`, which installs WASP by a double-click (`0d59f38`). The candidate's zips are made again from `0d59f38`, and their `Install WASP.bat` was run here, its elevation left out, on `iis-install.wlg`'s IIS path with its administrator-only calls replaced, before you install them.
-
-2026-11-29 (Claude): part 4 is done; `main` pushed at your word (`a4fe7de`), CI passing on Windows and Linux, the Linux installer's job among them. Waits for your go-ahead to push the tag `v0.26`, at `a4fe7de`, which makes the draft release you read and publish.
-
-2026-11-30 (Claude): the tag `v0.26` pushed at your word, at `a4fe7de`. The release's run (Release, run 46377216035) passed every job: the version checked against the tag, every package made on GitHub's Windows and Linux machines from the tagged commit alone, the Linux ones installed, run and removed, and the draft pre-release made, "WebLingo 0.26, a beta", with its 16 packages, `SHA256SUMS` and its notes, `Installers/release-notes.md`. The build's run on the tag passed too. A draft is seen only by the repository's owner, so I have not seen it myself.
-
-Q3: Whether the draft release is published as it is:
-
-- (a) Published by you as it is: on the repository's Releases page, open the draft "WebLingo 0.26, a beta", read its notes, its 16 packages and `SHA256SUMS`, and press "Publish release"; it stays marked a pre-release. Then answer "done", and I record it in `HANDOFF.md` and close the beta's tasks.
-- (b) Changed first: write in A3 what to change, in its notes or its packages; I change it in the repository, and the release is made again from a new commit, the draft deleted by you and the tag moved, which needs your go-ahead to push.
-- (c) Not now: the draft kept unpublished, the testers waiting for it.
-
-I recommend (a): every job passed, and the packages are made from `a4fe7de`, the commit part 4's candidate was tried at but for the handoff it adds.
-
-A3: (a)
-
-2026-11-30 (Claude): your A3 (a) taken. At 18:12 UTC the release was not published yet: GitHub's API lists no release
-of the repository, and the tag's page shows only the tag, `v0.26`, with its message. So the task waits for you to
-publish it.
-
-**Q4: Whether you publish the draft now:**
-
-- (a) Now: on the repository's Releases page, https://github.com/optimax/WebLingo/releases, open the draft "WebLingo
-  0.26, a beta", press "Edit", leave "Set as a pre-release" ticked, and press "Publish release". Then answer "done": I
-  check that it is public, that its 16 packages and `SHA256SUMS` download and match, record it in `HANDOFF.md`, and
-  close the beta's tasks.
-- (b) Later: the draft kept as it is, unpublished, the testers waiting for it.
-
-I recommend (a): nothing in the draft waits on me, and the testers wait for it.
-
-A4: (a)
-
-## [DEFER] Unify Managed and Native, Part 8: Native Linux and macOS Targets
-
-`Documents/unifying-managed-and-native.md`, section 4, Part 8: once `ncs` supports Linux (`x64`/`arm64`) and macOS (`arm64`/`x64`), enable `UnixProcessCapture.cs` in native Unix builds and add native archive outputs to `Installers/Linux/package.sh` and `Installers/macOS/package.sh`. Deferred until `ncs` targets Linux and macOS.
-
-## [DEFER] A 1.0 Scope and a Compatibility Policy
-
-Production needs a WebLingo whose sites keep working from one version to the next (`Documents/production-readiness.md`, section 3.1). Write what a 1.0 freezes, the language, the standard modules, `wasp.config`, WLBC and the native modules' contract, and how later versions keep it: deprecations, versions, and what may break only at a 2.0. Added by Claude, 2026-11-24, at the owner's request ("Turn all of its recommendations into actionable TO-DO items"), `Documents/production-readiness.md`'s recommendation 12.
-
-Deferred: nothing is frozen until the owner says the work is done (the owner's word, 16 November 2026). Taken up when they do.
-
-## [DEFER] IIS Running WebLingo's Own Server
-
-What "M0.23: A Standalone HTTP Host" left, A2's last words, "IIS's running the standalone server out of process a question for later": under IIS, `wasp serve` runs on ASP.NET Core's server, which IIS's ASP.NET Core Module talks to. Whether IIS should run WebLingo's own server instead, the module passing requests to it out of process as it passes them to Kestrel, is to be asked when the owner takes it up. Added by Claude, 2026-11-26.
+Rewrite the classic ASP application Links into WASP. Run locally, against the local SQL Server. Then run it locally, but try it against the production database.
 
 ## [QUESTION] After M0.26: The Next Milestone
 
@@ -113,9 +66,60 @@ I recommend (d) first: every native module, a foreign function interface among t
 
 A1: (e), (g), 
 
-## Rewrite the Links App
+## [IDLE] BETA Release for Testers
 
-Rewrite the classic ASP application Links into WASP. Run locally, against the local SQL Server.
+The owner's request, 28 November 2026: "I want you to help me finish up so that WebLingo and WASP could be released to beta testers." What a beta is, where it stands, its parts and what its testers are told: `Documents/beta-release.md`. Its parts are the tasks "Beta Release, Part 1" to "Part 5" below. Added by Claude, 2026-11-28.
+
+2026-11-28 (Claude): waits for its parts.
+
+2026-12-16 (Gemini 4 Neon High): Parts 1–4 and Part 5's name check and initial CI draft are done; waits on "Publish Beta Release" below.
+
+## [QUESTION] Publish Beta Release
+
+Replaces "Beta Release, Part 5: The Release" (closed 2026-12-16). As of 2026-12-16, no public GitHub release exists yet: the unpublished `v0.26` draft from 30 November 2026 (`a4fe7de`, 16 Windows+Linux managed packages) predates macOS managed support (now 18 packages in `.github/workflows/release.yml`), native `ncs` builds and packages (`win-x64`, `osx-arm64`, `osx-x64`), and MaxLingo embedding (`maxlingo.dll` + `WebLingo.Embed` NuGet).
+
+What actually remains to get a beta release published:
+
+1. Decide the release version/commit (Q1) and whether to attach the 3 locally built native `ncs` packages alongside the 18 CI-built managed packages (Q2).
+2. Update `WebLingo/Directory.Build.props` (`<Version>`, if bumping to `0.27`), refresh `Installers/release-notes.md` (current speed/native status, platform table, and changes since `a4fe7de`), and update `Documents/beta-release.md`.
+3. Push `main` and push the release tag so `.github/workflows/release.yml` builds and tests all 18 managed packages across GitHub's Windows, Linux, and macOS runners and creates the draft pre-release with `SHA256SUMS`.
+4. If Q2 includes native packages: build them locally with `Installers\Windows\package-native.bat`, attach the 3 native archives to the GitHub draft release, and update `SHA256SUMS` to cover all 21 assets.
+5. Owner reviews the draft on https://github.com/optimax/WebLingo/releases, clicks **Publish release** (keeping **Set as a pre-release** checked), and deletes the superseded unpublished `v0.26` draft if replaced by `v0.27`.
+6. Agent verifies the published release is public, downloads every asset and checks it against `SHA256SUMS`, records the release in `HANDOFF.md`, and closes both this task and `BETA Release for Testers`.
+
+**Q1: Which commit and version should be published as the beta release?** The unpublished `v0.26` draft from `a4fe7de` (30 November 2026) has 16 managed packages (Windows and Linux only) and lacks macOS support, December bug fixes, and native `ncs` / MaxLingo work. What is being decided: whether to publish that old draft as-is or cut a fresh release from current `main`.
+
+- (a) Cut a fresh `0.27` beta (`v0.27`) from current `main`, leaving the historical `v0.26` tag untouched and deleting the unpublished `v0.26` draft on GitHub once `v0.27` is drafted.
+- (b) Re-tag `v0.26` at current `main` (delete the old unpublished `v0.26` draft and move the `v0.26` tag to `main`) so the first public beta is `0.26` with all current fixes and macOS packages.
+- (c) Publish the existing `a4fe7de` `v0.26` draft as-is on GitHub (16 Windows+Linux managed packages only, no macOS or December changes) and leave current `main` for a later `0.27`.
+
+I recommend (a): it ships current `main` (including macOS packages and December fixes) without rewriting an already-pushed git tag. Assumed until answered: waiting before updating versions, notes, or tags.
+
+A1:
+
+**Q2: (If Q1 is (a) or (b)) Should this beta release include the 3 locally built native (`ncs`) packages alongside the 18 CI-built managed packages?** GitHub Actions runners do not have `ncs` (which lives in the private `DevTools` repository), so `.github/workflows/release.yml` automatically builds the 18 managed packages (Windows 12, Linux 4, macOS 2), whereas the 3 native packages (`WebLingo-<ver>-win-x64-native.zip`, `weblingo-<ver>-osx-arm64-native.tar.gz`, `weblingo-<ver>-osx-x64-native.tar.gz`) are built locally via `Installers\Windows\package-native.bat` (and the cross-built macOS native archives have not yet been smoke-tested on a Mac). What is being decided: whether to ship managed packages only or managed + native packages in this beta.
+
+- (a) Managed packages only (the 18 CI-built Windows, Linux, and macOS packages): 100% reproducible by GitHub Actions, tested on all three platforms by CI.
+- (b) Managed packages (18 from CI) plus the 3 locally built native `ncs` packages (`win-x64`, `osx-arm64`, `osx-x64`), uploaded to the draft release and added to `SHA256SUMS` and `Installers/release-notes.md` (noting that cross-built macOS native archives are experimental until run on macOS).
+- (c) Managed packages (18 from CI) plus the Windows x64 native package only (`WebLingo-<ver>-win-x64-native.zip`, which is built and smoke-tested locally on Windows).
+
+I recommend (c) if you want testers to try the fast native runtime on Windows right away without shipping untested cross-built macOS archives, or (a) if you prefer a purely CI-built beta first. Assumed until answered: waiting before building or uploading packages.
+
+A2:
+
+## [DEFER] Unify Managed and Native, Part 8: Native Linux and macOS Targets
+
+`Documents/unifying-managed-and-native.md`, section 4, Part 8: once `ncs` supports Linux (`x64`/`arm64`) and macOS (`arm64`/`x64`), enable `UnixProcessCapture.cs` in native Unix builds and add native archive outputs to `Installers/Linux/package.sh` and `Installers/macOS/package.sh`. Deferred until `ncs` targets Linux and macOS.
+
+## [DEFER] A 1.0 Scope and a Compatibility Policy
+
+Production needs a WebLingo whose sites keep working from one version to the next (`Documents/production-readiness.md`, section 3.1). Write what a 1.0 freezes, the language, the standard modules, `wasp.config`, WLBC and the native modules' contract, and how later versions keep it: deprecations, versions, and what may break only at a 2.0. Added by Claude, 2026-11-24, at the owner's request ("Turn all of its recommendations into actionable TO-DO items"), `Documents/production-readiness.md`'s recommendation 12.
+
+Deferred: nothing is frozen until the owner says the work is done (the owner's word, 16 November 2026). Taken up when they do.
+
+## [DEFER] IIS Running WebLingo's Own Server
+
+What "M0.23: A Standalone HTTP Host" left, A2's last words, "IIS's running the standalone server out of process a question for later": under IIS, `wasp serve` runs on ASP.NET Core's server, which IIS's ASP.NET Core Module talks to. Whether IIS should run WebLingo's own server instead, the module passing requests to it out of process as it passes them to Kestrel, is to be asked when the owner takes it up. Added by Claude, 2026-11-26.
 
 ## [DEFER] Serialization: Text That Rebuilds a Value
 

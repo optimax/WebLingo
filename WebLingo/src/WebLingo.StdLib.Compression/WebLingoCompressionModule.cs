@@ -195,7 +195,7 @@ public sealed class WebLingoCompressionModule : IWebLingoNativeModule
         using var output = new MemoryStream();
         while (true)
         {
-            var count = input.Read(buffer.AsSpan(0, (int)Math.Min(buffer.Length, 1L + remaining - output.Length)));
+            var count = input.Read(buffer.AsSpan(0, (int)System.Math.Min(buffer.Length, 1L + remaining - output.Length)));
             if (count == 0)
             {
                 bytes = output.ToArray();

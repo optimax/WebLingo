@@ -1,0 +1,3 @@
+// Web Lingo Forum 2's plugins, overriding WebLingoForum.Base's empty plugin list.
+
+export const plugins = ["forum2"];

@@ -1,0 +1,17 @@
+onClick(handler) {
+  var sub = this.__subscribeClick(handler);
+  if (sub != null) this.__pumpClick(handler, sub);
+  return this;
+}
+off() {
+  this.__unsubscribeClick();
+  return this;
+}
+async __pumpClick(handler, sub) {
+  var ev = await this.__nextClick(sub);
+  while (ev != null) {
+    var result = handler(ev);
+    if (result is Task) await result;
+    ev = await this.__nextClick(sub);
+  }
+}

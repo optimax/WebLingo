@@ -1,0 +1,70 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- WiX 5.0.2, and never a later WiX, matching MarkdownTools and SheepDog: from WiX 6 on, WiX's NuGet packages
+       come with the Open Source Maintenance Fee agreement. WiX 5.0.2 is under the MS-RL alone, with no fee. Keep
+       the Sdk above and WixToolset.UI.wixext below pinned at 5.0.2; add no AcceptEula. -->
+  <PropertyGroup>
+    <InstallerPlatform Condition="'$(InstallerPlatform)' == ''">x64</InstallerPlatform>
+    <RepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\..'))</RepositoryRoot>
+
+    <AppVersion Condition="'$(AppVersion)' == ''">$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(RepositoryRoot)\WebLingo\Directory.Build.props')), '(?s)^.*?&lt;Version&gt;\s*([^&lt;\s]+)\s*&lt;/Version&gt;.*$', '$1'))</AppVersion>
+    <BuildTime Condition="'$(BuildTime)' == ''">$([System.DateTime]::UtcNow.ToString("yyyy.MM.dd.HHmm"))</BuildTime>
+    <BuildNumber Condition="'$(BuildNumber)' == ''">$([System.Int32]::Parse('$(BuildTime.Substring(0,4))')).$([System.Int32]::Parse('$(BuildTime.Substring(5,2))')).$([System.Int32]::Parse('$(BuildTime.Substring(8,2))')).$([System.Int32]::Parse('$(BuildTime.Substring(11,4))'))</BuildNumber>
+    <InstallerVersion Condition="'$(InstallerVersion)' == ''">$([MSBuild]::Subtract($([System.Int32]::Parse('$(BuildNumber.Split(".")[0])')), 2000)).$([System.Int32]::Parse('$(BuildNumber.Split(".")[1])')).$([System.Int32]::Parse('$(BuildNumber.Split(".")[2])')).$([System.Int32]::Parse('$(BuildNumber.Split(".")[3])'))</InstallerVersion>
+
+    <OutputName Condition="'$(OutputName)' == ''">WebLingo-$(AppVersion)-win-$(InstallerPlatform)-native</OutputName>
+    <OutputPath>bin\$(Configuration)\$(InstallerPlatform)\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\$(InstallerPlatform)\</IntermediateOutputPath>
+
+    <PayloadDir Condition="'$(PayloadDir)' == ''">$(MSBuildProjectDirectory)\obj\payload\win-$(InstallerPlatform)</PayloadDir>
+    <LicenseSource>$(RepositoryRoot)\LICENSE</LicenseSource>
+    <LicenseRtf>$(MSBuildProjectDirectory)\obj\License.rtf</LicenseRtf>
+
+    <DefineConstants>PayloadDir=$(PayloadDir);InstallerVersion=$(InstallerVersion);AppVersion=$(AppVersion);BuildNumber=$(BuildNumber);LicenseRtf=$(LicenseRtf)</DefineConstants>
+
+    <!-- ICE61: AllowDowngrades replaces any build (same, older, or newer) cleanly.
+         ICE60: e_sqlite3.dll carries a file version without a language resource; MajorUpgrade removes prior builds first. -->
+    <SuppressIces>ICE61;ICE60</SuppressIces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pinned to 5.0.2 (matching WixToolset.Sdk/5.0.2; never WiX 6+). -->
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <UsingTask TaskName="TextToRtf" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+var rtf = new StringBuilder(@"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Segoe UI;}}\uc1\pard\sa120\f0\fs17 ");
+foreach (var paragraph in File.ReadAllText(Source).Replace("\r\n", "\n").Split(new[] { "\n\n" }, StringSplitOptions.None))
+{
+    var text = string.Join(" ", paragraph.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0));
+    if (text.Length == 0) continue;
+    foreach (var c in text)
+    {
+        if (c == '\\' || c == '{' || c == '}') rtf.Append('\\').Append(c);
+        else if (c > 127) rtf.Append(@"\u").Append((int)(short)c).Append('?');
+        else rtf.Append(c);
+    }
+    rtf.Append(@"\par ");
+}
+rtf.Append('}');
+Directory.CreateDirectory(Path.GetDirectoryName(Destination));
+File.WriteAllText(Destination, rtf.ToString(), Encoding.ASCII);
+]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="MakeLicenseRtf" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(LicenseSource)')" Text="LICENSE file not found at $(LicenseSource)." />
+    <Error Condition="!Exists('$(PayloadDir)\weblingo.exe')" Text="PayloadDir does not contain weblingo.exe: $(PayloadDir). Run Installers\Windows\package-msi.ps1." />
+    <TextToRtf Source="$(LicenseSource)" Destination="$(LicenseRtf)" />
+    <ItemGroup>
+      <FileWrites Include="$(LicenseRtf)" />
+    </ItemGroup>
+  </Target>
+</Project>

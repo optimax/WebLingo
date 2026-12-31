@@ -1,0 +1,522 @@
+// What the writing pages do, and show (Documents/weblingo-forum.md, section 2, "Topics and posts"; section 6, part 3):
+// starting a topic, replying, quoting, and editing and deleting one's own posts, each that writes with a preview first,
+// if asked for; and watching a topic. Each page's work runs once for each request, from its layout's values, before
+// anything is written, so that a page sent on, or refused, shows so.
+
+import { DateTime } from "std:datetime";
+import { begin, open, viewOf, formOf, redirect, idOf, pageOf, pagesOf, boardCrumbs, topicCrumbs, refuse, signInFirst } from "./forum.wlg";
+import boards from "./boards.wlg";
+import topics from "./topics.wlg";
+import posts from "./posts.wlg";
+import drafts from "./drafts.wlg";
+import reading from "./reading.wlg";
+import moderation from "./moderation.wlg";
+import { escape, quote } from "./markdown.wlg";
+import { sendReplies } from "./mail.wlg";
+import uploads from "./uploads.wlg";
+
+// The drafts shown on a page of a member's drafts list.
+export const draftsPerPage = 25;
+
+// A writing page's view: what its form holds, what is wrong with it, its preview, and, where the page is refused, why,
+// a text's name; and, for a moderator starting a topic, whether it is pinned and locked as it is.
+function view(site, title, crumbs) {
+    var page = viewOf(site, title, crumbs);
+    page.values = { title: "", body: "" };
+    page.problems = [];
+    page.preview = null;
+    page.refused = null;
+    page.done = false;
+    page.savingDraft = false;
+    page.files = uploads.offered(site.settings, []);
+    page.checked = [];
+    page.moderation = null;
+    return page;
+}
+
+// A post's text as HTML, its images as the forum's settings allow them, through the plugins' filter.
+async function htmlOf(site, body) {
+    return await site.html(body, "post");
+}
+
+// The form a page posted, with its text and its title, where it has one, kept as they are kept, its files checked,
+// the post keeping kept of its own, and what is wrong with them; or null where its token against cross-site request
+// forgery is not the browser's, the page then refused. A preview or a draft keeps no file: they are chosen again when
+// the post is sent.
+async function postedTo(page, request, response, titled, kept = 0, allowDraft = false) {
+    var form = await formOf(request);
+    if (form == null) {
+        response.status = 400;
+        page.problems.push("form.expired");
+        return null;
+    }
+    page.values = { title: titled ? posts.titleOf(form?["title"]) : page.values["title"], body: posts.bodyOf(form?["body"]) };
+    if (form?["action"] == "preview") {
+        page.preview = await htmlOf(page.site, page.values["body"]);
+    } else if (allowDraft && form?["action"] == "draft") {
+        page.savingDraft = true;
+        foreach (var problem in drafts.problems(titled ? "topic" : "reply", page.values["title"], page.values["body"])) {
+            page.problems.push(problem);
+        }
+        if (page.problems.length > 0) {
+            response.status = 400;
+        }
+    } else {
+        foreach (var problem in [titled ? posts.titleProblem(page.values["title"]) : null, posts.bodyProblem(page.values["body"])]) {
+            if (problem != null) {
+                page.problems.push(problem);
+            }
+        }
+        var files = await uploads.posted(page.site.settings, request, kept);
+        page.checked = files.checked;
+        foreach (var problem in files.problems) {
+            page.problems.push(problem);
+        }
+        if (page.problems.length > 0) {
+            response.status = 400;
+        }
+    }
+    return form;
+}
+
+// A post's files, checked, kept as its attachments, its writer's.
+async function attach(db, page, post) {
+    foreach (var checked in page.checked) {
+        await uploads.keep(db, checked, "attachment", page.site.user["id"], post, DateTime.utcNow());
+    }
+}
+
+// Publishes a new topic on a board at now, with optional moderator pin/lock, attachments, hooks, and reading/watch state.
+async function publishTopic(db, site, board, title, body, moderationOptions, page, now) {
+    var made = await posts.start(db, board["id"], site.user["id"], title, body, now);
+    if (moderationOptions != null) {
+        var started = { id: made["topic"] };
+        if (moderationOptions["pinned"]) {
+            await moderation.pin(db, site.user["id"], started, true, now);
+        }
+        if (moderationOptions["locked"]) {
+            await moderation.lock(db, site.user["id"], started, true, now);
+        }
+    }
+    await attach(db, page, made["post"]);
+    await site.hooks.run("post.created", { post: made["post"], topic: made["topic"], user: site.user["id"] });
+    await reading.saw(db, site.user["id"], made["topic"], made["post"]);
+    await reading.watch(db, site.user["id"], made["topic"]);
+    return made;
+}
+
+// Publishes a reply to a topic at now, with attachments, hooks, reading state, and watcher notifications.
+async function publishReply(db, site, request, topic, body, page, now) {
+    var post = await posts.reply(db, topic, site.user["id"], body, now);
+    await attach(db, page, post);
+    await site.hooks.run("post.created", { post: post, topic: topic["id"], user: site.user["id"] });
+    await reading.saw(db, site.user["id"], topic["id"], post);
+    await sendReplies(db, site, request, topic, site.user);
+    return post;
+}
+
+// /post/new?board=1: a new topic on a board whose groups let the member start one, its title and its first post, which
+// its author then watches; or saved as a private draft to finish later. Pinned and locked as it is started where its
+// board's moderator, or an administrator, ticks them, as an announcement is (the owner's answer, 30 November 2026,
+// "Pin a Topic in Forum"), each logged as the moderator's, a member's ticks ignored.
+export async function newTopicPage(request, response) {
+    var site = await begin(request);
+    return await site.once("newTopic", async () => {
+        using (var db = await open()) {
+            var board = await boards.one(db, idOf(request.query?["board"]));
+            var page = view(site, site.t("post.newTopic"), board == null ? [] : boardCrumbs(board));
+            if (board == null || !site.can(board["id"], "see")) {
+                page.crumbs = [];
+                return refuse(page, response, 404, "forum.notFoundText", "board.notFound");
+            }
+            page.action = $"/post/new?board={board['id']}";
+            if (signInFirst(site, response, page.action)) {
+                return page;
+            }
+            if (!posts.mayStart(site, board["id"])) {
+                return refuse(page, response, 403, "post.mayNotStart");
+            }
+            var moderates = site.can(board["id"], "moderate");
+            if (moderates) {
+                page.moderation = { pinned: false, locked: false };
+            }
+            if (request.method != "POST") {
+                return page;
+            }
+            var form = await postedTo(page, request, response, true, 0, true);
+            if (form != null && moderates) {
+                page.moderation = { pinned: form?["pinned"] == "1", locked: form?["locked"] == "1" };
+            }
+            if (form == null || page.preview != null || page.problems.length > 0) {
+                return page;
+            }
+            var now = DateTime.utcNow();
+            if (page.savingDraft) {
+                var saved = await drafts.saveTopic(db, site.user["id"], board["id"], page.values["title"], page.values["body"],
+                                                   page.moderation != null && page.moderation["pinned"],
+                                                   page.moderation != null && page.moderation["locked"], now);
+                page.done = true;
+                redirect(response, $"/drafts/edit?id={saved}&saved=1");
+                return page;
+            }
+            var made = await publishTopic(db, site, board, page.values["title"], page.values["body"], page.moderation, page, now);
+            page.done = true;
+            redirect(response, $"/topic?id={made['topic']}");
+            return page;
+        }
+    });
+}
+
+// /post/reply?topic=42, and &quote=7 to begin with a post quoted: a reply to a topic, by a member whose groups may reply
+// on its board, while it is not locked, unless they moderate the board; mailed to those who watch it; or saved as a
+// private draft to finish later.
+export async function replyPage(request, response) {
+    var site = await begin(request);
+    return await site.once("reply", async () => {
+        using (var db = await open()) {
+            var topic = await topics.one(db, idOf(request.query?["topic"]));
+            if (topic != null && !site.can(topic["board_id"], "read")) {
+                topic = null;
+            }
+            var page = view(site, site.t("post.reply"), topic == null ? [] : topicCrumbs(topic));
+            page.topic = topic;
+            if (topic == null) {
+                return refuse(page, response, 404, "forum.notFoundText", "topic.notFound");
+            }
+            page.action = $"/post/reply?topic={topic['id']}";
+            if (signInFirst(site, response, $"/topic?id={topic['id']}")) {
+                return page;
+            }
+            if (!posts.mayReply(site, topic)) {
+                return refuse(page, response, 403, site.can(topic["board_id"], "reply") ? "topic.locked" : "post.mayNotReply");
+            }
+            if (request.method != "POST") {
+                var quoted = await posts.one(db, idOf(request.query?["quote"]));
+                if (quoted != null && quoted["topic_id"] == topic["id"]) {
+                    var name = escape(quoted["user_name"] ?? site.t("user.deleted"));
+                    page.values["body"] = quote(site.f("post.quoteWrote", { name: name }), quoted["body"]);
+                }
+                return page;
+            }
+            var form = await postedTo(page, request, response, false, 0, true);
+            if (form == null || page.preview != null || page.problems.length > 0) {
+                return page;
+            }
+            var now = DateTime.utcNow();
+            if (page.savingDraft) {
+                var saved = await drafts.saveReply(db, site.user["id"], topic["id"], topic["board_id"], page.values["body"], now);
+                page.done = true;
+                redirect(response, $"/drafts/edit?id={saved}&saved=1");
+                return page;
+            }
+            var post = await publishReply(db, site, request, topic, page.values["body"], page, now);
+            page.done = true;
+            redirect(response, await posts.linkOf(db, topic["id"], post, site.settings["postsPerPage"]));
+            return page;
+        }
+    });
+}
+
+// A post a page changes, /post/edit?id=7 or /post/delete?id=7, and its topic; refused where there is none the reader may
+// read, or where they may not change it: their own, as their groups let them, or another's on a board they moderate.
+async function changed(db, site, request, response, page, action) {
+    var post = await posts.one(db, idOf(request.query?["id"]));
+    var topic = post == null ? null : await topics.one(db, post["topic_id"]);
+    if (topic != null && !site.can(topic["board_id"], "read")) {
+        topic = null;
+    }
+    page.post = post;
+    page.topic = topic;
+    if (topic == null) {
+        refuse(page, response, 404, "forum.notFoundText", "post.notFound");
+        return false;
+    }
+    page.crumbs = topicCrumbs(topic);
+    page.action = $"/post/{action}?id={post['id']}";
+    if (signInFirst(site, response, page.action)) {
+        return false;
+    }
+    page.first = await posts.firstOf(db, topic["id"]);
+    if (action == "edit" ? posts.mayEdit(site, topic, post) : posts.mayDelete(site, topic, post, page.first)) {
+        return true;
+    }
+    var why = "post.notAllowed";
+    if (action == "delete" && post["id"] == page.first && topic["post_count"] > 1) {
+        why = "post.firstWithReplies";
+    } else if (post["user_id"] != site.user["id"]) {
+        why = "post.notYours";
+    } else if (topic["locked"]) {
+        why = "post.locked";
+    }
+    refuse(page, response, 403, why);
+    return false;
+}
+
+// /post/edit?id=7: a post, its text, its topic's title where it is the topic's first, and its files, those ticked
+// removed, others added; a moderator's edit of another's post logged.
+export async function editPage(request, response) {
+    var site = await begin(request);
+    return await site.once("edit", async () => {
+        using (var db = await open()) {
+            var page = view(site, site.t("post.edit"), []);
+            if (!(await changed(db, site, request, response, page, "edit"))) {
+                return page;
+            }
+            page.titled = page.post["id"] == page.first;
+            page.values = { title: page.topic["title"], body: page.post["body"] };
+            var attached = await uploads.ofPost(db, page.post["id"]);
+            page.files = uploads.offered(site.settings, attached);
+            if (request.method != "POST") {
+                return page;
+            }
+            var given = await request.form();
+            var removed = attached.filter(file => (given?[$"remove.{file['id']}"] ?? "") != "");
+            var form = await postedTo(page, request, response, page.titled, attached.length - removed.length);
+            if (form == null || page.preview != null || page.problems.length > 0) {
+                return page;
+            }
+            var now = DateTime.utcNow();
+            await posts.edit(db, page.post, page.values["body"], page.titled ? page.values["title"] : null, site.user["id"], now);
+            foreach (var file in removed) {
+                await uploads.remove(db, await uploads.one(db, file["id"]));
+            }
+            await attach(db, page, page.post["id"]);
+            if (page.post["user_id"] != site.user["id"]) {
+                await moderation.log(db, site.user["id"], "editPost", { topic: page.topic["id"], post: page.post["id"] }, now);
+            }
+            page.done = true;
+            redirect(response, await posts.linkOf(db, page.topic["id"], page.post["id"], site.settings["postsPerPage"]));
+            return page;
+        }
+    });
+}
+
+// /post/delete?id=7: a post, deleted once the reader says so; a topic's first only where it is its only one, the topic
+// deleted with it; a moderator's deletion of another's post logged.
+export async function deletePage(request, response) {
+    var site = await begin(request);
+    return await site.once("delete", async () => {
+        using (var db = await open()) {
+            var page = view(site, site.t("post.delete"), []);
+            if (!(await changed(db, site, request, response, page, "delete"))) {
+                return page;
+            }
+            page.html = await htmlOf(site, page.post["body"]);
+            page.alone = page.topic["post_count"] == 1;
+            if (request.method != "POST") {
+                return page;
+            }
+            if (await formOf(request) == null) {
+                response.status = 400;
+                page.problems.push("form.expired");
+                return page;
+            }
+            var gone = await posts.remove(db, page.post, page.topic);
+            if (page.post["user_id"] != site.user["id"]) {
+                await moderation.log(db, site.user["id"], "deletePost", { topic: page.topic["id"], post: page.post["id"] }, DateTime.utcNow());
+            }
+            page.done = true;
+            redirect(response, gone ? $"/board?id={page.topic['board_id']}" : $"/topic?id={page.topic['id']}");
+            return page;
+        }
+    });
+}
+
+// /post/watch, posted by a topic's button: the member watches the topic, or stops watching it, and is sent back to it.
+export async function watchPosted(request, response) {
+    var site = await begin(request);
+    var form = await formOf(request);
+    var topic = idOf(form?["topic"]);
+    if (site.user != null && topic != null) {
+        using (var db = await open()) {
+            var row = await topics.one(db, topic);
+            if (row != null && site.can(row["board_id"], "read")) {
+                if (form?["action"] == "unwatch") {
+                    await reading.unwatch(db, site.user["id"], topic);
+                } else {
+                    await reading.watch(db, site.user["id"], topic);
+                }
+            }
+        }
+    }
+    redirect(response, topic == null ? "/" : $"/topic?id={topic}");
+}
+
+// /drafts?page=2: all of the signed-in member's saved drafts in one place, most recently saved first, visible only to
+// their author.
+export async function draftsPage(request, response) {
+    var site = await begin(request);
+    return await site.once("drafts", async () => {
+        var page = view(site, site.t("draft.title"), []);
+        page.drafts = [];
+        page.pages = 1;
+        page.page = 1;
+        if (signInFirst(site, response, "/drafts")) {
+            return page;
+        }
+        using (var db = await open()) {
+            var user = site.user["id"];
+            page.pages = pagesOf(await drafts.countOf(db, user), draftsPerPage);
+            var number = pageOf(request.query?["page"]);
+            page.page = number > page.pages ? page.pages : number;
+            foreach (var row in await drafts.list(db, user, (page.page - 1) * draftsPerPage, draftsPerPage)) {
+                var isTopic = row["kind"] == "topic";
+                var targetAvailable = isTopic
+                    ? (row["board_name"] != null && site.can(row["board_id"], "see"))
+                    : (row["topic_title"] != null && !row["topic_deleted"] && row["topic_board_id"] != null
+                       && site.can(row["topic_board_id"], "read"));
+                var targetLocked = !isTopic && targetAvailable && row["topic_locked"]
+                                   && !site.can(row["topic_board_id"], "moderate");
+                row["isTopic"] = isTopic;
+                row["targetAvailable"] = targetAvailable;
+                row["targetLocked"] = targetLocked;
+                row["snippet"] = drafts.snippetOf(row["body"]);
+                page.drafts.push(row);
+            }
+        }
+        return page;
+    });
+}
+
+// /drafts/edit?id=7: edit, preview, save again, or post one of the signed-in member's own drafts. Any other user (or a
+// missing id) receives 404. Posting creates the topic or reply with the current UTC time and edited_at = null, then
+// deletes the draft.
+export async function editDraftPage(request, response) {
+    var site = await begin(request);
+    return await site.once("editDraft", async () => {
+        var id = idOf(request.query?["id"]);
+        var page = view(site, site.t("draft.edit"), [[site.t("draft.title"), "/drafts"]]);
+        page.draft = null;
+        page.board = null;
+        page.topic = null;
+        page.titled = false;
+        page.saved = request.query?["saved"] == "1";
+        page.canPost = false;
+        page.postBlocker = null;
+        page.deleteLink = null;
+        if (signInFirst(site, response, id == null ? "/drafts" : $"/drafts/edit?id={id}")) {
+            return page;
+        }
+        using (var db = await open()) {
+            var draft = await drafts.one(db, id, site.user["id"]);
+            if (draft == null) {
+                return refuse(page, response, 404, "forum.notFoundText", "draft.notFound");
+            }
+            page.draft = draft;
+            page.titled = draft["kind"] == "topic";
+            page.action = $"/drafts/edit?id={draft['id']}";
+            page.deleteLink = $"/drafts/delete?id={draft['id']}";
+            page.values = { title: draft["title"] ?? "", body: draft["body"] };
+
+            var moderates = false;
+            if (page.titled) {
+                var board = await boards.one(db, draft["board_id"]);
+                if (board == null || !site.can(board["id"], "see")) {
+                    page.postBlocker = "draft.boardGone";
+                } else {
+                    page.board = board;
+                    if (!posts.mayStart(site, board["id"])) {
+                        page.postBlocker = "post.mayNotStart";
+                    } else {
+                        page.canPost = true;
+                    }
+                    moderates = site.can(board["id"], "moderate");
+                    if (moderates) {
+                        page.moderation = { pinned: draft["pinned"] == true, locked: draft["locked"] == true };
+                    }
+                }
+            } else {
+                var topic = await topics.one(db, draft["topic_id"]);
+                if (topic == null || !site.can(topic["board_id"], "read")) {
+                    page.postBlocker = "draft.topicGone";
+                } else {
+                    page.topic = topic;
+                    if (!posts.mayReply(site, topic)) {
+                        page.postBlocker = site.can(topic["board_id"], "reply") ? "topic.locked" : "post.mayNotReply";
+                    } else {
+                        page.canPost = true;
+                    }
+                }
+            }
+
+            if (request.method != "POST") {
+                return page;
+            }
+            page.saved = false;
+            var form = await postedTo(page, request, response, page.titled, 0, true);
+            if (form != null && moderates) {
+                page.moderation = { pinned: form?["pinned"] == "1", locked: form?["locked"] == "1" };
+            }
+            if (form == null || page.preview != null) {
+                return page;
+            }
+            if (!page.savingDraft && !page.canPost) {
+                response.status = 403;
+                if (!page.problems.contains(page.postBlocker)) {
+                    page.problems.push(page.postBlocker);
+                }
+                return page;
+            }
+            if (page.problems.length > 0) {
+                return page;
+            }
+            var now = DateTime.utcNow();
+            if (page.savingDraft) {
+                var pinValue = moderates && page.moderation != null ? page.moderation["pinned"] : draft["pinned"] == true;
+                var lockValue = moderates && page.moderation != null ? page.moderation["locked"] : draft["locked"] == true;
+                await drafts.update(db, draft["id"], site.user["id"], page.titled ? page.values["title"] : null,
+                                    page.values["body"], pinValue, lockValue, now);
+                page.done = true;
+                redirect(response, $"/drafts/edit?id={draft['id']}&saved=1");
+                return page;
+            }
+            if (page.titled) {
+                var made = await publishTopic(db, site, page.board, page.values["title"], page.values["body"], page.moderation, page, now);
+                await drafts.remove(db, draft["id"], site.user["id"]);
+                page.done = true;
+                redirect(response, $"/topic?id={made['topic']}");
+                return page;
+            }
+            var post = await publishReply(db, site, request, page.topic, page.values["body"], page, now);
+            await drafts.remove(db, draft["id"], site.user["id"]);
+            page.done = true;
+            redirect(response, await posts.linkOf(db, page.topic["id"], post, site.settings["postsPerPage"]));
+            return page;
+        }
+    });
+}
+
+// /drafts/delete?id=7: deletes one of the signed-in member's own drafts once they confirm; 404 for any other user.
+export async function deleteDraftPage(request, response) {
+    var site = await begin(request);
+    return await site.once("deleteDraft", async () => {
+        var id = idOf(request.query?["id"]);
+        var page = view(site, site.t("draft.deleteTitle"), [[site.t("draft.title"), "/drafts"]]);
+        page.draft = null;
+        page.html = "";
+        if (signInFirst(site, response, id == null ? "/drafts" : $"/drafts/delete?id={id}")) {
+            return page;
+        }
+        using (var db = await open()) {
+            var draft = await drafts.one(db, id, site.user["id"]);
+            if (draft == null) {
+                return refuse(page, response, 404, "forum.notFoundText", "draft.notFound");
+            }
+            page.draft = draft;
+            page.action = $"/drafts/delete?id={draft['id']}";
+            page.html = await htmlOf(site, draft["body"]);
+            if (request.method != "POST") {
+                return page;
+            }
+            if (await formOf(request) == null) {
+                response.status = 400;
+                page.problems.push("form.expired");
+                return page;
+            }
+            await drafts.remove(db, draft["id"], site.user["id"]);
+            page.done = true;
+            redirect(response, "/drafts");
+            return page;
+        }
+    });
+}

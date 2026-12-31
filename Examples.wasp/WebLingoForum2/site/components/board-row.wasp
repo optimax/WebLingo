@@ -1,0 +1,28 @@
+<% param site; param board; %>
+<article class="f2-board-card">
+  <div class="f2-board-card-top">
+    <div class="f2-board-title-row">
+      <a class="f2-board-link" href="/board?id=<%= board["id"] %>"><%= board["name"] %></a>
+<% if (site.settings["offlineBoards"].contains(board["id"])) { %>
+      <span class="tag"><%= site.t("board.offline") %></span>
+<% } %>
+    </div>
+<% if (board["description"] != null) { %>
+    <p class="f2-board-desc"><%= board["description"] %></p>
+<% } %>
+  </div>
+  <div class="f2-board-stats">
+    <span class="f2-pill"><%= site.f("board.topics", { count: board["topic_count"] }) %></span>
+    <span class="f2-pill"><%= site.f("board.posts", { count: board["post_count"] }) %></span>
+  </div>
+  <div class="f2-board-last">
+<% if (!site.can(board["id"], "read")) { %>
+    <span class="note"><%= site.t("board.membersOnly") %></span>
+<% } else if (board["last_post_id"] == null) { %>
+    <span class="note"><%= site.t("board.noPosts") %></span>
+<% } else { %>
+    <a class="f2-last-link" href="/topic?id=<%= board["last_topic_id"] %>"><%= board["last_topic_title"] %></a>
+    <span class="note"><%= site.f("board.lastPostBy", { name: board["last_post_by"] ?? site.t("user.deleted"), time: site.time(board["last_post_at"]) }) %></span>
+<% } %>
+  </div>
+</article>

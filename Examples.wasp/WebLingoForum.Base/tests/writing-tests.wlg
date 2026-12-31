@@ -1,0 +1,185 @@
+// Members' posts, what each has read, and the topics they watch (site/lib/posts.wlg, site/lib/reading.wlg).
+// weblingo test writing-tests.wlg
+
+import { assertEqual, assertDeepEqual } from "std:test";
+import { Database } from "std:db";
+import { DateTime } from "std:datetime";
+import schema from "../site/lib/schema.wlg";
+import { insert } from "../site/lib/sql.wlg";
+import users from "../site/lib/users.wlg";
+import topics from "../site/lib/topics.wlg";
+import posts from "../site/lib/posts.wlg";
+import reading from "../site/lib/reading.wlg";
+import { Forum } from "../site/lib/forum.wlg";
+import { Permissions } from "../site/lib/permissions.wlg";
+
+const joined = DateTime.utc(2026, 11, 25, 12, 0);
+
+// A database of the forum's in memory, with two members, Anna and Bob, who joined at noon on 25 November 2026,
+// Bob's address unconfirmed, and a board, 1, without topics; returns { anna, bob }.
+async function forum(db) {
+    foreach (var statement in schema.create(db.provider)) {
+        await db.execute(statement);
+    }
+    var anna = await users.make(db, "Anna", "anna@example.com", "no hash", joined, joined);
+    var bob = await users.make(db, "Bob", "bob@example.com", "no hash", joined, null);
+    var category = await insert(db, "categories", { name: "General", sort_order: 1 });
+    await insert(db, "boards", { category_id: category, name: "Welcome", description: null, sort_order: 1, topic_count: 0,
+                                 post_count: 0, last_post_id: null });
+    return { anna: anna, bob: bob };
+}
+
+async function counts(db, ids) {
+    var board = (await db.query("SELECT topic_count, post_count, last_post_id FROM boards WHERE id = 1"))[0];
+    var anna = (await users.byId(db, ids["anna"]))["post_count"];
+    var bob = (await users.byId(db, ids["bob"]))["post_count"];
+    return [board["topic_count"], board["post_count"], board["last_post_id"], anna, bob];
+}
+
+export class WritingTests {
+    testATextAndATitleAreKeptAsTheyAreWritten() {
+        assertEqual(posts.bodyOf("  Tea,\r\nplease.\r\n\r\n"), "Tea,\nplease.");
+        assertEqual(posts.bodyOf(null), "");
+        assertEqual(posts.titleOf(" Tea\r\nor coffee\t"), "Tea  or coffee");
+        assertEqual(posts.bodyProblem(""), "post.empty");
+        assertEqual(posts.bodyProblem("x".repeat(20001)), "post.tooLong");
+        assertEqual(posts.bodyProblem("x".repeat(20000)), null);
+        assertEqual(posts.titleProblem(""), "post.noTitle");
+        assertEqual(posts.titleProblem("x".repeat(201)), "post.titleTooLong");
+        assertEqual(posts.titleProblem("Tea"), null);
+    }
+
+    testWhoWritesWhatFollowsTheirGroupsPermissions() {
+        // A request's forum for a member, with their permissions on board 1, or every permission everywhere.
+        function siteOf(user, can, admin = false) {
+            var boards = {};
+            boards[1] = can;
+            return new Forum({ timeZone: "UTC" }, null, user, new Permissions(boards, admin));
+        }
+        var member = { see: true, read: true, start: true, reply: true, edit: true, delete: true, moderate: false };
+        var readOnly = { ...member, start: false, reply: false, edit: false, delete: false };
+        var annaId = users.newId();
+        var anna = siteOf({ id: annaId }, member);
+        var bob = siteOf({ id: users.newId() }, member);
+        var guest = siteOf(null, readOnly);
+        var reader = siteOf({ id: users.newId() }, readOnly);
+        var moderator = siteOf({ id: users.newId() }, { ...member, moderate: true });
+        var admin = siteOf({ id: users.newId() }, readOnly, true);
+        var topic = { board_id: 1, locked: false, post_count: 2 };
+        var first = { id: 10, user_id: annaId };
+        var reply = { id: 11, user_id: annaId };
+        assertDeepEqual([posts.mayStart(anna, 1), posts.mayStart(reader, 1), posts.mayStart(guest, 1), posts.mayStart(anna, 2)],
+                        [true, false, false, false]);
+        assertDeepEqual([posts.mayReply(guest, topic), posts.mayReply(bob, topic), posts.mayReply(reader, topic)], [false, true, false]);
+        assertDeepEqual([posts.mayEdit(anna, topic, reply), posts.mayEdit(bob, topic, reply), posts.mayEdit(moderator, topic, reply)],
+                        [true, false, true]);
+        assertDeepEqual([posts.mayDelete(anna, topic, reply, 10), posts.mayDelete(anna, topic, first, 10),
+                         posts.mayDelete(moderator, topic, first, 10), posts.mayDelete(moderator, topic, reply, 10),
+                         posts.mayDelete(anna, { ...topic, post_count: 1 }, first, 10)],
+                        [true, false, false, true, true]);
+        assertDeepEqual([posts.mayReport(bob, topic, reply), posts.mayReport(anna, topic, reply), posts.mayReport(guest, topic, reply)],
+                        [true, false, false]);
+        // A locked topic: its posts changed, and replied to, by its board's moderators alone.
+        var locked = { ...topic, locked: true };
+        assertDeepEqual([posts.mayReply(anna, locked), posts.mayEdit(anna, locked, reply), posts.mayDelete(anna, locked, reply, 10)],
+                        [false, false, false]);
+        assertDeepEqual([posts.mayReply(moderator, locked), posts.mayEdit(moderator, locked, reply)], [true, true]);
+        assertDeepEqual([posts.mayEdit(admin, locked, reply), posts.mayStart(admin, 7)], [true, true]);
+    }
+
+    async testATopicsPostsKeepItsBoardsAndAuthorsCounts() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var ids = await forum(db);
+            var anna = ids["anna"];
+            var bob = ids["bob"];
+            var made = await posts.start(db, 1, anna, "Tea", "Tea, please.", joined.addHours(1));
+            assertEqual(made["topic"], 1);
+            assertEqual(made["post"], 1);
+            var topic = await topics.one(db, 1);
+            var reply = await posts.reply(db, topic, bob, "Coffee.", joined.addHours(2));
+            var again = await posts.reply(db, topic, anna, "Both.", joined.addHours(3));
+            assertDeepEqual(await counts(db, ids), [1, 3, again, 2, 1]);
+            topic = await topics.one(db, 1);
+            assertDeepEqual([topic["post_count"], topic["last_post_id"]], [3, again]);
+            assertEqual(await posts.firstOf(db, 1), 1);
+            assertEqual(await posts.linkOf(db, 1, again, 2), "/topic?id=1&page=2#post-3");
+            assertEqual(await posts.linkOf(db, 1, reply, 2), "/topic?id=1#post-2");
+
+            await posts.edit(db, await posts.one(db, 1), "Tea, always.", "Tea!", anna, joined.addHours(4));
+            var edited = await posts.one(db, 1);
+            assertDeepEqual([edited["body"], edited["edited_at"]], ["Tea, always.", joined.addHours(4)]);
+            assertEqual((await topics.one(db, 1))["title"], "Tea!");
+
+            // The last reply deleted: the topic's latest post the one before it, and every count one less.
+            assertEqual(await posts.remove(db, await posts.one(db, again), await topics.one(db, 1)), false);
+            assertEqual(await posts.one(db, again), null);
+            topic = await topics.one(db, 1);
+            assertDeepEqual([topic["post_count"], topic["last_post_id"], topic["last_post_at"]], [2, reply, joined.addHours(2)]);
+            assertDeepEqual(await counts(db, ids), [1, 2, reply, 1, 1]);
+
+            // A second topic, alone, deleted with its only post; the board's latest post the first topic's again.
+            var other = await posts.start(db, 1, bob, "Alone", "Soon gone.", joined.addHours(5));
+            assertDeepEqual(await counts(db, ids), [2, 3, other["post"], 1, 2]);
+            assertEqual(await posts.remove(db, await posts.one(db, other["post"]), await topics.one(db, other["topic"])), true);
+            assertEqual(await topics.one(db, other["topic"]), null);
+            assertDeepEqual(await counts(db, ids), [1, 2, reply, 1, 1]);
+        }
+    }
+
+    async testWhatIsNewToAMemberIsWhatCameAfterWhatTheySaw() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var ids = await forum(db);
+            var anna = await users.byId(db, ids["anna"]);
+            var bob = ids["bob"];
+            var made = await posts.start(db, 1, bob, "Tea", "Tea, please.", joined.addHours(1));
+            var topic = await topics.one(db, 1);
+            var second = await posts.reply(db, topic, bob, "Or coffee.", joined.addHours(2));
+            assertEqual(await reading.lastSeen(db, ids["anna"], 1), 0);
+            assertEqual(await reading.firstNew(db, anna, 1), made["post"]);
+            await reading.saw(db, ids["anna"], 1, made["post"]);
+            await reading.saw(db, ids["anna"], 1, made["post"]);
+            assertEqual(await reading.firstNew(db, anna, 1), second);
+            await reading.saw(db, ids["anna"], 1, second);
+            await reading.saw(db, ids["anna"], 1, made["post"]);
+            assertEqual(await reading.lastSeen(db, ids["anna"], 1), second);
+            assertEqual(await reading.firstNew(db, anna, 1), null);
+
+            // A board's row: new where its latest post came after what they saw, and after they joined; never to a guest.
+            var row = { last_post_id: 3, last_read: 2, last_post_at: joined.addHours(3) };
+            assertEqual(reading.isNew(anna, row), true);
+            assertEqual(reading.isNew(anna, { ...row, last_read: 3 }), false);
+            assertEqual(reading.isNew(anna, { ...row, last_read: null }), true);
+            assertEqual(reading.isNew(anna, { ...row, last_read: null, last_post_at: joined.addHours(-1) }), false);
+            assertEqual(reading.isNew(null, row), false);
+
+            // Posts before a member joined are never new to them.
+            var early = await posts.start(db, 1, bob, "Old", "From before.", joined.addHours(-1));
+            assertEqual(await reading.firstNew(db, anna, early["topic"]), null);
+        }
+    }
+
+    async testAWatcherIsMailedOnceUntilTheyReadTheTopicAgain() {
+        using (var db = await Database.open("sqlite::memory:")) {
+            var ids = await forum(db);
+            var anna = ids["anna"];
+            var bob = ids["bob"];
+            await posts.start(db, 1, anna, "Tea", "Tea, please.", joined.addHours(1));
+            assertEqual(await reading.isWatching(db, anna, 1), false);
+            await reading.watch(db, anna, 1);
+            await reading.watch(db, anna, 1);
+            await reading.watch(db, bob, 1);
+            assertEqual(await reading.isWatching(db, anna, 1), true);
+            // Bob, whose address is not confirmed, and Anna, who wrote the reply, are not mailed.
+            assertEqual((await reading.toMail(db, 1, anna)).length, 0);
+            var mailed = await reading.toMail(db, 1, bob);
+            assertDeepEqual([mailed.length, mailed[0]["name"], mailed[0]["email"]], [1, "Anna", "anna@example.com"]);
+            await reading.mailed(db, anna, 1);
+            assertEqual((await reading.toMail(db, 1, bob)).length, 0);
+            await reading.saw(db, anna, 1, 1);
+            assertEqual((await reading.toMail(db, 1, bob)).length, 1);
+            await reading.unwatch(db, anna, 1);
+            assertEqual(await reading.isWatching(db, anna, 1), false);
+            assertEqual((await reading.toMail(db, 1, bob)).length, 0);
+        }
+    }
+}

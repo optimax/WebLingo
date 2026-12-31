@@ -1,0 +1,16 @@
+// Creates or upgrades any forum database based on WebLingoForum.Base (Documents/weblingo-forum.md, section 3.3).
+// Run directly from a custom forum's folder with explicit database= and uploads= paths, or import installer.wlg from a
+// forum site's own setup/setup.wlg:
+//
+//   weblingo run ../WebLingoForum.Base/setup/setup.wlg database=sqlite:data/forum.db uploads=data/uploads
+//   weblingo run ../WebLingoForum.Base/setup/setup.wlg name=Anna email=anna@example.com database=sqlite:data/forum.db uploads=data/uploads
+
+param name = null;
+param email = null;
+param password = null;
+param database = "forum";
+param uploads = "../data/uploads";
+
+import { runSetup } from "./installer.wlg";
+
+await runSetup({ name: name, email: email, password: password, database: database, uploads: uploads });

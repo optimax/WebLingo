@@ -1,3 +1,4 @@
+using WebLingo.Hosting.DotNet;
 namespace WebLingo.Hosting.FastCgi;
 
 /// <summary>A FastCGI record's type (the FastCGI specification, 1.0, section 8).</summary>
@@ -50,7 +51,7 @@ public static class WebLingoFastCgiRecords
         var at = 0;
         while (at < buffer.Length)
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(at), cancel);
+            var read = await WebLingoNativeSocketIo.ReadAsync(stream, buffer.AsMemory(at), cancel);
             if (read == 0)
             {
                 if (at == 0) return false;

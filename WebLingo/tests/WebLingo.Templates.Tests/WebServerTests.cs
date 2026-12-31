@@ -106,7 +106,8 @@ public sealed class WebServerTests : IDisposable
     [WebServerFact("nginx")]
     public async Task NginxServesTheForumFromWaspFastCgi()
     {
-        var forum = ForumTests.CopyForum();
+        var copy = ForumTests.CopyForum();
+        var forum = Path.Combine(copy, "WebLingoForum");
         try
         {
             var (output, error) = (new StringWriter(), new StringWriter());
@@ -197,7 +198,7 @@ public sealed class WebServerTests : IDisposable
             {
                 try
                 {
-                    Directory.Delete(forum, recursive: true);
+                    Directory.Delete(copy, recursive: true);
                     break;
                 }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException && attempt < 20)

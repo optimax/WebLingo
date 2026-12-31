@@ -22,7 +22,13 @@ namespace WebLingo.Cli;
 public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, string> schemes, WebLingoBuiltinRegistry builtins)
     : IWebLingoNativeResolver
 {
+#if NATIVE_CSHARP && MACOS
+    private const string Extension = ".dylib";
+#elif NATIVE_CSHARP && LINUX
+    private const string Extension = ".so";
+#else
     private const string Extension = ".dll";
+#endif
 
     private readonly Dictionary<string, WebLingoNativeModuleInfo> _loaded = new(StringComparer.Ordinal);
 
@@ -35,7 +41,8 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
     {
         ["std:console"] = "a site has no console: a page writes with its own write and writeLn, a handler with "
                           + "response.write and response.writeLn",
-        ["std:workers"] = "a site's pages run no workers of their own: std:workers is weblingo's, for scripts"
+        ["std:workers"] = "a site's pages run no workers of their own: std:workers is weblingo's, for scripts",
+        ["ui:native"] = "a site has no desktop UI: ui:native is for desktop scripts run with weblingow or weblingo"
     };
 
     /// <summary>
@@ -128,6 +135,13 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             error = refused;
             return false;
         }
+#if !NATIVE_CSHARP
+        if (name == "ui:native")
+        {
+            error = "ui:native is available only in native WebLingo builds (compiled with Native.UI.Multiplatform), not managed .NET builds";
+            return false;
+        }
+#endif
         if (_loaded.TryGetValue(name, out module)) return true;
         if (!File.Exists(file))
         {
@@ -260,7 +274,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             }
             // In the order Builtins gives them, properties and the indexer last.
             var next = 0;
-            var constructor = Export("constructor", members[next++]);
+            var constructor = Export("constructor", members[next++]) with { Optional = nativeClass.Constructor?.Optional ?? 0 };
             var methods = new List<WebLingoNativeExport>();
             var statics = new List<WebLingoNativeExport>();
             var properties = new List<WebLingoNativePropertyInfo>();
@@ -329,6 +343,23 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
     {
         error = null;
         IntPtr library;
+        IntPtr proc;
+        ReadOnlySpan<byte> entryName = "weblingo_native_module\0"u8;
+#if UNIX
+        var pathBytes = new byte[System.Text.Encoding.UTF8.GetByteCount(file) + 1];
+        System.Text.Encoding.UTF8.GetBytes(file, 0, file.Length, pathBytes, 0);
+        fixed (byte* pathPtr = pathBytes)
+            library = dlopen(pathPtr, RtldNow | RtldLocal);
+        if (library == IntPtr.Zero)
+        {
+            var msgPtr = dlerror();
+            var reason = msgPtr != null ? PtrToUtf8(msgPtr) : "unknown error";
+            error = $"it cannot be loaded ({reason})";
+            return false;
+        }
+        fixed (byte* namePtr = entryName)
+            proc = dlsym(library, namePtr);
+#else
         fixed (char* pathPtr = file)
             library = LoadLibraryW(pathPtr);
         if (library == IntPtr.Zero)
@@ -336,10 +367,9 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
             error = $"it cannot be loaded (system error {GetLastError()})";
             return false;
         }
-        IntPtr proc;
-        ReadOnlySpan<byte> entryName = "weblingo_native_module\0"u8;
         fixed (byte* namePtr = entryName)
             proc = GetProcAddress(library, namePtr);
+#endif
         if (proc == IntPtr.Zero)
         {
             error = $"its library exports no '{WebLingoNativeModuleEntry.EntryPointName}' entry point";
@@ -349,7 +379,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         var handle = GCHandle.Alloc(context);
         try
         {
-            var register = (delegate* unmanaged<IntPtr, int>)proc;
+            var register = (delegate* unmanaged[Stdcall]<IntPtr, int>)proc;
             var status = register(GCHandle.ToIntPtr(handle));
             if (status != 0)
             {
@@ -365,6 +395,32 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
         }
     }
 
+#if UNIX
+    private const int RtldNow = 2;
+#if MACOS
+    private const int RtldLocal = 4;
+    private const string LibDl = "libSystem.B.dylib";
+#else
+    private const int RtldLocal = 0;
+    private const string LibDl = "libdl";
+#endif
+
+    private static unsafe string PtrToUtf8(byte* ptr)
+    {
+        int len = 0;
+        while (ptr[len] != 0) len++;
+        return len == 0 ? "" : System.Text.Encoding.UTF8.GetString(ptr, len);
+    }
+
+    [DllImport(LibDl)]
+    private static extern unsafe IntPtr dlopen(byte* path, int mode);
+
+    [DllImport(LibDl)]
+    private static extern unsafe IntPtr dlsym(IntPtr handle, byte* symbol);
+
+    [DllImport(LibDl)]
+    private static extern unsafe byte* dlerror();
+#else
     [DllImport("kernel32.dll")]
     private static extern unsafe IntPtr LoadLibraryW(char* fileName);
 
@@ -373,6 +429,7 @@ public sealed class WebLingoNativeModuleLoader(IReadOnlyDictionary<string, strin
 
     [DllImport("kernel32.dll")]
     private static extern uint GetLastError();
+#endif
 #endif
 
     /// <summary>What a native module registers its exports with: each function checked, the first error kept.</summary>

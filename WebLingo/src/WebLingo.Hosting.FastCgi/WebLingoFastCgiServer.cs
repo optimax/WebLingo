@@ -34,7 +34,7 @@ public sealed class WebLingoFastCgiServer(WebLingoApplication application, WebLi
             Socket accepted;
             try
             {
-                accepted = await listener.AcceptAsync(stop);
+                accepted = await WebLingoNativeSocketIo.AcceptAsync(listener, stop);
             }
             catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException
                                                   || (exception is SocketException && stop.IsCancellationRequested))

@@ -1,0 +1,32 @@
+<% session readonly; %>
+<% param request; import { indexPage } from "/lib/pages.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await indexPage(request)).title }; %>
+<% var view = await indexPage(request); var site = view.site; %>
+<section class="f2-hero">
+  <p class="f2-eyebrow">Shared Base · Independent Design</p>
+  <h1><%= site.settings["name"] %></h1>
+  <p class="f2-hero-copy"><%= site.settings["description"] %></p>
+  <div class="f2-hero-actions">
+    <a class="f2-btn f2-btn-primary" href="/guidelines">Community Guidelines</a>
+    <a class="f2-btn f2-btn-ghost" href="/search"><%= site.t("nav.search") %></a>
+<% if (site.user == null && site.settings["signUp"]) { %>
+    <a class="f2-btn f2-btn-ghost" href="/account/sign-up"><%= site.t("nav.signUp") %></a>
+<% } %>
+  </div>
+</section>
+<% if (view.categories.length == 0) { %>
+<p class="note"><%= site.t("index.empty") %></p>
+<% } %>
+<% foreach (var category in view.categories) { %>
+<section class="f2-category" id="category-<%= category["id"] %>">
+  <div class="f2-category-head">
+    <h2><%= category["name"] %></h2>
+    <span class="f2-category-rule" aria-hidden="true"></span>
+  </div>
+  <div class="f2-board-grid">
+<% foreach (var board in category["boards"]) { %>
+<% await renderComponent("/components/board-row.wasp", { site: site, board: board }); %>
+<% } %>
+  </div>
+</section>
+<% } %>

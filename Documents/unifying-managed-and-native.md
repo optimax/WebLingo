@@ -90,3 +90,22 @@ Integrate native Windows x64 packaging cleanly into `Installers/Windows` (alongs
 ### Part 8 (Deferred) — Native Linux and macOS Targets
 
 Blocked until `ncs` supports Linux (`x64`/`arm64`) and macOS (`arm64`/`x64`). Once available, enable `UnixProcessCapture.cs` in native Unix builds and add native archive outputs to `Installers/Linux/package.sh` and `Installers/macOS/package.sh`.
+
+------
+
+## 5. All-Targets Native Compilation and MaxLingo (`ncs --target dll`)
+
+**Approved:** 2026-12-18 (owner's answers A1 (a) and A2 (a) on `Native Compilation for All Targets`).
+
+**Decisions recorded:**
+
+- **All 7 concrete native targets:** Native compilation with `ncs` covers Windows (`win-x64`, `win-x86`, `win-arm64`), Linux (`linux-x64`, `linux-arm64`), and macOS (`macos-arm64`, `macos-x64`) from the single unified C# source tree.
+- **MaxLingo native embedding via `ncs --target dll`:** Replace `.NET 10 NativeAOT` in `WebLingo/build-embed.ps1` with `ncs --target dll` exporting the v1 `cdecl` UTF-8 C ABI (`[UnmanagedCallersOnly]` functions in `MaxLingoExports.cs`) as `maxlingo.dll` (Windows `x64`, `x86`, `arm64`), `libmaxlingo.so` (Linux `x64`, `arm64`), and `libmaxlingo.dylib` (macOS `arm64`, `x64`) with zero `.NET` runtime dependency.
+- **Retained managed `.NET 10` alternative:** Fully managed WebLingo, MaxLingo (`WebLingo.Embed` AnyCPU `net10.0` NuGet package), and WASP (including `WebLingo.Hosting.AspNetCore`) remain a supported first-class alternative for embedding into managed `.NET` projects, with the single source tree remaining dual-compilable under both `ncs` and `.NET 10`.
+- **Self-hosted `ncs` discovery:** Build scripts prefer a self-hosted `ncs` that supports the requested `--platform`, falling back automatically to the sibling `DevTools` compiler build when a target (`win-x86`, `linux-x64`, `linux-arm64`) requires a newer `ncs` build than the currently installed self-hosted binary. Once self-hosted `ncs` is rebuilt and reinstalled from `688124d` or later, all 7 targets build on self-hosted `ncs` with no script changes.
+
+### Delivery Parts
+
+- **Part 1 — Native WebLingo and WASP for All 7 Targets:** Generalize Unix/Linux/Win32/Win-ARM64 preprocessor guards and dynamic loaders (`UNIX`, `LINUX`, `MACOS`, `WIN32`, `ARM64`, `libdl.so.2`/`libsqlite3.so.0`, `win-x86`/`win-arm64` `e_sqlite3.dll`, Win32 `stdcall` COM vtables, and 32-bit pointer safety), extend `WebLingo/build-native.ps1` to all 7 targets with platform-aware `ncs` and `linux-sysroot-*` discovery, and build and verify all 7 targets (executing `win-x64` and `win-x86` natively on Windows, binary-verifying cross targets, and verifying the 4 targets supported by the installed self-hosted `ncs`).
+- **Part 2 — Native `ncs`-Built MaxLingo Embedding Library for All 7 Targets:** Make `WebLingo.Embed` (`MaxLingoEngine.cs` and `MaxLingoExports.cs`) cleanly dual-compilable under `#if NATIVE_CSHARP` and `.NET 10`, replace `.NET NativeAOT` in `WebLingo/build-embed.ps1` / `build-embed.bat` with `ncs --target dll` across all 7 targets (`maxlingo.dll`, `libmaxlingo.so`, `libmaxlingo.dylib`), verify `win-x64` and `win-x86` `maxlingo.dll` end-to-end with Delphi 13 (`dcc64` and `dcc32` `MaxLingoTest.dpr`), verify cross-target PE/ELF/Mach-O exports, verify the 4 targets supported by the installed self-hosted `ncs`, and confirm managed `WebLingo.Embed.Tests` and `pack-embed.ps1` remain green.
+- **Part 3 — Native Packaging and Documentation for All 7 Targets:** Extend `Installers/Windows/package-native.ps1` (and `package-native.bat`) to support Windows (`win-x64`, `win-x86`, `win-arm64`), macOS (`macos-arm64`, `macos-x64`), Linux (`linux-x64`, `linux-arm64`, via `Installers/Linux/package-native.ps1` and `Installers/Linux/readme-native.md`), and MaxLingo native embedding archives (`maxlingo-<ver>-<platform>-native.zip` / `.tar.gz` bundling the shared library, `maxlingo.h`, `MaxLingo.pas`, and readme). Verify all generated archives and update `Documents/maxlingo-embedding-abi.md`, `Documents/maxlingo.md`, `implementation.md`, and `HANDOFF.md`.

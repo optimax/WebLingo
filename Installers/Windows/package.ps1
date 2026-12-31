@@ -21,10 +21,10 @@
 # Directory.Build.props makes it, 2026.11.29.1605, so that a WASP zip's files of WebLingo's are the WebLingo zip's own;
 # each publish taking its own minute, WASP's published a minute after WebLingo's had every assembly built again,
 # differing, and copied into WASP's zip as its own (the task "One Build Number for a Run of the Packages").
-param([string] $Destination = (Join-Path $PSScriptRoot '..'), [string] $BuildStamp, [switch] $IncludeNative, [string] $NcsPath = '')
+param([string] $Destination = (Join-Path $PSScriptRoot '..'), [string] $BuildStamp, [switch] $IncludeNative, [string[]] $NativeTargets = @('all'), [string] $NcsPath = '', [string] $MacOsSdk = '')
 $ErrorActionPreference = 'Stop'
 if (!$BuildStamp) {
-    $now = Get-Date
+    $now = (Get-Date).ToUniversalTime()
     $BuildStamp = '{0}.{1}.{2}.{3}' -f $now.Year, $now.Month, $now.Day, ($now.Hour * 100 + $now.Minute)
 }
 if ($BuildStamp -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){3}$') { throw "-BuildStamp $BuildStamp is not four numbers." }
@@ -204,8 +204,9 @@ try {
         }
     }
     if ($IncludeNative) {
-        $nativeArgs = @{ Destination = $Destination }
+        $nativeArgs = @{ Targets = $NativeTargets; Destination = $Destination; BuildStamp = $BuildStamp }
         if (![string]::IsNullOrWhiteSpace($NcsPath)) { $nativeArgs['NcsPath'] = $NcsPath }
+        if (![string]::IsNullOrWhiteSpace($MacOsSdk)) { $nativeArgs['MacOsSdk'] = $MacOsSdk }
         & (Join-Path $PSScriptRoot 'package-native.ps1') @nativeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }

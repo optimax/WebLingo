@@ -107,6 +107,20 @@ try {
     Assert (![IO.File]::Exists((Join-Path $folder 'shared.dll'))) 'Uninstall succeeds after releasing lock'
     Assert ($pathCalls -eq 1) 'Release the PATH after the last runtime is removed'
 
+    # A native package bundles wasp.exe in its own inventory: uninstall removes wasp.exe and releases PATH.
+    $nativeFolder = Join-Path $scratch 'WebLingoNative'
+    [IO.Directory]::CreateDirectory($nativeFolder) | Out-Null
+    $nativeFiles = @{}
+    foreach ($name in 'weblingo.exe','weblingow.exe','wasp.exe') {
+        $file = Join-Path $nativeFolder $name
+        [IO.File]::WriteAllText($file, 'native')
+        $nativeFiles[$name] = (Get-FileHash -LiteralPath $file).Hash
+    }
+    $nativeManifest = @{architecture='x64';kind='native';files=$nativeFiles;shared=@()} | ConvertTo-Json | ConvertFrom-Json
+    Remove-Runtime $nativeFolder $nativeManifest $false
+    Assert (![IO.Directory]::Exists($nativeFolder)) 'Remove a native install including bundled wasp.exe'
+    Assert ($pathCalls -eq 2) 'Release the PATH when bundled wasp.exe is removed'
+
     # Visual Studio's extension: recorded for the installations that lacked it, and removed from those alone, once
     # Visual Studio is closed.
     $manifest = Join-Path $PSScriptRoot '..\..\..\Editors\VisualStudio\extension.vsixmanifest'

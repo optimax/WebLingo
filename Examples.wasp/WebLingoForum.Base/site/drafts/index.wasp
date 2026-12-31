@@ -1,0 +1,34 @@
+<% param request; param response; import { draftsPage } from "/lib/writing.wlg"; %>
+<% layout "/layouts/main.wasp", { title: (await draftsPage(request, response)).title, crumbs: (await draftsPage(request, response)).crumbs }; %>
+<% var view = await draftsPage(request, response); var site = view.site; %>
+<% if (site.user != null) { %>
+<h1><%= view.title %></h1>
+<p class="note"><%= site.t("draft.privateNote") %></p>
+<% if (view.drafts.length == 0) { %>
+<p class="notice"><%= site.t("draft.none") %></p>
+<% } else { %>
+<% await renderComponent("/components/pages.wasp", { site: site, base: "/drafts", page: view.page, pages: view.pages }); %>
+<table class="list drafts">
+<% foreach (var draft in view.drafts) { %>
+  <tr>
+    <td class="what">
+      <span class="tag"><%= site.t(draft["isTopic"] ? "draft.kindTopic" : "draft.kindReply") %></span>
+      <a class="topic" href="/drafts/edit?id=<%= draft["id"] %>"><% if (draft["isTopic"]) { %><%= (draft["title"] ?? "") == "" ? site.t("draft.untitled") : draft["title"] %><% } else if (draft["targetAvailable"]) { %><%= draft["topic_title"] %><% } else { %><%= site.t("draft.topicUnavailable") %><% } %></a>
+      <p class="note"><% if (draft["isTopic"]) { %><% if (draft["targetAvailable"]) { %><%= site.f("draft.inBoard", { board: draft["board_name"] }) %><% } else { %><%= site.t("draft.boardGone") %><% } %><% } else if (draft["targetAvailable"]) { %><%= site.f("draft.replyIn", { board: draft["topic_board_name"] }) %><% if (draft["targetLocked"]) { %> · <%= site.t("board.locked") %><% } %><% } else { %><%= site.t("draft.topicGone") %><% } %></p>
+<% if (draft["snippet"] != "") { %>
+      <p class="note draft-snippet"><%= draft["snippet"] %></p>
+<% } %>
+    </td>
+    <td class="last">
+      <span class="note"><%= site.f("draft.savedAt", { time: site.time(draft["updated_at"]) }) %></span>
+      <div class="draft-actions">
+        <a href="/drafts/edit?id=<%= draft["id"] %>"><%= site.t("topic.edit") %></a>
+        <a href="/drafts/delete?id=<%= draft["id"] %>"><%= site.t("topic.delete") %></a>
+      </div>
+    </td>
+  </tr>
+<% } %>
+</table>
+<% await renderComponent("/components/pages.wasp", { site: site, base: "/drafts", page: view.page, pages: view.pages }); %>
+<% } %>
+<% } %>
